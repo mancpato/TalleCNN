@@ -1,0 +1,548 @@
+# PLAN DE TRABAJO: TalleCNN
+## Visualizador de Enjambre de Redes Neuronales Convolucionales
+**Versión 1.0** — Python 3.11 · PyTorch · Dear PyGui · conda
+
+---
+
+## Estructura general
+
+El desarrollo se organiza en **7 etapas** con **5 milestones de verificación**. Cada etapa produce código funcional e integrable. Las etapas 0–1 son exclusivamente de infraestructura y framework; las etapas 2–3 construyen el motor; las etapas 4–6 construyen la experiencia visible.
+
+```
+Etapa 0 → [M1] → Etapa 1 → [M2] → Etapas 2–3 → [M3] → Etapa 4 → [M4] → Etapas 5–6 → [M5]
+```
+
+La regla de oro: **no avanzar a la siguiente etapa sin verificar el milestone anterior**. En TalleCNN esto es más crítico que en TalleRNA: el hilo asíncrono de Grad-CAM y la gestión de GPU introducen clases de bugs que son invisibles en etapas tempranas y muy difíciles de depurar después.
+
+Hay una etapa adicional respecto a TalleRNA: la **Etapa 0 de familiarización con Dear PyGui**. No es opcional — Dear PyGui tiene un modelo mental distinto al de p5.js o del DOM, y construir sobre él sin entenderlo produce código que parece funcionar pero que se rompe al escalar. Esta etapa no produce funcionalidad real: produce comprensión verificada.
+
+---
+
+## Etapa 0 — Familiarización con Dear PyGui
+
+**Objetivo**: comprender el modelo mental de Dear PyGui antes de construir nada real del proyecto. Esta etapa se hace en un directorio separado (`/sandbox_dpg/`), completamente desechable. Nada de lo que se escriba aquí va al proyecto.
+
+Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de continuar:
+
+1. **El layout es imperativo, no declarativo**: no existe `panelRect()`. Los paneles son `child_window` con dimensiones fijas en píxeles. Redimensionar la ventana no reescala automáticamente — hay que manejar el callback `set_viewport_resize_callback`.
+2. **Las texturas son ciudadanos de primera clase**: los feature maps y los Grad-CAMs se cargan como texturas en un `texture_registry`. No se dibujan con comandos de trazo sino que se registran una vez y se actualizan.
+3. **El render loop no es tuyo**: Dear PyGui llama a `start_dearpygui()` y toma el control. La lógica propia va en callbacks de items o en `set_frame_callback`. El hilo de entrenamiento es externo al render loop.
+4. **Los temas son globales y se aplican por árbol**: un `add_theme` aplicado a un `child_window` afecta todos sus hijos. Esto es una ventaja para el fondo oscuro uniforme.
+
+### 0.1 Ventana básica y layout de paneles
+
+- Crear ventana con `create_viewport` usando tamaño por defecto 1280×800 y mínimo 1100×720
+- Registrar `set_viewport_resize_callback` que llama a `recalcular_paneles(ancho, alto)` — función que recalcula los píxeles de cada `child_window` a partir de los porcentajes (60/40, 65/35) y los aplica con `configure_item`. Implementar esto desde el sandbox: si se construye sobre tamaño fijo y se añade resize después, se reescribe todo el sistema de coordenadas
+- Verificar redimensionamiento: reducir la ventana al mínimo (1100×720) no rompe ningún panel; agrandar al doble no deja espacios vacíos
+- Cuatro `child_window` en proporciones 60/40 horizontal, 65/35 vertical
+- Fondo `#1a1a2e` como tema global del viewport
+- Bordes entre paneles `#333355`
+- Verificar que los paneles mantienen proporciones al redimensionar la ventana
+
+### 0.2 Tema visual y logo
+
+- Definir el tema oscuro de la suite en `dpg.add_theme()` con todos los colores de §11 como constantes
+- Renderizar el texto "TalleCNN" con "Talle" en gris `#888780` y "CNN" en naranja `#E8832A` usando dos `add_text` consecutivos en el mismo grupo horizontal
+- Verificar que la tipografía y el estilo general son coherentes con la filosofía de la suite (sin imitar los pixels exactos de p5.js — coherencia de tono, no de píxeles)
+
+### 0.3 Texturas y colormaps
+
+- Registrar una textura de 28×28 con `add_raw_texture` y actualizarla con `set_value`
+- Implementar la LUT `viridis` (256 entradas RGB) como array numpy precalculado
+- Implementar la LUT `inferno` (256 entradas RGB)
+- Aplicar una LUT a un array numpy 28×28 de valores [0,1] y mostrarlo como textura actualizable
+- Este experimento es el núcleo técnico de la visualización de feature maps — verificarlo aquí evita una sorpresa en Etapa 4
+
+### 0.4 Prototipo del hilo asíncrono
+
+- Crear un hilo (`threading.Thread`) que genera números aleatorios cada 0.5s y los mete en una `queue.Queue`
+- El render loop consume la cola en un `set_frame_callback` y actualiza un `add_text` en la UI
+- Verificar que: (a) el hilo no bloquea la UI, (b) la cola no crece sin límite si el render loop es más lento que el productor, (c) cerrar la ventana también termina el hilo limpiamente (flag de parada compartido)
+- Este patrón es exactamente el del hilo de Grad-CAM (§13.3). Dominarlo aquí evita el peor bug posible en Etapa 4.
+
+### 0.5 Controles interactivos básicos
+
+- Botón que habilita/deshabilita otros controles: `configure_item(tag, enabled=False)`
+- Slider con callback al soltar (`on_deactivated_after_edit`)
+- Checkbox con callback inmediato
+- Combo/selector con lista de opciones
+- Estos patrones cubren el 90% de los controles del Panel 3
+
+---
+
+## Milestone 1 — Familiarización verificada
+
+**Criterios de aceptación**:
+
+- [ ] Cuatro paneles visibles con proporciones 60/40 y 65/35; fondo `#1a1a2e`; bordes correctos
+- [ ] Logo "Talle**CNN**" con colores diferenciados visible en la barra superior
+- [ ] Textura de 28×28 actualizable: cambiar el array numpy se refleja en la UI sin reiniciar
+- [ ] LUTs `viridis` e `inferno` producen el gradiente de colores correcto (verificar visualmente con un gradiente lineal 0→1)
+- [ ] Hilo asíncrono: números aleatorios aparecen en la UI sin bloquear el render loop; cerrar la ventana termina el hilo limpiamente
+- [ ] Botón habilita/deshabilita controles correctamente
+- [ ] Todo el código del sandbox es desechable y no entra al repositorio del proyecto
+
+---
+
+## Etapa 1 — Infraestructura base de la aplicación
+
+**Objetivo**: el esqueleto completo de TalleCNN. Sin datos reales ni modelos, pero con la arquitectura correcta desde el inicio. Todo lo que se construya después se apoya en esta etapa.
+
+### 1.1 Layout definitivo y estructura de archivos
+
+- Crear la estructura de archivos del proyecto (§15.2): `main.py`, `config.py`, `datos.py`, `modelo.py`, `enjambre.py`, `gradcam.py`, `visual.py`, `ui.py`, `estados.py`
+- Layout de cuatro paneles con proporciones exactas de §3.3 (60/40, 65/35)
+- Barra global con todos los controles de §3.1: selector de dataset, slider split, display semilla, botón ⚄, display de arquitectura + dispositivo
+- Cinco pestañas de módulos debajo de la barra global
+- Logo "TalleCNN" en barra global
+
+### 1.2 Máquina de estados
+
+- Variable global `estado: 'IDLE'|'RUNNING'|'PAUSED'|'CONVERGED'` en `estados.py`
+- Función `transicionar(nuevo_estado)` con logging en consola
+- Todas las transiciones de §12.2 como funciones nombradas: `iniciar_entrenamiento()`, `detener()`, `continuar()`, `converger()`, `reiniciar()`, `resetear()`
+- Función `en_estado(*estados) → bool` para consultas limpias en callbacks
+
+### 1.3 Habilitación/deshabilitación de controles
+
+- Implementar la tabla de §9.3 completa: cada control tiene un tag y `configurar_controles(estado)` recorre todos los tags aplicando `enabled=True/False`
+- Verificar cada combinación de la tabla antes de avanzar — los errores aquí aparecen como controles que se pueden usar cuando no deberían
+
+### 1.4 Sistema de notificaciones
+
+- Estructura `notificacion: {texto, tiempo_inicio, duracion}` en `config.py`
+- Función `notificar(texto)` — registra texto y `time.time()` actual
+- Renderizado en zona inferior de Panel 3: fondo `rgba(40,40,80,0.95)`, borde redondeado, fuente 11px color `#aaaacc`
+- Desaparece tras 4 segundos; el callback de frame comprueba `time.time() - tiempo_inicio`
+
+### 1.5 Estructura de datos global y paletas
+
+- Declarar todas las variables de §14 en `config.py` con valores vacíos o None
+- Todas las paletas de color de §11 como constantes (tuplas RGB 0–255)
+- LUTs `viridis` e `inferno` precalculadas al inicio (arrays numpy de forma (256,3))
+- Detección de dispositivo al arrancar: `dispositivo = 'cuda' if torch.cuda.is_available() else 'cpu'`; `cap_enjambre = 8 if dispositivo == 'cuda' else 4`; mostrar en barra global
+
+---
+
+## Milestone 2 — Infraestructura verificada
+
+**Criterios de aceptación**:
+
+- [ ] Cuatro paneles con proporciones correctas; barra global y pestañas funcionales
+- [ ] Cambio de pestaña actualiza `modulo_activo` — verificar en consola
+- [ ] Transiciones de estado correctas al presionar el botón principal (aunque no hagan nada aún)
+- [ ] Etiqueta del botón cambia: "Entrenar enjambre" / "Detener" / "Continuar" / "Reiniciar"
+- [ ] `configurar_controles()` habilita/deshabilita correctamente en los cuatro estados — probar cada combinación
+- [ ] Botón ⚄ genera nueva semilla visible en barra
+- [ ] Notificaciones aparecen y desaparecen a los 4 segundos
+- [ ] GPU detectada (o CPU si no hay GPU): mostrado correctamente en barra global
+- [ ] `cap_enjambre` vale 4 en CPU y 8 en GPU — verificar en consola
+
+---
+
+## Etapa 2 — Motor de datos
+
+**Objetivo**: datasets descargados, normalizados y disponibles como DataLoaders. El carrete de clases funcional. Nada de modelos aún — solo datos.
+
+### 2.1 Descarga y caché de datasets
+
+- `datos.py`: función `obtener_dataset(nombre, ruta_cache)` que descarga con `torchvision.datasets` si no existe la caché local y devuelve `(dataset_train, dataset_test)`
+- Rutas de caché con `pathlib.Path` para portabilidad Linux/Windows
+- Notificación "Descargando [nombre]…" durante la descarga (primer uso)
+- Verificar con Fashion-MNIST: segunda ejecución no descarga, carga de caché
+
+### 2.2 Normalización y DataLoaders
+
+- `normalizar_dataset(dataset_train, dataset_test, n_canales)` → parámetros `(mu, sigma)` calculados sobre train, aplicados a ambos
+- Valores hardcodeados para Fashion-MNIST y MNIST (§2.4); calculados dinámicamente para EMNIST y SVHN en el primer uso y guardados en caché junto al dataset
+- `crear_dataloaders(dataset_train, dataset_test, batch_size, semilla)` → `(loader_train, loader_test)`
+- `worker_init_fn` con semilla derivada para reproducibilidad en multi-proceso
+- Verificar: mismo `semilla` produce exactamente el mismo orden de batches en dos ejecuciones
+
+### 2.3 Carrete de clases
+
+- `generar_carrete(dataset_test, n_clases, red_base, dispositivo)` → lista de tensores, uno por clase
+- Selección por centroide: forward pass sobre un subconjunto del test con `torch.no_grad()`, agrupar features por clase, seleccionar imagen más cercana al centroide L2 de cada clase
+- Si `red_base` es None (antes de crear ningún modelo): seleccionar la imagen más cercana al centroide en el espacio de píxeles como fallback
+- `imagenes_carrete[i]` es el tensor normalizado de la imagen representativa de la clase `i`
+- Verificar visualmente: las 10 imágenes del carrete de Fashion-MNIST son ejemplos limpios y reconocibles de cada clase
+
+### 2.4 Cambio de dataset
+
+- Al cambiar dataset en la barra global: `resetear()` → re-ejecutar §2.1–§2.3 → regenerar carrete → IDLE
+- Si el dataset ya estaba en caché: el proceso completo tarda menos de 3 segundos (Fashion-MNIST)
+- Notificación "Dataset cargado: [nombre] — N_train imágenes, N_test imágenes"
+
+---
+
+## Etapa 3 — Motor PyTorch
+
+**Objetivo**: toda la lógica de modelos y entrenamiento implementada y verificada en consola antes de conectarla a la UI. Esta etapa no produce nada visible — produce clases y funciones correctas.
+
+### 3.1 Definición de modelos (nn.Module)
+
+- `modelo.py`: clase `TalleCNN(nn.Module)` parametrizada por `arquitectura: dict` que cubre todos los casos de §4: arquitectura base, EMNIST, SVHN, variantes de profundidad A0–A5, toggles BN/AE
+- El dict `arquitectura` incluye: `{canales_entrada, n_clases, bloques_conv, filtros, kernel, stride_pool, tipo_pool, usar_bn, usar_ae, fc_oculta}`
+- `forward(x)` devuelve `(logits, reconstruccion)` — `reconstruccion` es None si AE está inactivo; esto simplifica el bucle de entrenamiento
+- `contar_parametros(modelo) → int`: una línea, disponible antes de entrenar
+- Verificar: `TalleCNN({'canales_entrada':1, 'n_clases':10, ...})` con arquitectura base produce la forma de salida correcta (batch×10) para un tensor de entrada (batch×1×28×28)
+
+### 3.2 Generación del enjambre por módulo
+
+- `enjambre.py`: función `generar_enjambre(modulo_activo, config_modulo, semilla, dispositivo) → list[dict]`
+- Cada elemento del enjambre: `{id, etiqueta, color, red, optimizador, historial, estado, contador_conv, n_params, snapshots, ...}` (estructura completa de §14)
+- Una función por módulo: `_enjambre_kernel()`, `_enjambre_filtros()`, `_enjambre_profundidad()`, `_enjambre_pooling()`, `_enjambre_variantes()`
+- `torch.manual_seed(semilla)` antes de instanciar cualquier modelo
+- Verificar: `generar_enjambre('kernel', ...)` produce 3 modelos con `n_params` distintos y colores correctos según §11.1
+
+### 3.3 Bucle de entrenamiento
+
+- `paso_modelo(modelo_dict, loader_train, loader_test, dispositivo) → dict` — una época completa para un modelo: forward, pérdida, backward, step, evaluación test
+- Pérdida compuesta si AE activo: `L_total = L_clf + 0.5 * L_rec`
+- `accuracy_train` calculada sobre el último batch de train (aproximación eficiente; no requiere segundo forward pass completo)
+- Guardar `{epoca, J_train, J_test, accuracy_train, accuracy_test, tiempo_epoca_s}` en `modelo['historial']`
+- Guardar `model.state_dict()` en `modelo['snapshots'][epoca]` para el slider temporal
+- Verificar: 5 épocas de Fashion-MNIST con arquitectura base reducen J_train visiblemente respecto a época 0
+
+### 3.4 Criterios de terminación
+
+- `verificar_convergencia(modelo_dict) → bool`: media móvil de 5 épocas de J_train, condición dual (§12.4), `contador_conv` por modelo
+- `verificar_divergencia(modelo_dict) → str|None`: devuelve `'explosion'`, `'nan'` o None
+- `verificar_limite(modelo_dict, max_epocas) → bool`
+- Verificar: con `lr=10.0` sobre Fashion-MNIST, `verificar_divergencia` dispara en pocas épocas; con `lr=1e-3`, no dispara en 30 épocas
+
+### 3.5 Benchmark de hardware
+
+- Antes de fijar la estrategia de paralelismo: medir tiempo por época para 1, 2, 4 y 8 modelos en CPU y en GPU (si disponible), con Fashion-MNIST y arquitectura base
+- Registrar en `PROGRESO.md`: tiempo por época × N_modelos, consumo de VRAM en GPU
+- Este benchmark informa la decisión abierta de §17 sobre estrategia de paralelismo — no se puede tomar antes de medir
+
+### 3.6 Política de snapshots para slider temporal
+
+- Usando los resultados del benchmark de §3.5, elegir la estrategia
+  de almacenamiento de snapshots antes de continuar. Opciones en orden
+  de preferencia por costo de memoria:
+  (a) guardar `state_dict()` cada N épocas (N configurable en
+  `config.py`, default `SNAPSHOT_CADA_N = 5`);
+  (b) guardar solo las visualizaciones precalculadas (arrays de
+  Grad-CAM y feature maps) en lugar de pesos — mayor disco, menor RAM;
+  (c) guardar pesos completos únicamente del modelo seleccionado
+- Estimaciones de referencia: 4 modelos × A3 × 50 épocas × opción (a)
+  con N=5 → ~10 MB RAM; 8 modelos × A5 × 50 épocas × opción (a) con
+  N=1 → ~400 MB — inaceptable en CPU, borderline en GPU
+- Implementar la estrategia elegida y verificar: `len(snapshots)` para
+  un modelo entrenado 50 épocas con N=5 es exactamente 10
+- La constante `SNAPSHOT_CADA_N` entra en `config.py` junto a las
+  demás constantes de convergencia
+
+### 3.7 Calibración de CONV_J_UMBRAL
+
+- Tras completar §3.3–3.4, entrenar el módulo Filtros (4 modelos)
+  durante 15 épocas con Fashion-MNIST usando el umbral default 1e-3
+- Criterio de aceptación: ningún modelo debe marcar convergencia antes
+  de la época 10. Si alguno lo hace, reducir `CONV_J_UMBRAL` en
+  `config.py` hasta que el criterio se cumpla y documentar el valor
+  final en `PROGRESO.md`
+- Esta calibración es obligatoria antes de M3 — un umbral demasiado
+  laxo invalida todos los experimentos de convergencia posteriores
+
+---
+
+## Milestone 3 — Motor verificado
+
+**Criterios de aceptación** (todo en consola, sin UI):
+
+- [ ] `TalleCNN` con arquitectura base: salida correcta para Fashion-MNIST, MNIST, EMNIST, SVHN — verificar formas
+- [ ] `TalleCNN` con toggle AE: devuelve `(logits, reconstruccion)` con formas correctas; sin AE devuelve `(logits, None)`
+- [ ] `generar_enjambre('kernel', ...)`: 3 modelos, colores `#378ADD / #E8832A / #7B5EA7`, `n_params` distintos
+- [ ] `generar_enjambre('variantes', ...)`: en CPU, 4 modelos (V0–V3); en GPU, 8 modelos (V0–V7)
+- [ ] 5 épocas en Fashion-MNIST reducen J_train al menos un 10% respecto a época 0 (con lr=1e-3)
+- [ ] `verificar_convergencia` no dispara antes de época 5 (necesita historial suficiente)
+- [ ] `verificar_divergencia` detecta NaN e explosión correctamente con casos de prueba forzados
+- [ ] `snapshots[epoca]` guardado correctamente: cargar `state_dict` de época 2 y hacer forward produce salida diferente a la de época 5
+- [ ] Benchmark registrado en `PROGRESO.md`: tiempos por época × N_modelos en el hardware disponible
+- [ ] OOM manejado: provocar OOM artificial (batch_size=4096 o modelo
+      con capas excesivamente grandes) y verificar que el modelo se
+      marca como `'divergente'` con etiqueta "sin memoria" y la
+      aplicación continúa entrenando los demás modelos sin crashear
+- [ ] Calibración completada: `CONV_J_UMBRAL` en `config.py` tiene un
+      valor documentado y verificado; ningún modelo del módulo Filtros
+      marca convergencia antes de época 10 con Fashion-MNIST
+- [ ] Política de snapshots implementada: `SNAPSHOT_CADA_N` definido;
+      `len(snapshots)` correcto para modelo entrenado 50 épocas
+
+---
+
+## Etapa 4 — Hilo asíncrono y Panel 1
+
+**Objetivo**: la visualización central de TalleCNN. Es la etapa más compleja técnicamente. Se construye en orden estricto: primero el hilo aislado, luego Grad-CAM, luego la UI.
+
+### 4.1 Implementación de Grad-CAM
+
+- `gradcam.py`: `calcular_grad_cam(red, imagen, clase_objetivo, capa_target) → np.ndarray (H, W, [0,1])`
+- Hooks: `register_forward_hook` en `capa_target` para activaciones; `register_full_backward_hook` para gradientes
+- En modelos con AE: `capa_target` es siempre la última Conv del encoder (no del decoder)
+- Upsampling bilinear al tamaño de entrada con `F.interpolate`; normalización min-max con epsilon
+- En A0 (Conv sin pool, salida 28×28): el upsampling es identidad — verificar que no introduce artefacto
+- `extraer_feature_maps(red, imagen, nombre_capa) → np.ndarray (N_filtros, H, W)`: forward con hook, sin gradientes
+
+### 4.2 Hilo asíncrono de visualización
+
+- `gradcam.py`: clase `HiloVisual(threading.Thread)` con `cola_ui: queue.Queue` y `señal_epoca: threading.Event`
+- El hilo espera `señal_epoca.wait()`, calcula Grad-CAMs y feature maps de todos los modelos activos, mete resultados en `cola_ui` como tuplas `('grad_cam', modelo_id, array)` y `('feature_maps', modelo_id, arrays)`
+- El render loop de Dear PyGui consume `cola_ui` en el frame callback y actualiza las texturas correspondientes
+- Flag de parada `_detener: threading.Event` — el hilo sale limpiamente cuando se cierra la ventana
+- Verificar el patrón aisladamente antes de integrar: un hilo que simula cálculos lentos (0.5s sleep) y actualiza texturas en la UI sin bloquear el render loop
+
+### 4.3 Nivel superior de Panel 1 — Enjambre de Grad-CAMs
+
+- Una celda por modelo: imagen de muestra como textura + Grad-CAM superpuesto como textura semitransparente
+- Colormap `inferno` aplicado al heatmap antes de subir a textura
+- Borde de color del modelo (§11): 3px normal, 5px si seleccionado, rojo `#E24B4A` si divergente
+- Etiqueta del modelo debajo de la celda: nombre del hiperparámetro
+- Predicción actual: clase + probabilidad, actualizada desde `cola_ui`
+- Epoch tag: "Grad-CAM @ época N" debajo de la predicción
+- Click en celda → `modelo_seleccionado = modelo_id` → actualizar nivel inferior
+
+### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
+
+- Sub-panel "Conv1": galería de N_filtros texturas 48×48 (feature maps de primera capa Conv, colormap `viridis`)
+- Sub-panel "Conv2": galería de N_filtros texturas 48×48 (feature maps de segunda capa Conv)
+- Sub-panel "Latente" (solo si AE activo en el modelo seleccionado): imagen original + reconstruida + diferencia absoluta (colormap `hot`) + etiqueta de dimensiones del espacio latente + L_rec de la última época
+- Los sub-paneles se muestran como pestañas o secciones con título; "Latente" aparece y desaparece dinámicamente según el modelo seleccionado
+
+### 4.5 Slider temporal
+
+- Slider horizontal entre nivel inferior y carrete: rango [0, época_actual], paso 1
+- En RUNNING: marcador sigue la época actual automáticamente, no es arrastrable
+- En PAUSED/CONVERGED: arrastrable — mover a época `e` señaliza al hilo asíncrono que cargue `snapshots[e]` del modelo seleccionado y recalcule Grad-CAM y feature maps
+- Línea vertical en Panel 2 en la época inspeccionada (sincronizada con el slider)
+- Slider oculto en IDLE (no hay historial)
+
+### 4.6 Carrete de clases
+
+- Franja horizontal fija en la parte inferior del Panel 1
+- N texturas (una por clase), borde `#ffffff` en la imagen activa
+- Click en imagen → `imagen_activa_idx` actualizado → señalizar al hilo asíncrono para recalcular Grad-CAMs y feature maps de todos los modelos para la nueva imagen
+- El cambio de imagen no reinicia el entrenamiento
+
+---
+
+## Milestone 4 — Panel 1 verificado
+
+**Criterios de aceptación**:
+
+- [ ] Enjambre de 3 modelos (módulo Kernel) con Grad-CAMs visibles sobre imagen del carrete en época 0
+- [ ] Los Grad-CAMs se actualizan cada época sin bloquear la UI (el render loop no se congela)
+- [ ] Click en celda del enjambre: nivel inferior muestra feature maps del modelo seleccionado
+- [ ] Sub-panel "Latente" aparece para modelos con AE activo y desaparece para los demás
+- [ ] Dimensiones del espacio latente mostradas correctamente: "16×7×7 = 784 dims" para Fashion-MNIST
+- [ ] Slider temporal: en PAUSED, mover al epoch 2 muestra Grad-CAM distinto al de época actual
+- [ ] Cerrar la ventana termina el hilo asíncrono limpiamente (sin bloqueo ni error)
+- [ ] Click en carrete: todo el enjambre actualiza Grad-CAMs para la nueva imagen sin reiniciar entrenamiento
+- [ ] Tooltip de normalización: aparece al hover sobre cualquier celda Grad-CAM
+
+---
+
+## Etapa 5 — Paneles 2, 3 y 4
+
+**Objetivo**: los tres paneles restantes y todos los controles de módulo. Al terminar esta etapa, la aplicación es completamente funcional con Fashion-MNIST y el módulo Kernel.
+
+### 5.1 Panel 2 — curvas de pérdida y accuracy
+
+- Una curva de train por modelo (color de §11, grosor 1.5px), extendida cada época
+- Toggle "Mostrar test": curvas de test (opacidad 40%, grosor 1px)
+- Toggle Pérdida/Accuracy: conmuta eje Y
+- Toggle lineal/log: piso en 1e-8 en modo log
+- Eje Y fijado al inicio: `[0, J_max_época0 × 1.05]`; curvas cortadas si salen del rango
+- Modelo seleccionado: grosor 2.5px, opacidad 100%
+- Modelo en hover: opacidad 80%
+- Línea vertical de epoch inspeccionado (sincronizada con slider de Panel 1)
+- Línea punteada horizontal J*: aparece en CONVERGED
+
+### 5.2 Hover cruzado entre paneles
+
+- Hover sobre curva en Panel 2 → resaltar celda Grad-CAM correspondiente en Panel 1
+- Hover sobre celda Grad-CAM en Panel 1 → resaltar curva correspondiente en Panel 2
+- `modelo_hover` como variable global; ambos paneles la consultan en el render loop
+
+### 5.3 Panel 3 — controles comunes
+
+- Botón principal con etiqueta dinámica por estado
+- Slider épocas máximas: 10–100, paso 5, default según dataset
+- Toggle "Mostrar curvas de test"
+- Miniaturas de modelo: nombre de hiperparámetro + accuracy_test actual; borde de color del modelo
+- Estimación de tiempo restante: `(max_epocas − epoca_actual) × tiempo_medio_últimas_3_épocas`
+- Zona de notificaciones en la parte inferior
+
+### 5.4 Panel 3 — controles específicos por módulo
+
+- **Kernel**: checkboxes 3×3 / 5×5 / 5×7; display "N modelos activos"; mínimo 2 activos
+- **Filtros**: checkboxes ×0.5 / ×1 / ×2 / ×4 con etiquetas (4/8), (8/16), (16/32), (32/64); mínimo 2 activos
+- **Profundidad**: checkboxes A0–A5 con notación compacta; mínimo 2 activos
+- **Pooling**: checkboxes informativos no editables (siempre 3 modelos)
+- **Variantes**: tres toggles grandes AE / BN / Aug; display "N modelos activos (de 8 posibles)"; nota en CPU si cap < 8
+
+### 5.5 Panel 4 — tarjetas de métricas base
+
+- Tarjeta "convergidos": N / total, excluidos entre paréntesis
+- Tarjeta "acc_test final": media y σ (excluyendo divergentes)
+- Tarjeta "épocas mediana": mediana y rango
+- Tarjeta "J_test final": media y σ
+
+### 5.6 Panel 4 — tarjetas de costo computacional
+
+- Tarjeta "parámetros": lista compacta modelo → N_params (disponible desde IDLE, antes de entrenar)
+- Tarjeta "tiempo/época": lista compacta modelo → media últimas 3 épocas en segundos
+- Tarjeta "tiempo total": lista compacta modelo → tiempo acumulado
+- Tarjeta "gap acc": lista compacta modelo → `acc_train − acc_test` con signo; positivo en rojo, negativo en azul
+
+### 5.7 Panel 4 — etiquetas, histograma y tabla
+
+- Tres etiquetas "mejor modelo": mayor accuracy_test, convergió antes, más estable (σ últimas 5 épocas)
+- Histograma de barras: una por modelo, ordenadas por accuracy_test descendente, barras rojas para divergentes
+- Tabla de ranking: solo en CONVERGED, columnas según §10.4
+
+---
+
+## Milestone 5 — Sistema completo verificado (Fashion-MNIST)
+
+**Criterios de aceptación**:
+
+- [ ] Módulo Kernel completo: 3 modelos entrenan en Fashion-MNIST, todos los paneles se actualizan en tiempo real
+- [ ] Toggle Pérdida/Accuracy funciona; Toggle Mostrar test muestra/oculta curvas sin reiniciar
+- [ ] Hover cruzado Panel 1 ↔ Panel 2 funciona en ambas direcciones
+- [ ] Panel 4: tarjetas de métricas excluyendo divergentes — provocar un modelo divergente con lr=10.0 y verificar
+- [ ] Tarjetas de costo: parámetros visibles antes de entrenar; tiempo/época aparece tras la primera época
+- [ ] Gap acc positivo para modelo que sobreajusta (verificar con A5 en módulo Profundidad)
+- [ ] Tabla de ranking visible solo en CONVERGED; desaparece al reiniciar
+- [ ] Slider temporal en PAUSED: Grad-CAM de época 1 visualmente distinto al de época 20
+- [ ] Línea vertical en Panel 2 sincronizada con el slider temporal
+- [ ] Notificaciones de §9.4 aparecen en las situaciones correctas
+- [ ] OOM en GPU (provocado con batch grande artificial): modelo marcado como divergente, aplicación continúa
+
+---
+
+## Etapa 6 — Módulos restantes, robustez y portabilidad
+
+**Objetivo**: los cuatro módulos restantes funcionando, verificación cruzada entre módulos, portabilidad a Victus, y casos borde.
+
+### 6.1 Módulos Filtros, Profundidad, Pooling y Variantes
+
+- Verificar cada módulo con Fashion-MNIST antes de pasar al siguiente
+- Verificar fenómenos pedagógicos esperados:
+  - Filtros ×0.5 (4/8): peor accuracy que ×2 (16/32) tras 20 épocas
+  - Profundidad A0: accuracy claramente inferior a A3 (no puede aprender features jerárquicas)
+  - Pooling None (stride=2): accuracy comparable a Max pero curva de pérdida más irregular
+  - Variantes V2 (BN): convergencia más rápida y estable que V0 (base)
+
+### 6.2 Módulos con datasets alternativos
+
+- Verificar MNIST: arquitectura base funciona igual que con Fashion-MNIST; carrete con dígitos 0–9
+- Verificar EMNIST-Letters: arquitectura documentada (FC→128,
+    salida→26); carrete de 26 letras. Medir el ancho total requerido
+    por 26 miniaturas con el tamaño actual y comparar con el ancho
+    disponible de Panel 1 en la ventana mínima (1100px). Si no cabe:
+    implementar scroll horizontal con rueda del ratón sobre la franja
+    del carrete (opción preferida por no reducir el tamaño de las
+    miniaturas) y documentar la solución en `PROGRESO.md`. Esta
+    verificación es obligatoria antes de M5 — no dejarla para después.
+- Verificar SVHN: arquitectura documentada (3 canales, filtros ×2); normalización por canal RGB
+
+### 6.3 Portabilidad a Victus (Windows)
+
+- Clonar repositorio en Victus
+- `conda env create -f environment.yml` — verificar que instala sin conflictos
+- Ejecutar `main.py`: GPU detectada si disponible (RTX 3050 con driver WSL2 o nativo Windows)
+- Verificar que los paths de caché de datasets funcionan con `pathlib.Path` en Windows
+- Ejecutar el módulo Kernel con Fashion-MNIST: 3 modelos entrenan correctamente
+- Registrar cualquier diferencia de comportamiento respecto a PCU en `PROGRESO.md`
+
+### 6.4 Casos borde y robustez
+
+- Módulo Profundidad con solo A0 seleccionado (mínimo 2 activos bloqueado en UI, pero verificar si se llega por código)
+- Módulo Variantes en CPU con los tres toggles activos: solo V0–V3 entrenan, V4–V7 no se crean
+- Todos los modelos divergen: Panel 4 muestra "Todos divergentes", sin division-by-zero en estadísticas
+- Cambio de dataset en PAUSED: enjambre reiniciado correctamente, historial limpio, snapshots liberados
+- Cambio de módulo en PAUSED: ídem
+- Ventana redimensionada: paneles mantienen proporciones (o se fija tamaño mínimo si la adaptación es costosa)
+
+### 6.5 Benchmark final y ajuste de cap
+
+- Con el hardware real verificado en PCU y Victus, confirmar o ajustar `cap_enjambre`
+- Si una época con 4 modelos tarda más de 3 minutos en CPU: reducir cap a 2 y documentar
+- Registrar tiempos definitivos en `PROGRESO.md` para cada dataset y módulo
+
+---
+
+## Resumen de etapas y dependencias
+
+```
+Etapa 0: Familiarización Dear PyGui (sandbox desechable)
+   ↓
+   [M1: layout, texturas, hilo asíncrono, controles básicos]
+   ↓
+Etapa 1: Infraestructura base (layout real, estados, notificaciones, paletas)
+   ↓
+   [M2: infraestructura completa verificada]
+   ↓
+Etapa 2: Motor de datos (datasets, DataLoaders, normalización, carrete)
+Etapa 3: Motor PyTorch (modelos, enjambre, entrenamiento, criterios, benchmark)
+   ↓
+   [M3: motor verificado en consola — diferencias finitas de snapshots obligatorias]
+   ↓
+Etapa 4: Hilo asíncrono y Panel 1 (Grad-CAM, feature maps, carrete, slider temporal)
+   ↓
+   [M4: Panel 1 verificado con hilo asíncrono limpio]
+   ↓
+Etapa 5: Paneles 2, 3 y 4 (curvas, controles, estadísticas, costo computacional)
+   ↓
+   [M5: sistema completo verificado con Fashion-MNIST + módulo Kernel]
+   ↓
+Etapa 6: Módulos restantes, portabilidad Victus, casos borde, benchmark final
+```
+
+---
+
+## Orden recomendado dentro de cada sesión de Claude Code
+
+1. **Describir la tarea** en términos de la spec (número de sección) antes de pedir código
+2. **Una subtarea a la vez**: no combinar, por ejemplo, Grad-CAM y UI en la misma sesión
+3. **Verificar en consola o visualmente** antes de pasar a la siguiente subtarea
+4. **M1 y M3 son las puertas más duras**: sin Dear PyGui dominado y sin motor verificado, nada de lo que sigue funciona
+5. **La Etapa 4 es la inversión más importante**: el hilo asíncrono mal implementado produce una clase de bugs (condiciones de carrera, bloqueos de UI, memoria creciente) que son casi imposibles de depurar una vez integrados. El prototipo aislado de §4.2 es obligatorio antes de integrar
+
+---
+
+## Decisiones de implementación que afectan el desarrollo
+
+Registradas aquí para referencia al escribir prompts de Claude Code:
+
+- **Texturas de Dear PyGui**: siempre registrar con `add_raw_texture` y actualizar con `set_value(tag, datos_flat)`. Los datos deben ser un array numpy aplanado en formato RGBA float32 [0,1]. Nunca recrear la textura en cada frame — solo actualizar el valor.
+- **LUTs como arrays numpy (256, 4) RGBA**: aplicar con indexación vectorizada `lut[indices]` sobre el array 2D del feature map convertido a uint8. Más rápido que aplicar colormap píxel a píxel.
+- **Superposición Grad-CAM**: combinar imagen original y heatmap con `alpha_blend = imagen * (1−alpha) + heatmap * alpha`, alpha≈0.5, antes de subir a textura. No usar dos texturas superpuestas.
+- **`queue.Queue(maxsize=N_modelos)`**: limitar el tamaño de la cola previene que el hilo de visualización se adelante demasiado al entrenamiento. Si la cola está llena, el hilo espera — comportamiento correcto.
+- **`model.state_dict()` para snapshots**: llamar `{k: v.cpu().clone() for k, v in model.state_dict().items()}` para garantizar que el snapshot está en CPU y no comparte memoria con el modelo activo en GPU.
+- **`torch.no_grad()` para Grad-CAM**: el Grad-CAM requiere gradientes respecto a las activaciones, no respecto a los parámetros. Usar `torch.enable_grad()` dentro del hilo de visualización aunque el contexto exterior esté en `no_grad`.
+- **Separación estricta de hilos**: el hilo de visualización nunca modifica `config.py` directamente — solo escribe en `cola_ui`. El hilo principal consume la cola y actualiza el estado. Cualquier excepción a esta regla produce condiciones de carrera.
+- **Colores como tuplas (R, G, B, A) en Dear PyGui**: todas las funciones de color de dpg esperan valores 0–255 en una tupla de 4 elementos. Las constantes de §11 deben definirse como `(R, G, B, 255)`.
+- **Tamaño de ventana — constantes en `config.py`**: `VIEWPORT_MIN_W = 1100`, `VIEWPORT_MIN_H = 720`, `VIEWPORT_DEF_W = 1280`, `VIEWPORT_DEF_H = 800`. El mínimo está determinado por tres elementos con ancho fijo no negociable: carrete de 10 clases (~400px), enjambre de 4 celdas Grad-CAM (~480px) y galería de 16 feature maps de Conv2. La ventana es redimensionable entre el mínimo y el tamaño que el monitor permita.
+- **Slider temporal en RUNNING — `enabled=False` explícito**: en Dear
+  PyGui un slider "no arrastrable" requiere
+  `configure_item(tag_slider, enabled=False)` desde `configurar_controles()`.
+  No es suficiente ignorar el callback — el usuario puede seguir
+  arrastrando el widget. El slider se habilita solo en PAUSED y
+  CONVERGED; en IDLE se oculta con `configure_item(tag_slider,
+  show=False)`.
+
+---
+
+## Notas para versión futura (v1.1)
+
+- Split train/val/test (70%/15%/15%): convergencia sobre val, test solo al finalizar. Documentado como limitación explícita de v1.0.
+- Matriz de confusión para EMNIST-Letters en Panel 4.
+- Modos del carrete: representativos / aleatorios / mal clasificados.
+- Métricas del espacio latente AE: varianza del vector latente, compresión efectiva.
+- Preview de Data Augmentation en el carrete.
+- Exportación de experimento en JSON con estructura definida en §17.
+- Dropdown de Dropout como cuarto toggle en módulo Variantes (solo GPU).

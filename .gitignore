@@ -1,0 +1,31 @@
+# Entorno conda y Python
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+.venv
+
+# Datasets descargados (se regeneran automáticamente)
+data/
+datasets/
+*.gz
+*.zip
+*.tar
+
+# Caché de PyTorch
+*.pt
+*.pth
+
+# Jupyter (por si acaso)
+.ipynb_checkpoints/
+*.ipynb
+
+# VSCode
+.vscode/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

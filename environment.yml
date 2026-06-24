@@ -1,0 +1,16 @@
+name: tallecnn
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pytorch>=2.0
+  - torchvision>=0.15
+  - pytorch-cuda=12.1
+  - numpy>=1.24
+  - pillow>=9.0
+  - pip
+  - pip:
+    - dearpygui>=1.11

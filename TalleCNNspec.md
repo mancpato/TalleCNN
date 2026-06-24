@@ -1,0 +1,965 @@
+# ESPECIFICACIÓN: TalleCNN
+## Visualizador de Enjambre de Redes Neuronales Convolucionales
+**Versión 1.0** — tecnología: Python 3.11 · PyTorch · Dear PyGui · conda
+
+---
+
+## 1. VISIÓN GENERAL
+
+TalleCNN entrena simultáneamente un enjambre de redes neuronales convolucionales que difieren en un solo hiperparámetro o aspecto de su arquitectura. El alumno observa en tiempo real cómo los feature maps evolucionan de ruido caótico a detectores de bordes y texturas, cómo el Grad-CAM revela qué región de la imagen "mira" cada modelo, y cómo las decisiones de diseño afectan la convergencia y la precisión final.
+
+El principio de diseño central es el mismo que en TalleRNA: **experimento controlado**. En cada módulo varía exactamente una cosa; todo lo demás permanece fijo. Esto hace que las diferencias observadas sean directamente atribuibles al hiperparámetro estudiado.
+
+La visualización es el núcleo pedagógico irrenunciable. En TalleRNA el equivalente era la frontera de decisión; en TalleCNN son los feature maps animados y el enjambre de Grad-CAMs. Sin estas visualizaciones en tiempo real, la herramienta pierde su razón de ser.
+
+TalleCNN es la tercera herramienta de la suite TalleRNA (P3 en el roadmap). Es la primera que abandona el navegador: el stack nativo Python + PyTorch + Dear PyGui permite acceso directo a GPU, cálculo de Grad-CAM en tiempo real, y manejo de datasets reales de imagen sin restricciones de memoria del navegador.
+
+---
+
+## 2. DATASETS
+
+### 2.1 Datasets disponibles
+
+Cuatro datasets, descargados automáticamente vía `torchvision.datasets` en el primer uso y cacheados localmente.
+
+| Nombre | Canales | Clases | Tamaño entrada | Arquitectura |
+|---|---|---|---|---|
+| Fashion-MNIST | 1 (escala de grises) | 10 | 28×28 | Base (default) |
+| MNIST | 1 (escala de grises) | 10 | 28×28 | Base |
+| EMNIST-Letters | 1 (escala de grises) | 26 | 28×28 | Documentada (§2.3) |
+| SVHN | 3 (RGB) | 10 | 32×32 | Documentada (§2.3) |
+
+El dataset activo se selecciona en la barra global. Cambiar de dataset detiene el entrenamiento, descarga si es necesario, regenera el enjambre y transiciona a IDLE.
+
+**Nota pedagógica — split triple (train/val/test)**: en v1.0 se usa únicamente train/test. Esto es una simplificación deliberada: el conjunto test actúa implícitamente como validación durante el entrenamiento, lo que es técnicamente incorrecto en la práctica real. La separación train/val/test — donde la convergencia se decide sobre val y el test solo se consulta al finalizar — es una lección importante que se incorporará en TalleRNN o en una revisión futura de TalleCNN. Puede señalarse en clase como una limitación explícita de la herramienta.
+
+### 2.2 Arquitectura base
+
+Usada con Fashion-MNIST y MNIST.
+
+```
+Entrada (1×28×28)
+→ Conv2d(1, 8, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)   [8×14×14]
+→ Conv2d(8, 16, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)  [16×7×7]
+→ Flatten → FC(784→64) → ReLU → FC(64→10) → Softmax
+```
+
+*BN = Batch Normalization, solo activa si el toggle correspondiente está encendido en el módulo Variantes.
+
+**Pérdida**: Cross-Entropy.
+**Optimizador**: Adam, lr según módulo activo (ver §6).
+**Épocas máximas**: 50 para Fashion-MNIST y MNIST.
+
+### 2.3 Arquitecturas documentadas
+
+**EMNIST-Letters** (26 clases, misma resolución que MNIST):
+
+```
+Entrada (1×28×28)
+→ Conv2d(1, 8, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)   [8×14×14]
+→ Conv2d(8, 16, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)  [16×7×7]
+→ Flatten → FC(784→128) → ReLU → FC(128→26) → Softmax
+```
+
+Diferencia respecto a la base: FC(784→128) en lugar de FC(784→64), y FC(128→26) en lugar de FC(64→10). Justificación: 26 clases requieren mayor capacidad en la cabeza clasificadora.
+
+Épocas máximas: 50.
+
+**SVHN** (color, 32×32):
+
+```
+Entrada (3×32×32)
+→ Conv2d(3, 16, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)   [16×16×16]
+→ Conv2d(16, 32, kernel=3, padding=1) → BN* → ReLU → MaxPool2d(2×2)  [32×8×8]
+→ Flatten → FC(2048→128) → ReLU → FC(128→10) → Softmax
+```
+
+Diferencia respecto a la base: entrada 3 canales, filtros ×2 (16/32), FC(2048→128) por la mayor resolución espacial.
+
+Épocas máximas: 30 (dataset más grande por imagen en color).
+
+### 2.4 Normalización
+
+Normalización estándar por canal, parámetros calculados sobre el conjunto de entrenamiento completo y aplicados también al test:
+
+```
+x_norm = (x − μ_canal) / σ_canal
+```
+
+Valores de referencia para Fashion-MNIST: μ=0.2860, σ=0.3530.
+Para MNIST: μ=0.1307, σ=0.3081.
+Para EMNIST-Letters: calculados al primer uso.
+Para SVHN: μ=(0.4377, 0.4438, 0.4728), σ=(0.1980, 0.2010, 0.1970) por canal RGB.
+
+### 2.5 Data Augmentation (opcional)
+
+Activo solo cuando el toggle correspondiente está encendido en el módulo Variantes. Implementado como `torchvision.transforms` en el DataLoader de entrenamiento. El conjunto de test nunca se augmenta.
+
+Transformaciones aplicadas en tiempo real durante el entrenamiento:
+- Rotación aleatoria: ±15°
+- Traslación aleatoria: hasta 10% en cada eje (height_shift, width_shift)
+
+No se aplica flip horizontal (Fashion-MNIST y letras no son simétricas horizontalmente). Para SVHN sí se permite flip vertical desactivado.
+
+---
+
+## 3. ESTRUCTURA GENERAL DE LA INTERFAZ
+
+### 3.1 Barra global (siempre visible)
+
+Barra horizontal en la parte superior. Persiste independientemente del módulo activo. Todo cambio aquí detiene el entrenamiento y transiciona a IDLE.
+
+```
+[Dataset ▾]  [Split train ──●──]  |  [⚄ semilla: 4721]  |  Conv(8)→Pool→Conv(16)→Pool→FC(64)→10 · Adam
+```
+
+| Control | Tipo | Valores | Notas |
+|---|---|---|---|
+| Dataset | Selector | Fashion-MNIST, MNIST, EMNIST-Letters, SVHN | Descarga automática al primer uso |
+| Split train | Slider | 70%–90%, paso 5% | el resto es test; no hay validación separada |
+| Semilla | Display + botón ⚄ | Entero visible, no editable | Controla inicialización de pesos del enjambre |
+| Arquitectura | Display fijo | Notación compacta · Optimizador | Varía al cambiar dataset |
+
+**Sin slider de ruido**: los datasets son reales o semirreales; el ruido no es un parámetro controlable de la misma forma que en TalleRNA. La variabilidad natural del dataset cumple esa función.
+
+### 3.2 Pestañas de módulos
+
+Cinco pestañas debajo de la barra global. Solo un módulo activo a la vez.
+
+```
+[ Kernel ]  [ Filtros ]  [ Profundidad ]  [ Pooling ]  [ Variantes ]
+```
+
+Al cambiar de pestaña con entrenamiento activo: detener entrenamiento, mantener dataset y semilla, regenerar enjambre con la configuración del nuevo módulo, transicionar a IDLE.
+
+### 3.3 Cuatro paneles principales
+
+```
+┌─────────────────────────────────────────┬──────────────────────────┐
+│  PANEL 1                                │  PANEL 2                 │
+│  Enjambre de Grad-CAMs + Feature Maps   │  Historial de pérdida    │
+│                                         │  y accuracy              │
+├─────────────────────────────────────────┼──────────────────────────┤
+│  PANEL 3                                │  PANEL 4                 │
+│  Controles del módulo                   │  Estadísticas            │
+└─────────────────────────────────────────┴──────────────────────────┘
+```
+
+- Fila superior: 65% del alto disponible
+- Fila inferior: 35% del alto disponible
+- Columnas: 60/40 (Panel 1 más ancho que en TalleRNA, por la naturaleza visual del contenido)
+- Fondo general: `#1a1a2e` (oscuro, para que los feature maps resalten)
+- Bordes entre paneles: `#333355`, 1px
+
+**Nota sobre el fondo oscuro**: a diferencia de TalleRNA (fondo blanco), TalleCNN usa fondo oscuro porque los feature maps y Grad-CAMs son visualizaciones de intensidad que ganan legibilidad sobre oscuro. Los colormaps seleccionados (ver §7) están elegidos para este fondo.
+
+---
+
+## 4. MODELO DE RED NEURONAL
+
+### 4.1 Estructura general de un modelo del enjambre
+
+Cada modelo del enjambre es una instancia de `nn.Module` de PyTorch con la arquitectura correspondiente al dataset activo (§2.2 o §2.3), modificada según el hiperparámetro variable del módulo activo.
+
+Todos los modelos del enjambre comparten:
+- Dataset y split (mismos datos de entrenamiento y test)
+- Semilla de inicialización de pesos (reproducibilidad)
+- Optimizador (Adam, lr fijo según módulo)
+- Épocas máximas
+
+Solo difieren en el hiperparámetro propio del módulo activo.
+
+### 4.2 Funciones de activación
+
+ReLU en todas las capas ocultas de todos los módulos excepto donde el módulo en cuestión lo modifique (no hay módulo de activación en TalleCNN — esa pedagogía ya está cubierta en TalleRNA/TalleRNAmulti). La activación de la capa de salida es siempre Softmax (o equivalente vía CrossEntropyLoss de PyTorch, que lo incorpora internamente).
+
+### 4.3 Función de pérdida
+
+```
+Clasificación: CrossEntropyLoss (PyTorch) — incluye LogSoftmax internamente
+Reconstrucción AE: MSELoss — sobre la imagen normalizada reconstruida vs. original
+Pérdida total con AE activo: L_total = L_clf + λ · L_rec, λ = 0.5 (fijo)
+```
+
+### 4.4 Optimizador
+
+**Adam**, fijo en toda la aplicación. No es un parámetro variable — es el entorno experimental.
+
+```
+lr   = según módulo activo (ver §6)
+β₁   = 0.9
+β₂   = 0.999
+ε    = 1e-8
+weight_decay = 0  (sin L2 por defecto)
+```
+
+### 4.5 Inicialización de pesos
+
+Xavier uniforme para capas Conv2d y FC, siguiendo la práctica estándar con ReLU (aproximación aceptable). Sesgos inicializados en 0. La semilla de PyTorch (`torch.manual_seed`) se fija al valor de la barra global antes de crear cualquier modelo del enjambre.
+
+### 4.6 Autoencoder (módulo Variantes, toggle AE)
+
+Cuando el toggle AE está activo, cada modelo añade un **decoder espejo** al encoder convolucional:
+
+```
+Encoder (compartido con clasificador):
+  Conv(8)→Pool→Conv(16)→Pool  →  vector latente (16×7×7 = 784 dims para Fashion-MNIST)
+
+Decoder (rama adicional):
+  ConvTranspose2d(16,8,2,stride=2) → ReLU           [8×14×14]
+  ConvTranspose2d(8,1,2,stride=2)  → Sigmoid         [1×28×28]
+
+Clasificador (rama adicional):
+  Flatten(784) → FC(64) → ReLU → FC(10) → (CrossEntropyLoss)
+```
+
+Las dos pérdidas se suman con peso λ=0.5 fijo. El decoder no interviene en la clasificación — es una tarea auxiliar que fuerza al encoder a aprender representaciones más ricas.
+
+Para SVHN (3 canales): el decoder termina con `ConvTranspose2d(16,3,2,stride=2) → Sigmoid`.
+
+---
+
+## 5. ENJAMBRE
+
+### 5.1 Tamaño del enjambre
+
+Detectado automáticamente al arrancar la aplicación:
+
+```python
+dispositivo = 'cuda' if torch.cuda.is_available() else 'cpu'
+cap_enjambre = 8 if dispositivo == 'cuda' else 4
+```
+
+El valor detectado y el dispositivo se muestran en la barra global junto a la arquitectura:
+
+```
+Conv(8)→...→10 · Adam · GPU (cap: 8)
+```
+
+El número exacto de modelos activos en cada módulo puede ser menor que `cap_enjambre` si el módulo tiene menos variantes definidas (e.g., módulo Pooling tiene siempre 3 modelos).
+
+### 5.2 Principio de comparabilidad
+
+Mismo que TalleRNA: para aislar el efecto del hiperparámetro variable, todos los demás parámetros son idénticos entre modelos del enjambre. La semilla de inicialización es la misma para todos los modelos (valor de la barra global), de modo que las diferencias observadas son atribuibles únicamente al hiperparámetro que varía.
+
+### 5.3 Entrenamiento en paralelo
+
+Los modelos del enjambre se entrenan en paralelo usando `torch.multiprocessing` o, en GPU, secuencialmente en el mismo dispositivo con gestión explícita de memoria entre modelos. La estrategia concreta se define durante la implementación tras benchmarking. Lo que la spec garantiza es que el bucle de entrenamiento avanza todos los modelos en la misma época antes de actualizar la visualización.
+
+### 5.4 Estado inicial visible (época 0)
+
+Al generar el enjambre en IDLE (antes de entrenar), se calculan los Grad-CAMs y feature maps iniciales de todos los modelos sobre la imagen de muestra activa del carrete. El alumno observa el estado aleatorio antes de que comience el entrenamiento.
+
+---
+
+## 6. MÓDULOS
+
+Cada módulo define un enjambre de modelos que difieren en exactamente un hiperparámetro. Todos los demás parámetros están fijos en los valores de la arquitectura base global.
+
+### 6.1 Módulo — Kernel
+
+| Parámetro | Valor |
+|---|---|
+| Variable | Tamaño del kernel en ambas capas Conv |
+| Opciones | 3×3, 5×5, 5×7 |
+| Modelos | 3 (siempre) |
+| lr fijo | 1e-3 |
+| Padding | Automático para mantener dimensiones espaciales: p = (k−1)/2 para kernels cuadrados; p=(2,3) para 5×7 |
+
+Fenómenos observables: campo receptivo creciente con kernel grande (el modelo "ve" más contexto), pérdida de precisión espacial en kernels grandes, costo computacional.
+
+El kernel 5×7 es asimétrico (ancho × alto en convención PyTorch: height×width = 5×7). Pedagógicamente ilustra que los kernels no necesitan ser cuadrados.
+
+### 6.2 Módulo — Filtros
+
+| Parámetro | Valor |
+|---|---|
+| Variable | Número de filtros en ambas capas Conv, proporcionales |
+| Opciones | ×0.5 → (4, 8), ×1 → (8, 16) base, ×2 → (16, 32), ×4 → (32, 64) |
+| Modelos | 4 (CPU) / 4 (GPU, suficiente para el rango) |
+| lr fijo | 1e-3 |
+
+La relación entre las dos capas Conv se mantiene siempre 1:2 (capa1:capa2). El alumno ve el efecto de la capacidad total sin mezclar la variable de la proporción entre capas.
+
+Fenómenos observables: underfitting con muy pocos filtros (4/8 en espiral), sobreajuste con muchos y dataset pequeño, galería de feature maps más rica con más filtros.
+
+### 6.3 Módulo — Profundidad
+
+Arquitecturas predefinidas con nombre, análogas a T0–T7 de TalleRNA. Checkboxes en Panel 3.
+
+| ID | Notación | Bloques Conv | Capa FC oculta | Parámetros approx. (Fashion-MNIST) |
+|---|---|---|---|---|
+| A0 | Conv(8)→FC(10) | 1 (sin pool) | ninguna | ~6K |
+| A1 | Conv(8)→Pool→FC(10) | 1 | ninguna | ~1.6K |
+| A2 | Conv(8)→Pool→Conv(16)→Pool→FC(10) | 2 | ninguna | ~13K |
+| A3 | Conv(8)→Pool→Conv(16)→Pool→FC(64)→FC(10) | 2 | 64 (base) | ~63K |
+| A4 | Conv(8)→Pool→Conv(16)→Pool→Conv(32)→FC(10) | 3 | ninguna | ~50K |
+| A5 | Conv(8)→Pool→Conv(16)→Pool→Conv(32)→FC(64)→FC(10) | 3 | 64 | ~110K |
+
+Modelos activos: hasta 4 (CPU) / hasta 6 (GPU). Checkboxes con protección: mínimo 2 activos.
+
+lr fijo: 1e-3.
+
+Fenómenos observables: A0/A1 no pueden aprender features jerárquicas, A3 es el compromiso capacidad/velocidad, A5 sobreajusta en Fashion-MNIST sin regularización.
+
+### 6.4 Módulo — Pooling
+
+| Parámetro | Valor |
+|---|---|
+| Variable | Estrategia de reducción espacial |
+| Opciones | Max Pooling 2×2, Average Pooling 2×2, None (stride=2 en Conv) |
+| Modelos | 3 (siempre) |
+| lr fijo | 1e-3 |
+
+Con "None": las capas Conv tienen stride=2 en lugar de stride=1, manteniendo la reducción espacial equivalente. Las dimensiones de FC son idénticas en los tres casos.
+
+Fenómenos observables: Max Pooling preserva features de alta activación (bordes), Average Pooling suaviza, None con stride=2 aprende la reducción (más parámetros, pero mayor flexibilidad).
+
+### 6.5 Módulo — Variantes
+
+Este módulo abandona deliberadamente el principio de una sola variable para estudiar las **interacciones entre técnicas de regularización**. Es un diseño factorial 2³ completo: cada combinación de los tres toggles representa un tratamiento experimental. A diferencia de los módulos Kernel, Filtros, Profundidad y Pooling — donde el experimento controlado aísla un efecto — aquí el objeto de estudio son las interacciones: si BN y DataAug juntos producen un efecto mayor, menor o distinto que cada uno por separado. Esta distinción debe comunicarse al alumno antes de usar el módulo.
+
+| Toggle | Descripción |
+|---|---|
+| AE | Añade decoder espejo para reconstrucción multitarea (§4.6) |
+| BN | Batch Normalization después de cada Conv, antes de ReLU |
+| DataAug | Rotación ±15° + traslación ≤10% en DataLoader de train (§2.5) |
+
+Los tres toggles son independientes. Con los tres activos el enjambre tiene hasta 2³ = 8 combinaciones:
+
+| Modelo | AE | BN | DataAug | Etiqueta |
+|---|---|---|---|---|
+| V0 | ✗ | ✗ | ✗ | base |
+| V1 | ✓ | ✗ | ✗ | AE |
+| V2 | ✗ | ✓ | ✗ | BN |
+| V3 | ✗ | ✗ | ✓ | Aug |
+| V4 | ✓ | ✓ | ✗ | AE+BN |
+| V5 | ✓ | ✗ | ✓ | AE+Aug |
+| V6 | ✗ | ✓ | ✓ | BN+Aug |
+| V7 | ✓ | ✓ | ✓ | AE+BN+Aug |
+
+En CPU (cap=4) se entrenan por defecto V0, V1, V2, V3 (base + cada toggle individual de forma aislada). En GPU (cap=8) se entrenan todos. Justificación: en CPU el objetivo pedagógico es observar el efecto de cada técnica por separado; las combinaciones (V4–V7) requieren GPU donde la capacidad lo permite. V7 (combinación total) es particularmente útil en GPU como punto de referencia del "máximo de regularización disponible".
+
+lr fijo: 1e-3.
+
+Fenómenos observables: impacto de BN en estabilidad y velocidad de convergencia, efecto de DataAug en la brecha train/test, el AE como regularizador implícito por su tarea de reconstrucción.
+
+**Visualización adicional cuando AE está activo**: el Panel 1 muestra una pestaña "Espacio Latente" con imagen original + imagen reconstruida por el decoder para el modelo seleccionado. Ver §7.3.
+
+---
+
+## 7. PANEL 1 — ENJAMBRE DE GRAD-CAMs Y FEATURE MAPS
+
+### 7.1 Descripción general
+
+Panel 1 es el núcleo visual de TalleCNN. Se organiza en dos niveles verticales y una franja inferior fija.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  NIVEL SUPERIOR — Enjambre de Grad-CAMs (una celda por modelo)│
+│  [Grad-CAM M0]  [Grad-CAM M1]  [Grad-CAM M2]  [Grad-CAM M3] │
+├──────────────────────────────────────────────────────────────┤
+│  NIVEL INFERIOR — Galería del modelo seleccionado            │
+│  Feature maps Conv1 ·  Feature maps Conv2 · [Latente si AE] │
+├──────────────────────────────────────────────────────────────┤
+│  SLIDER TEMPORAL  ←────────●────────────────→  época: 12/30  │
+├──────────────────────────────────────────────────────────────┤
+│  CARRETE DE CLASES (franja fija)                             │
+│  [img cl.0] [img cl.1] [img cl.2] ... [img cl.N-1]           │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 7.2 Nivel superior — Enjambre de Grad-CAMs
+
+Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada celda contiene:
+
+- **Imagen de muestra** (la seleccionada en el carrete), escalada a tamaño de celda.
+- **Mapa Grad-CAM superpuesto**: heatmap semitransparente calculado sobre la última capa Conv del **encoder** del modelo, para la clase predicha por ese modelo. Colormap: `inferno` (oscuro=baja activación, amarillo=alta activación). En modelos con AE activo, la "última capa Conv" es la última del encoder (inmediatamente antes del espacio latente), no la última capa transpuesta del decoder — el gradiente de CrossEntropyLoss solo fluye por la rama de clasificación, no por la rama de reconstrucción.
+- **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
+- **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
+- **Borde de color** alrededor de la celda: color propio del modelo en el esquema del módulo (§11). Grosor 3px. Si el modelo está seleccionado: grosor 5px. Si divergente o no-convergido: borde rojo `#E24B4A`.
+
+**Cálculo asíncrono**: el Grad-CAM de cada modelo se calcula en un hilo separado cada época. El entrenamiento no espera al cálculo visual. Los mapas se actualizan en la UI cuando el cálculo termina, lo que puede ser 1–2 épocas después en CPU. La etiqueta de época muestra cuándo fue el último Grad-CAM calculado.
+
+**Grad-CAM** (implementación):
+
+```python
+# Para la última capa Conv del modelo, dado input x y clase c:
+activaciones = hook en forward de última Conv
+gradientes   = hook en backward de CrossEntropyLoss respecto a esa capa
+pesos_canal  = gradientes.mean(dim=[2,3])               # GAP sobre H×W
+cam          = (pesos_canal * activaciones).sum(dim=1)  # suma ponderada
+cam          = F.relu(cam)
+cam          = F.interpolate(cam, tamaño_entrada)       # upsampling bilinear
+cam          = (cam − cam.min()) / (cam.max() + 1e-8)  # normalización [0,1]
+```
+
+**Interacción**: click en cualquier celda del enjambre → ese modelo pasa a ser el modelo seleccionado → el nivel inferior muestra su galería de feature maps.
+
+**Tooltip de normalización**: cada heatmap se normaliza independientemente a [0,1]. Un tooltip sobre cualquier celda advierte: "El Grad-CAM de cada modelo está normalizado de forma independiente. Los colores indican la distribución relativa de atención dentro de ese modelo, no la magnitud absoluta de sus gradientes. No se puede comparar la intensidad entre modelos."
+
+### 7.3 Nivel inferior — Galería del modelo seleccionado
+
+Muestra los feature maps de todas las capas Conv del modelo seleccionado, organizados por capa.
+
+**Sub-panel "Conv1"**: galería de los 8 (o N) feature maps de la primera capa Conv después de ReLU. Cada feature map mostrado como miniatura con colormap `viridis`. Dimensiones originales: 14×14 para Fashion-MNIST/MNIST/EMNIST; 16×16 para SVHN. Escalados a ~48×48px para visualización.
+
+**Sub-panel "Conv2"**: galería de los 16 (o N) feature maps de la segunda capa Conv después de ReLU. Dimensiones originales: 7×7 para datasets 28×28; 8×8 para SVHN. Escalados a ~48×48px.
+
+**Sub-panel "Latente"** (solo visible si toggle AE activo para el modelo seleccionado):
+- Imagen original (escala de grises o RGB, según dataset)
+- Imagen reconstruida por el decoder (misma escala)
+- Diferencia absoluta |original − reconstruida| con colormap `hot`
+- Valor numérico de L_rec (MSE de reconstrucción) de la última época
+- Etiqueta de dimensiones del espacio latente: e.g., "Espacio latente: 16×7×7 = 784 dims" para Fashion-MNIST/MNIST, "16×8×8 = 1024 dims" para SVHN. Permite al alumno relacionar el grado de compresión con la calidad de la reconstrucción.
+
+Los tres sub-paneles tienen pestañas o secciones con título. El sub-panel Latente aparece automáticamente cuando el modelo seleccionado tiene AE activo.
+
+**Actualización**: los feature maps del nivel inferior se actualizan de forma síncrona con el Grad-CAM, en el mismo hilo asíncrono.
+
+### 7.4 Carrete de clases
+
+Franja horizontal fija en la parte inferior de Panel 1. Contiene una imagen representativa por clase del dataset activo.
+
+| Dataset | N imágenes en carrete | Clases |
+|---|---|---|
+| Fashion-MNIST | 10 | Camiseta, Pantalón, Jersey, Vestido, Abrigo, Sandalia, Camisa, Zapatilla, Bolso, Botín |
+| MNIST | 10 | Dígitos 0–9 |
+| EMNIST-Letters | 26 | Letras A–Z |
+| SVHN | 10 | Dígitos 0–9 (en fotos reales) |
+
+**Selección de imagen representativa**: al cambiar de dataset, se selecciona automáticamente la imagen del conjunto de test más cercana al centroide de cada clase en el espacio de features de la red base (calculado con un forward pass rápido antes de mostrar el carrete). Esto garantiza que el carrete muestra ejemplos típicos, no atípicos.
+
+**Interacción**: click en cualquier imagen del carrete → imagen de muestra activa actualizada → todo el enjambre recalcula Grad-CAMs y feature maps para esa imagen. El cambio de imagen de muestra no reinicia el entrenamiento.
+
+**Imagen activa**: borde resaltado `#ffffff` 2px alrededor de la imagen seleccionada en el carrete.
+
+### 7.5 Slider temporal — inspección retrospectiva de épocas
+
+Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alumno navegar retrospectivamente por cualquier época ya entrenada para inspeccionar cómo evolucionaron las visualizaciones.
+
+```
+Época visualizada:  [0]──────────●──────────[30]   época 12 / 30
+                     ↑ inicio    actual      ↑ máx entrenado
+```
+
+**Comportamiento**:
+- El slider solo es interactivo en estados PAUSED y CONVERGED. En RUNNING el marcador avanza automáticamente hasta la época actual y no es arrastrable.
+- Al mover el slider a la época `e`, el sistema recupera los snapshots de pesos de esa época para el modelo seleccionado, recalcula Grad-CAM y feature maps (vía hilo asíncrono), y actualiza el nivel superior e inferior de Panel 1.
+- Las curvas de Panel 2 muestran una línea vertical en la época inspeccionada, sin modificar las curvas completas.
+- Volver al extremo derecho del slider restaura la vista de la época actual.
+
+**Snapshots de pesos**: durante el entrenamiento en RUNNING, se guarda una copia de `model.state_dict()` en cada época para todos los modelos activos. El almacenamiento estimado es `N_modelos × N_epocas × tamaño_modelo`. Para la configuración base (4 modelos × 50 épocas × A3 ~63K params × 4 bytes): ~50 MB en RAM, aceptable. Para configuraciones más grandes (8 modelos × GPU × A5), el límite y estrategia de muestreo (e.g., guardar solo cada 5 épocas) se definen en §17.
+
+**Disponibilidad**: el slider aparece desde la época 1. En IDLE (época 0) no hay historial que inspeccionar y el slider está oculto.
+
+---
+
+## 8. PANEL 2 — HISTORIAL DE PÉRDIDA Y ACCURACY
+
+### 8.1 Contenido
+
+- **Eje x**: época (0 al máximo observado)
+- **Eje y**: pérdida J (Cross-Entropy) o accuracy (%). Fijado al inicio del entrenamiento.
+- **Curva de train**: una línea por modelo, color del esquema del módulo (§11), grosor 1.5px.
+- **Curva de test**: mismo color, opacidad 40%, grosor 1px. Toggle "Mostrar test" para mostrar/ocultar.
+- **Modelo seleccionado**: curvas train grosor 2.5px opacidad 100%; test grosor 1.5px opacidad 100%.
+- **Modelo en hover**: ambas curvas opacidad 80%.
+- **Resto de modelos**: train opacidad 50%, test opacidad 20%.
+- **Toggle Pérdida/Accuracy**: conmuta eje Y entre Cross-Entropy y porcentaje de aciertos en test.
+- **Toggle lineal/log**: en modo log, piso en 1e-8.
+- **Línea punteada horizontal J***: menor J_test observado al finalizar. Color `#cc0000`. Aparece en CONVERGED.
+
+### 8.2 Eje Y — escala inicial
+
+El eje Y se fija al inicio del entrenamiento con el valor de la época 0:
+```
+y_max = max(J_train_epoch0 entre todos los modelos) × 1.05
+y_min = 0
+```
+No se re-escala durante el entrenamiento. Si alguna curva sale del rango (modelo divergente), se corta en el borde visible.
+
+### 8.3 Interacción
+
+- Hover sobre curva → resaltar en Panel 2 y celda Grad-CAM correspondiente en Panel 1.
+- Click sobre curva → seleccionar ese modelo (actualiza nivel inferior de Panel 1).
+
+### 8.4 Reinicio
+
+Al transicionar a IDLE: limpiar completamente el gráfico.
+
+---
+
+## 9. PANEL 3 — CONTROLES DEL MÓDULO
+
+### 9.1 Estructura general (común a todos los módulos)
+
+```
+[ Entrenar enjambre ]     ← etiqueta varía por estado (§12.3)
+
+Épocas máx.:  [slider 10–100, paso 5, default según dataset]
+[ ☑ Mostrar curvas de test ]
+
+── Enjambre ──────────────────────────────────────────────────
+  Miniaturas de modelo con estado y métricas
+  (análogas a los círculos de TalleRNA, pero con nombre y accuracy)
+
+── Controles específicos del módulo ──────────────────────────
+  [varía según módulo activo — ver §9.2]
+
+── Notificaciones ────────────────────────────────────────────
+  [área de mensajes temporales — ver §9.4]
+```
+
+**Sin selector de velocidad**: TalleCNN corre siempre a máxima velocidad disponible. La velocidad no es controlable — depende del hardware. Se muestra la duración estimada restante calculada con la velocidad media de las últimas 3 épocas.
+
+### 9.2 Controles específicos por módulo
+
+**Kernel**:
+Checkboxes [☑ 3×3] [☑ 5×5] [☑ 5×7]. Display "N modelos activos". Mínimo 2 activos.
+
+**Filtros**:
+Checkboxes [☑ ×0.5 (4/8)] [☑ ×1 (8/16)] [☑ ×2 (16/32)] [☑ ×4 (32/64)]. Display "N modelos activos". Mínimo 2 activos.
+
+**Profundidad**:
+Checkboxes [☑ A0] [☑ A1] ... [☑ A5] con notación compacta a la derecha. Display "N modelos seleccionados". Mínimo 2 activos.
+
+**Pooling**:
+Radio buttons (selección única no aplica — son modelos separados): Checkboxes [☑ Max 2×2] [☑ Average 2×2] [☑ None (stride=2)]. Siempre 3 modelos, todos activos, checkboxes informativos no editables.
+
+**Variantes**:
+Tres toggles grandes y claramente etiquetados:
+```
+[  AE  ]  Autoencoder multitarea (reconstrucción + clasificación)
+[  BN  ]  Batch Normalization (Conv → BN → ReLU)
+[ Aug  ]  Data Augmentation (rotación ±15°, traslación ≤10%)
+```
+Display: "N modelos activos (de 8 posibles)". Con los tres toggles activos: 8 modelos. En CPU solo se entrenan los 4 prioritarios (V0, V1, V2, V3).
+
+### 9.3 Estado de controles según máquina de estados
+
+| Control | IDLE | RUNNING | PAUSED | CONVERGED |
+|---|---|---|---|---|
+| Botón principal | Entrenar ✓ | Detener ✓ | Continuar ✓ | Reiniciar ✓ |
+| Épocas máx. | ✓ | ✗ | ✗ | ✓* |
+| Mostrar test | ✓ | ✓ | ✓ | ✓ |
+| Config. módulo | ✓ | ✗ | ✗ | ✓* |
+| Barra global | ✓ | ✓** | ✓** | ✓** |
+| Carrete de clases | ✓ | ✓ | ✓ | ✓ |
+
+*Cambiar en CONVERGED transiciona a IDLE y regenera el enjambre.
+**Cambio en barra global → detiene entrenamiento → IDLE.
+
+### 9.4 Sistema de notificaciones
+
+Área fija en la zona inferior de Panel 3. Mensajes que duran 4 segundos y desaparecen. Estilo: fondo `rgba(40,40,80,0.95)`, borde redondeado 4px, fuente 11px color `#aaaacc`.
+
+| Situación | Mensaje |
+|---|---|
+| Cambio de parámetro en RUNNING | "Cambio ignorado durante entrenamiento" |
+| Cambio de dataset con entrenamiento activo | "Entrenamiento detenido — dataset cambiado" |
+| Cambio de módulo con entrenamiento activo | "Módulo cambiado — enjambre reiniciado" |
+| Épocas máximas alcanzadas sin converger | "Épocas máximas alcanzadas sin convergencia" |
+| Todos los modelos divergieron | "Todas las trayectorias divergieron" |
+| Dataset descargando | "Descargando [nombre]… esto ocurre solo la primera vez" |
+| GPU detectada | "GPU detectada: [nombre]. Cap. enjambre: 8 modelos" |
+
+---
+
+## 10. PANEL 4 — ESTADÍSTICAS DEL ENJAMBRE
+
+### 10.1 Tarjetas de métricas
+
+Actualizadas progresivamente a medida que los modelos terminan. Los divergentes y no-convergidos se excluyen del promedio.
+
+```
+┌─────────────────┐  ┌─────────────────┐
+│  convergidos    │  │  acc_test final │
+│    3 / 4        │  │    88.4%        │
+│  (1 excluido)   │  │   σ = 2.1%      │
+└─────────────────┘  └─────────────────┘
+┌─────────────────┐  ┌─────────────────┐
+│ épocas mediana  │  │  J_test final   │
+│      22         │  │    0.341        │
+│  rango: 18–31   │  │   σ = 0.042     │
+└─────────────────┘  └─────────────────┘
+```
+
+**Tarjetas de costo computacional** (actualizadas al terminar cada modelo):
+
+```
+┌─────────────────┐  ┌─────────────────┐
+│  parámetros     │  │  tiempo/época   │
+│  kernel 3×3     │  │  kernel 3×3     │
+│    63 K         │  │    4.2 s        │
+│  kernel 5×7     │  │  kernel 5×7     │
+│   119 K         │  │   11.8 s        │
+└─────────────────┘  └─────────────────┘
+┌─────────────────┐  ┌─────────────────┐
+│  tiempo total   │  │  gap acc        │
+│  kernel 3×3     │  │ acc_train−test  │
+│    101 s        │  │  kernel 3×3     │
+│  kernel 5×7     │  │    +2.1%        │
+│    295 s        │  │  kernel 5×7     │
+│                 │  │    +8.4%        │
+└─────────────────┘  └─────────────────┘
+```
+
+"Parámetros entrenables": calculado con `sum(p.numel() for p in model.parameters() if p.requires_grad)` al crear cada modelo — disponible antes de entrenar. "Tiempo/época": media de las últimas 3 épocas. "Tiempo total": suma acumulada. "Gap acc": `acc_train − acc_test` de la última época; positivo = sobreajuste, negativo = subajuste (inusual). Las tarjetas de costo muestran todos los modelos del enjambre en lista compacta dentro de cada tarjeta, no una por modelo.
+
+### 10.2 Tres etiquetas de "mejor modelo"
+
+```
+Mayor accuracy_test:   kernel 3×3   (acc = 91.2%, época 24)
+Convergió antes:       kernel 5×5   (época 18)
+Más estable:           kernel 3×3   (σ_J_train últimas 5 épocas = 0.0012)
+```
+
+"Más estable" = menor desviación estándar de J_train en las últimas 5 épocas.
+
+### 10.3 Histograma de accuracy_test final
+
+Barras verticales, una por modelo, ordenadas por accuracy_test descendente. Color según esquema del módulo (§11). Modelos divergentes/no-convergidos: barras rojas `#E24B4A` al extremo derecho con etiqueta de estado. Eje x: etiqueta del modelo. Eje y: accuracy_test (%).
+
+### 10.4 Tabla de ranking
+
+Solo visible en CONVERGED. Ordenada por accuracy_test descendente.
+
+```
+#  │ Modelo       │ J_train │ J_test  │ Acc_test │ Épocas │ Estado
+───┼──────────────┼─────────┼─────────┼──────────┼────────┼───────────────
+1  │ kernel 3×3   │  0.289  │  0.341  │  91.2%   │   24   │ convergido
+2  │ kernel 5×5   │  0.301  │  0.358  │  88.7%   │   18   │ convergido
+3  │ kernel 5×7   │   —     │   —     │   —      │   —    │ no convergido
+```
+
+---
+
+## 11. ESQUEMAS DE COLOR DEL ENJAMBRE
+
+El color de cada modelo es fijo desde que se genera el enjambre. Es el mismo en el borde de la celda Grad-CAM (Panel 1), las curvas de pérdida (Panel 2), las miniaturas de modelo (Panel 3) y las barras del histograma (Panel 4).
+
+### 11.1 Kernel — color por tamaño
+
+| Kernel | Color |
+|---|---|
+| 3×3 | azul `#378ADD` |
+| 5×5 | naranja `#E8832A` |
+| 5×7 | violeta `#7B5EA7` |
+
+### 11.2 Filtros — gradiente por capacidad
+
+```
+t = índice / (N_modelos − 1)
+color = lerpColor(azul_claro, verde_oscuro, t)
+azul_claro   = hsl(200, 70%, 65%)   // ×0.5 (menos capacidad)
+verde_oscuro = hsl(140, 60%, 30%)   // ×4   (más capacidad)
+```
+
+### 11.3 Profundidad — color por complejidad creciente
+
+| ID | Color |
+|---|---|
+| A0 | gris `#888780` |
+| A1 | azul muy claro `#B5D4F4` |
+| A2 | azul claro `#85B7EB` |
+| A3 | azul `#378ADD` (= base) |
+| A4 | verde claro `#97C459` |
+| A5 | verde oscuro `#3B6D11` |
+
+### 11.4 Pooling — color por tipo
+
+| Tipo | Color |
+|---|---|
+| Max 2×2 | azul `#185FA5` |
+| Average 2×2 | coral `#D85A30` |
+| None (stride=2) | verde `#1D9E75` |
+
+### 11.5 Variantes — color por combinación
+
+| ID | Color |
+|---|---|
+| V0 (base) | gris `#888780` |
+| V1 (AE) | azul `#378ADD` |
+| V2 (BN) | naranja `#E8832A` |
+| V3 (Aug) | verde `#1D9E75` |
+| V4 (AE+BN) | violeta `#534AB7` |
+| V5 (AE+Aug) | teal `#0D7E8A` |
+| V6 (BN+Aug) | dorado `#B8860B` |
+| V7 (AE+BN+Aug) | coral `#D85A30` |
+
+---
+
+## 12. MÁQUINA DE ESTADOS
+
+### 12.1 Estados
+
+```
+IDLE       Sin entrenamiento. Enjambre generado, Grad-CAMs y feature maps de
+           época 0 visibles. Configuración completamente editable.
+
+RUNNING    Entrenando época a época. Configuración de módulo bloqueada.
+           Paneles 1, 2 y 4 se actualizan progresivamente.
+           Grad-CAM calculado asíncronamente en hilo separado.
+
+PAUSED     Detenido por usuario. Enjambre a mitad del entrenamiento.
+           Configuración bloqueada. Visualizaciones muestran el estado actual.
+           El carrete de clases sigue siendo interactivo.
+
+CONVERGED  Todos los modelos en estado terminal. Tabla de ranking visible.
+           Configuración editable (con regeneración del enjambre).
+```
+
+### 12.2 Transiciones
+
+```
+IDLE       → RUNNING:   presionar "Entrenar enjambre"
+RUNNING    → PAUSED:    presionar "Detener"
+RUNNING    → CONVERGED: todos los modelos terminaron
+PAUSED     → RUNNING:   presionar "Continuar" (reanuda desde época actual)
+PAUSED     → IDLE:      cambiar config. del módulo o cualquier control de barra global
+CONVERGED  → RUNNING:   presionar "Reiniciar" (reinicia enjambre desde época 0)
+CONVERGED  → IDLE:      cambiar config. del módulo o cualquier control de barra global
+cualquier  → IDLE:      cambiar dataset, split o semilla en barra global
+```
+
+### 12.3 Etiqueta del botón principal
+
+| Estado | Etiqueta |
+|---|---|
+| IDLE | "Entrenar enjambre" |
+| RUNNING | "Detener" |
+| PAUSED | "Continuar" |
+| CONVERGED | "Reiniciar" |
+
+### 12.4 Criterios de terminación por modelo
+
+**Convergido**: ambas condiciones se cumplen durante **5 épocas consecutivas**:
+```
+media_movil_J[t] = mean(J_train[t−4 : t+1])   # media de las últimas 5 épocas
+|media_movil_J[t] − media_movil_J[t−1]| < CONV_J_UMBRAL   # default 1e-3
+accuracy_test[t] >= accuracy_test[t−1] − 0.5%             # no empeora significativamente
+```
+
+Usar media móvil en lugar de diferencia puntual evita falsos positivos por variación estocástica entre mini-batches. El criterio solo puede activarse a partir de la época 5 (necesita historial suficiente).
+
+`CONV_J_UMBRAL` se define en `config.py` con valor inicial 1e-3 y debe calibrarse tras las primeras pruebas con Fashion-MNIST. Rango a explorar: 5e-4 a 2e-3. Criterio de aceptación: ningún modelo del módulo Filtros debe marcar convergencia antes de la época 10.
+
+**Divergente por explosión**:
+```
+J_train[t] > J_train[t−1] × 10  AND  J_train[t] > 1.0
+```
+
+**Divergente por colapso numérico**:
+```
+isnan(cualquier parámetro)  OR  isinf(cualquier parámetro)
+```
+
+**No convergido**: épocas máximas alcanzadas sin cumplir criterio de convergencia ni divergencia.
+
+---
+
+## 13. LÓGICA DE ENTRENAMIENTO
+
+### 13.1 Bucle principal
+
+Por cada época, para cada modelo en estado 'activo':
+
+```
+1. Iterar sobre DataLoader de train (batch completo o mini-batch de 64)
+   Para cada batch:
+   a. Forward pass
+   b. Calcular pérdida (CrossEntropyLoss; + λ·MSELoss si AE activo)
+   c. optimizer.zero_grad()
+   d. loss.backward()
+   e. optimizer.step()
+2. Evaluar sobre test (sin gradientes, torch.no_grad()):
+   J_test, accuracy_test
+3. Guardar {epoca, J_train, J_test, accuracy_test} en historial
+4. Verificar criterios de convergencia/divergencia/límite
+5. Si terminal: actualizar estado del modelo
+```
+
+**Batch size**: 64 (entrenamiento por mini-batches con Adam). Justificación: Fashion-MNIST tiene 60,000 imágenes; batch completo sería computacionalmente prohibitivo. El batch size de 64 es estándar para estos datasets. Si GPU tiene menos de 4 GB VRAM y el módulo Variantes entrena 8 modelos simultáneos con SVHN, reducir a 32.
+
+**Gestión de memoria en GPU**: entre épocas, eliminar tensores intermedios explícitamente y llamar `torch.cuda.empty_cache()` si el entrenamiento es secuencial modelo a modelo. Envolver el forward/backward de cada modelo en `try/except RuntimeError` verificando `'out of memory' in str(e)`: si se detecta OOM, marcar ese modelo como `'divergente'` con etiqueta "sin memoria" y continuar con el resto del enjambre en lugar de crashear la aplicación.
+
+### 13.2 Actualización de visualizaciones
+
+Tras cada época completada por todos los modelos activos:
+- **Panel 2**: extender curvas de pérdida/accuracy.
+- **Panel 3**: actualizar miniaturas de modelo con estado actual y accuracy_test.
+- **Panel 4**: actualizar tarjetas de métricas.
+- **Panel 1 — Grad-CAM**: señalizar al hilo asíncrono que hay una nueva época disponible. El hilo calcula los Grad-CAMs de todos los modelos sobre la imagen activa del carrete y actualiza las celdas del nivel superior cuando termina.
+- **Panel 1 — Feature maps**: actualizados en el mismo evento asíncrono, solo para el modelo seleccionado.
+
+### 13.3 Hilo asíncrono de visualización
+
+```python
+# Pseudocódigo del hilo de visualización
+while entrenando:
+    esperar señal de nueva_epoca
+    for modelo in enjambre:
+        activaciones, gradientes = calcular_grad_cam(modelo, imagen_activa)
+        heatmap = procesar_grad_cam(activaciones, gradientes)
+        cola_ui.put(('grad_cam', modelo.id, heatmap))
+    feature_maps = extraer_feature_maps(modelo_seleccionado, imagen_activa)
+    cola_ui.put(('feature_maps', modelo_seleccionado.id, feature_maps))
+```
+
+Dear PyGui actualiza los elementos de UI consumiendo la `cola_ui` en el callback del render loop, garantizando que la actualización ocurre en el hilo principal de UI.
+
+---
+
+## 14. ESTRUCTURA DE DATOS GLOBAL
+
+```python
+# Configuración global
+dataset_activo:     str          # 'fashion_mnist'|'mnist'|'emnist_letters'|'svhn'
+split_train:        float        # 0.70..0.90
+semilla:            int          # visible en barra global
+dispositivo:        str          # 'cpu'|'cuda'
+cap_enjambre:       int          # 4 (cpu) | 8 (gpu)
+
+# Datos
+datos_train:        DataLoader
+datos_test:         DataLoader
+n_clases:           int          # 10 | 26
+forma_entrada:      tuple        # (C, H, W)
+
+# Carrete de clases
+imagenes_carrete:   list[Tensor]  # una por clase, forma_entrada
+etiquetas_carrete:  list[str]     # nombre de cada clase
+imagen_activa_idx:  int           # índice en imagenes_carrete
+
+# Módulo activo
+modulo_activo:      str          # 'kernel'|'filtros'|'profundidad'|'pooling'|'variantes'
+
+# Estado
+estado:             str          # 'IDLE'|'RUNNING'|'PAUSED'|'CONVERGED'
+epoca_actual:       int
+max_epocas:         int
+mostrar_curvas_test: bool
+
+# Enjambre
+modelos: list[{
+    id:             int,
+    etiqueta:       str,          # e.g. "kernel 5×5", "filtros ×2", "V0: base"
+    color:          tuple,        # (R, G, B) 0–255
+    arquitectura:   dict,         # parámetros completos de la red
+    red:            nn.Module,
+    optimizador:    optim.Adam,
+    historial:      list[dict],   # {epoca, J_train, J_test, accuracy_test, accuracy_train, tiempo_epoca_s}
+    estado:         str,          # 'activo'|'convergido'|'divergente'|'no_convergido'
+    epoca_final:    int|None,
+    contador_conv:  int,
+    n_params:       int,          # calculado al crear el modelo, fijo
+    snapshots:      dict[int, dict],  # {epoca: state_dict} para slider temporal
+
+    # Visualización (actualizados por hilo asíncrono)
+    grad_cam_actual:    np.ndarray|None,  # shape (H, W), valores [0,1]
+    grad_cam_epoca:     int,              # época del último Grad-CAM calculado
+    feature_maps_conv1: np.ndarray|None, # shape (N_filtros, H, W)
+    feature_maps_conv2: np.ndarray|None,
+    imagen_rec:         np.ndarray|None, # solo si AE activo
+}]
+
+modelo_seleccionado:  int|None    # índice en modelos[]
+modelo_hover:         int|None
+
+# Notificación
+notificacion: {texto: str, tiempo_inicio: float, duracion: float}
+
+# Hilo asíncrono
+cola_ui:        queue.Queue
+hilo_visual:    threading.Thread
+señal_epoca:    threading.Event
+```
+
+---
+
+## 15. STACK TECNOLÓGICO Y ORGANIZACIÓN DE ARCHIVOS
+
+### 15.1 Dependencias
+
+```yaml
+# environment.yml
+name: tallecnn
+channels:
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pytorch>=2.0
+  - torchvision>=0.15
+  - dearpygui>=1.11
+  - numpy>=1.24
+  - pillow>=9.0
+  - pip
+```
+
+Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, DataLoaders, Grad-CAM via hooks.
+
+### 15.2 Organización de archivos
+
+```
+/TalleCNN
+├── environment.yml
+├── main.py                  (punto de entrada, bucle Dear PyGui)
+├── config.py                (variables globales, paletas de color, constantes)
+├── datos.py                 (descarga, normalización, DataLoaders, carrete)
+├── modelo.py                (definición nn.Module, inicialización, forward)
+├── enjambre.py              (generación del enjambre por módulo, step de entrenamiento)
+├── gradcam.py               (hooks de activación/gradiente, cálculo de CAM)
+├── visual.py                (renderizado Dear PyGui: paneles, carrete, feature maps)
+├── ui.py                    (controles DOM: barra global, pestañas, Panel 3)
+├── estados.py               (máquina de estados, transiciones, notificaciones)
+└── assets/
+    └── logo_tallecnn.png
+```
+
+### 15.3 Notas de portabilidad
+
+- `torch.cuda.is_available()` detecta GPU en Linux y Windows sin cambios de código.
+- Los paths de caché de datasets usan `pathlib.Path` para compatibilidad cruzada.
+- Dear PyGui funciona igual en Pop!_OS y Windows; no requiere servidor gráfico separado.
+- El `environment.yml` con canal `pytorch` instala los binarios CUDA correctos en ambos SO cuando hay GPU disponible.
+- En WSL2 (Windows), la GPU es accesible si el driver de NVIDIA para WSL2 está instalado (≥ 470.76). Se documenta en el README del proyecto.
+
+---
+
+## 16. NOTAS TÉCNICAS
+
+- **Grad-CAM vs. GradCAM++**: se implementa Grad-CAM estándar (Selvaraju et al., 2017). GradCAM++ es marginalmente mejor para objetos múltiples; no justifica la complejidad adicional en el contexto pedagógico.
+- **Hooks de PyTorch**: `register_forward_hook` y `register_full_backward_hook` para capturar activaciones y gradientes de la última capa Conv sin modificar el forward del modelo. En modelos con AE activo, el hook se registra sobre la última Conv del encoder, no sobre ninguna capa del decoder.
+- **Grad-CAM en A0 (sin MaxPool)**: la arquitectura A0 tiene Conv(8) sin pooling; la salida de la capa Conv es 28×28 (no 14×14). El upsampling bilinear de 28×28 a 28×28 es una operación identidad (`F.interpolate` con `align_corners=False`). El resultado es correcto; verificar en implementación que no se introduce artefacto de interpolación.
+- **Normalización del heatmap por modelo**: cada Grad-CAM se normaliza independientemente a [0,1]. Esto permite comparar la estructura del mapa entre modelos, aunque no la magnitud absoluta de los gradientes. Advertido al alumno mediante tooltip (§7.2).
+- **Feature maps en inferencia**: calculados con `torch.no_grad()` para no contaminar los gradientes del entrenamiento.
+- **Colormap en Dear PyGui**: `viridis` y `inferno` se implementan como LUT (look-up table) de 256 colores precalculada al inicio, aplicada con numpy vectorizado sobre el array del feature map.
+- **Separación de responsabilidades**: `modelo.py` no conoce la UI; `visual.py` no modifica el estado del modelo; `estados.py` es la única fuente de verdad sobre transiciones.
+- **Reproducibilidad**: `torch.manual_seed(semilla)` + `torch.cuda.manual_seed_all(semilla)` antes de crear cualquier modelo del enjambre. El DataLoader usa `worker_init_fn` con semilla derivada para reproducibilidad en multi-proceso.
+- **`CONV_J_UMBRAL` en config.py**: constante de convergencia con valor inicial 1e-3. Documentar junto a ella el rango de valores a probar (5e-4 a 2e-3) y el criterio de aceptación: que ningún modelo del módulo de Filtros marque convergencia antes de la época 10 con Fashion-MNIST.
+
+---
+
+## 17. DECISIONES ABIERTAS PARA IMPLEMENTACIÓN
+
+Registradas aquí para resolución durante el desarrollo, tras benchmarking real:
+
+- **Número exacto de modelos por módulo en CPU**: la cap de 4 es estimada. Verificar con benchmarking tras configurar el entorno conda. Si Fashion-MNIST con A3 tarda más de 5 minutos por época en CPU, reducir cap a 2–3.
+- **Estrategia de paralelismo del enjambre**: `torch.multiprocessing` (un proceso por modelo) vs. entrenamiento secuencial con gestión manual de memoria. Decidir tras medir overhead de `mp.spawn` vs. ganancia de paralelismo real.
+- **Batch size óptimo**: 64 como default. Si GPU tiene menos de 4GB VRAM, reducir a 32 para el módulo Variantes con 8 modelos simultáneos.
+- **Estado adicional EVALUATING**: si durante el uso real se observa que el hilo de Grad-CAM introduce latencia perceptible que confunde al alumno sobre el estado del sistema, añadir un estado visual (no de la máquina de estados) que indique "calculando visualizaciones…".
+- **Tamaño del carrete para EMNIST-Letters**: 26 imágenes pueden no caber horizontalmente en la franja del carrete a resolución estándar. Opciones: scroll horizontal, dos filas, o reducir tamaño de cada miniatura. Decidir en implementación según resolución mínima de pantalla objetivo.
+- **Estrategia de snapshots para slider temporal**: la especificación prevé guardar `state_dict()` en cada época (§7.5). Para configuraciones de alta memoria (8 modelos × GPU × A5 × 50 épocas), el consumo puede exceder la RAM disponible. Alternativas a evaluar: (a) guardar solo cada N épocas (N=5 por defecto, configurable); (b) guardar únicamente las visualizaciones precalculadas (Grad-CAM + feature maps) en lugar de los pesos — mayor consumo de disco pero elimina la necesidad de recalcular; (c) guardar pesos completos solo para el modelo seleccionado. Decidir tras benchmarking de memoria con el dataset más pesado (SVHN, módulo Variantes, GPU).
+
+### Candidatos para v1.1 (no implementar en v1.0)
+
+- **Split train/val/test**: separar explícitamente un conjunto de validación (70%/15%/15%) para que la convergencia se decida sobre val y el test se consulte únicamente al finalizar. Lección pedagógica importante sobre la práctica real; anotada como limitación explícita de v1.0 (ver §2.1).
+- **Matriz de confusión en Panel 4 para EMNIST-Letters**: con 26 clases, la accuracy global oculta dinámicas interesantes (e.g., confusión sistemática entre letras visualmente similares). Una mini-matriz de calor 26×26 enriquecería el análisis pero representa un elemento de UI no trivial en Dear PyGui.
+- **Vista de errores / modos del carrete**: añadir modos alternativos al carrete de representativos: "aleatorios" y "mal clasificados por el modelo seleccionado". El Grad-CAM sobre errores es frecuentemente más pedagógico que sobre aciertos.
+- **Métricas del espacio latente AE**: varianza del vector latente sobre el conjunto de test completo; compresión efectiva. Requiere forward pass adicional; aceptable en CONVERGED.
+- **Preview de Data Augmentation en el carrete**: toggle "ver aug" que aplique una transformación aleatoria visible a la imagen activa, sin alterar el dataset real.
+- **Exportación de experimento**: `experimento.json` con dataset, semilla, módulo activo, configuraciones de cada modelo del enjambre, historial completo y ranking final. Estructura: `{meta: {dataset, semilla, modulo, fecha}, modelos: [{etiqueta, arquitectura, historial, estado, n_params}]}`. Útil para informes y reproducibilidad en clase.
+- **Dropout como toggle en módulo Variantes**: cuarto toggle en §6.5 (aplicado a capas FC). Elevaría el enjambre máximo a 2⁴ = 16 combinaciones, viable solo en GPU.
