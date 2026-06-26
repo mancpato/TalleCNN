@@ -3,9 +3,8 @@
 
 **Última actualización**: 2026-06-26
 **Etapa actual**: Etapa 0 — Familiarización con Dear PyGui
-**Estado general**: Subtareas §0.1 y §0.2 completas como experimentos
-de verificación. Pendiente: §0.3 (texturas y colormaps), §0.4 (hilo
-asíncrono), §0.5 (controles interactivos).
+**Estado general**: Subtareas §0.1–§0.5 completas. Etapa 0 terminada.
+Pendiente: Milestone 1 de verificación y comienzo de Etapa 1.
 
 ---
 
@@ -31,9 +30,50 @@ asíncrono), §0.5 (controles interactivos).
 - Zona de notificación §9.4 prototipada: fondo amarillo suave
   `(255,248,225,230)`, texto `#555555`; `bind_item_theme` aplicado
   correctamente sobre `child_window` (no sobre group interior)
-- Logo TalleCNN cargado como imagen PNG (`recursos/logo_tallecnn.png`,
+- Logo TalleCNN cargado como imagen PNG (`Recursos/logo_tallecnn.png`,
   675×106 px con fondo transparente), escalado a altura de barra,
-  posicionado al extremo derecho
+  posicionado al extremo derecho con `add_image`
+
+### §0.3 — Texturas y colormaps ✅
+`experimentos/03_texturas.py`
+- Textura 28×28 RGBA float32 registrada con `add_raw_texture`,
+  actualizada con `set_value` sin reiniciar la app
+- LUTs `viridis` e `inferno` implementadas como arrays `(256,4)`
+  float32 interpoladas desde puntos de control canónicos de matplotlib
+  (sin dependencia de matplotlib en runtime)
+- Aplicación vectorizada de LUT: `lut[indices]` sobre array 28×28 →
+  RGBA aplanado listo para `set_value`
+- Franjas de verificación 256×30 px para ambas LUTs
+- Medición de tiempo con `time.perf_counter()`: LUT + set_value
+  en < 1 ms para arrays 28×28
+
+### §0.4 — Hilo asíncrono ✅
+`experimentos/04_hilo.py`
+- Hilo productor daemon con `threading.Thread`: genera datos cada 0.5s,
+  los mete en `queue.Queue(maxsize=4)` con `put(timeout=0.5)` bloqueante
+- Render loop consumidor con `while dpg.is_dearpygui_running()` +
+  `queue.get_nowait()` — nunca bloquea el hilo principal
+- Flag de parada `threading.Event` verificado en bucle de pausa y antes
+  de cada `put`; flag de pausa con espera granular de 0.1s
+- Botones Iniciar/Pausar/Detener con habilitación/deshabilitación correcta
+- `set_exit_callback` → `flag_parada.set()` + `join(timeout=2.0)`:
+  cerrar la ventana termina el hilo limpiamente
+- Verificado: "Dropped" siempre 0; "En cola" nunca supera 4;
+  Detener + Iniciar funciona sin reiniciar la app
+
+### §0.5 — Controles interactivos ✅
+`experimentos/05_controles.py`
+- **Patrón 1** — `configure_item(tag, enabled=False/True)` sobre lista
+  de tags; controles deshabilitados no disparan callbacks
+- **Patrón 2** — Slider int con `item_handler_registry` +
+  `add_item_deactivated_after_edit_handler` + `bind_item_handler_registry`;
+  callback solo al soltar, no en cada frame
+- **Patrón 3** — Checkboxes con `callback=` inmediato; estado
+  independiente por widget
+- **Patrón 4** — `add_combo` con `default_value` y `callback=` inmediato
+- **Patrón 5** — Slider float con doble callback: `callback=` para
+  display en tiempo real + handler `deactivated_after_edit` para acción
+  al soltar; ambos coexisten sin interferir
 
 ---
 
@@ -43,25 +83,35 @@ asíncrono), §0.5 (controles interactivos).
   (oscuro), pero se adoptó tema claro `#f0f4f8` coherente con
   TalleRNA y TalleRNAmulti. Decisión confirmada y definitiva.
 - **Logo como imagen PNG**: el Plan §0.2 propone dos `add_text`
-  consecutivos. Se optó por cargar `recursos/logo_tallecnn.png`
+  consecutivos. Se optó por cargar `Recursos/logo_tallecnn.png`
   (generado externamente con tipografía bold) via `add_static_texture`
   + `add_image`. Más robusto multiplataforma que depender de fuentes
   del sistema.
 - **Notificaciones §9.4**: en Dear PyGui, `ChildBg` solo afecta a
   `child_window`, no a `group`. El `bind_item_theme` debe aplicarse
   al `child_window` contenedor.
+- **Render loop manual para consumidor de cola**: `set_frame_callback(N, fn)`
+  solo se dispara en el frame N — no es permanente. Para consumir la cola
+  en cada frame se usa `while dpg.is_dearpygui_running(): fn(); render_frame()`.
+- **LUTs sin matplotlib en runtime**: los 9 puntos de control de viridis
+  e inferno están hardcodeados desde la fuente de matplotlib; `np.interp`
+  produce la tabla de 256 entradas al arrancar.
+- **`item_handler_registry` para handlers de ítem**: en DPG, los handlers
+  (`deactivated_after_edit`, `clicked`, etc.) no pueden ponerse con
+  `parent=tag_del_widget`. Requieren un `item_handler_registry` como
+  contenedor y `bind_item_handler_registry(tag_widget, registry)`.
 - **Constantes de paleta listas para `config.py`**: las tuplas RGBA
   de `02_tema.py` se copiarán sin cambios a `config.py` en Etapa 1.
 
 ---
 
-## PENDIENTE (Etapa 0)
+## PENDIENTE INMEDIATO
 
-| Subtarea | Prioridad | Notas |
-|----------|-----------|-------|
-| **§0.3 Texturas y colormaps** | 🔴 Siguiente | `add_raw_texture`, LUT viridis/inferno, textura 28×28 actualizable |
-| §0.4 Hilo asíncrono | 🟡 | `threading.Thread` + `queue.Queue`, flag de parada, sin bloqueo de UI |
-| §0.5 Controles interactivos | 🟡 | Botón enable/disable, slider `on_deactivated_after_edit`, combo |
+- **Milestone 1** — verificar criterios de aceptación del Plan antes
+  de comenzar Etapa 1 (los cinco experimentos los cubren todos)
+- **Etapa 1** — infraestructura base: estructura de archivos, layout
+  definitivo, máquina de estados, habilitación de controles,
+  notificaciones, paletas en `config.py`
 
 ---
 
@@ -84,7 +134,8 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 - **SO**: Pop!\_OS (PCU primaria), Windows/Victus (cross-platform pendiente)
 - **Hardware PCU**: RTX 3060, 32 GB RAM
-- **Conda env**: `tallecnn` — Python 3.11, PyTorch + cu121, torchvision, dearpygui 2.3.1
+- **Conda env**: `tallecnn` — Python 3.11, PyTorch + cu121, torchvision,
+  dearpygui 2.3.1, Pillow, scipy
 - **CUDA**: confirmado en RTX 3060
 
 ---
@@ -95,3 +146,6 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 |----|-------------|
 | I01 | `bind_item_theme` sobre `group` no aplica `ChildBg` — corregido moviendo el bind al `child_window` contenedor |
 | I02 | Logo con fuente bold: `draw_text` en dpg no soporta bold nativo ni posicionamiento relativo confiable — resuelto cargando PNG externo |
+| I03 | `add_item_deactivated_after_edit_handler(parent=widget)` falla con error de padre incompatible — requiere `item_handler_registry` + `bind_item_handler_registry` |
+| I04 | `cb_pausar` no actualizaba el texto de estado — añadido `set_value("txt_estado_p1", "Estado: PAUSED")` |
+| I05 | Checkboxes del Patrón 3 quedaban deshabilitados por estar en `TAGS_CONFIG` — removidos de la lista; solo sliders y combos se deshabilitan al entrenar |

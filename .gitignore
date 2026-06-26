@@ -8,9 +8,11 @@ __pycache__/
 # Datasets descargados (se regeneran automáticamente)
 data/
 datasets/
+datos/
 *.gz
 *.zip
 *.tar
+
 
 # Caché de PyTorch
 *.pt
