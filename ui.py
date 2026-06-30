@@ -27,6 +27,75 @@ def calcular_geometria(ancho: int, alto: int) -> dict:
     }
 
 
+def cb_boton_principal(sender, app_data):
+    """El botón principal despacha a la transición correcta según el
+    estado actual — la etiqueta ya refleja qué transición corresponde."""
+    if estados.app.en_estado(estados.IDLE):
+        estados.iniciar_entrenamiento()
+    elif estados.app.en_estado(estados.RUNNING):
+        estados.detener()
+    elif estados.app.en_estado(estados.PAUSED):
+        estados.continuar()
+    elif estados.app.en_estado(estados.CONVERGED):
+        estados.reiniciar()
+    _sincronizar_boton_reiniciar()
+
+
+def cb_boton_reiniciar(sender, app_data):
+    """Reinicia el enjambre desde época 0. Disponible en PAUSED (detenido
+    a medio entrenamiento) y CONVERGED — inspirado en TalleRNAmulti."""
+    estados.reiniciar()
+    _sincronizar_boton_reiniciar()
+
+
+def _sincronizar_boton_reiniciar():
+    """El botón Reiniciar solo es visible en PAUSED y CONVERGED."""
+    if dpg.does_item_exist("btn_reiniciar"):
+        visible = estados.app.en_estado(estados.PAUSED, estados.CONVERGED)
+        dpg.configure_item("btn_reiniciar", show=visible)
+
+
+def cb_epocas_max_soltar(sender, app_data):
+    """on_deactivated_after_edit — confirma el valor solo al soltar."""
+    if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
+        # Cambiar épocas máx. a medio entrenamiento no tiene efecto
+        # inmediato; se respeta hasta el próximo reinicio del enjambre.
+        estados.notificar(estados.MSG_CAMBIO_IGNORADO)
+        dpg.set_value("slider_epocas_max", estados.app.epocas_max)
+        return
+    estados.app.epocas_max = dpg.get_value("slider_epocas_max")
+
+
+def construir_panel3_controles():
+    """Contenido real de Panel 3 §1.2/§1.3: botón principal y épocas máx.
+    Se llama después de construir_panel_vacio() para TAG_PANEL3, agregando
+    contenido dentro del child_window ya existente."""
+    with dpg.group(parent=config.TAG_PANEL3):
+        dpg.add_spacer(height=4)
+        with dpg.group(horizontal=True):
+            dpg.add_spacer(width=16)
+            dpg.add_button(tag="btn_principal",
+                           label=estados.ETIQUETA_BOTON[estados.app.estado],
+                           callback=cb_boton_principal, width=200)
+            dpg.add_spacer(width=8)
+            dpg.add_button(tag="btn_reiniciar", label="Reiniciar",
+                           callback=cb_boton_reiniciar, width=110,
+                           show=estados.app.en_estado(estados.PAUSED,
+                                                       estados.CONVERGED))
+        dpg.add_spacer(height=10)
+        with dpg.group(horizontal=True):
+            dpg.add_spacer(width=16)
+            dpg.add_slider_int(tag="slider_epocas_max",
+                               label="Épocas máx.",
+                               default_value=estados.app.epocas_max,
+                               min_value=10, max_value=1000, width=220)
+        with dpg.item_handler_registry() as hr:
+            dpg.add_item_deactivated_after_edit_handler(
+                callback=cb_epocas_max_soltar)
+        dpg.bind_item_handler_registry("slider_epocas_max", hr)
+        dpg.add_spacer(height=16)
+
+
 _ancho_logo_actual = {"valor": 0}
 
 
@@ -215,6 +284,9 @@ def construir_ventana_raiz() -> dict:
                                   g["alto_inf"], "Panel 3 — Controles")
             construir_panel_vacio(config.TAG_PANEL4, g["ancho_der"],
                                   g["alto_inf"], "Panel 4 — Estadísticas")
+
+    construir_panel3_controles()
+    construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
 
     dpg.set_primary_window("ventana_raiz", True)
 

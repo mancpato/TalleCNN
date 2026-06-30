@@ -110,5 +110,21 @@ DISPOSITIVO_DEFECTO       = "CUDA (auto)"
 MAX_MODELOS_CPU = 4
 MAX_MODELOS_GPU = 8
 
+
+def detectar_dispositivo():
+    """Detecta si CUDA está disponible. Import de torch diferido para que
+    config.py no dependa de PyTorch en módulos que solo necesitan colores
+    o layout (por ejemplo los experimentos de sandbox)."""
+    import torch
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def max_modelos_enjambre(dispositivo: str = None) -> int:
+    """Tamaño máximo del enjambre según el dispositivo activo. Si no se
+    especifica, detecta automáticamente."""
+    if dispositivo is None:
+        dispositivo = detectar_dispositivo()
+    return MAX_MODELOS_GPU if dispositivo == "cuda" else MAX_MODELOS_CPU
+
 # ── Viewport ──────────────────────────────────────────────────────────────────
 TITULO_VENTANA = "TalleCNN"

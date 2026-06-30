@@ -40,6 +40,8 @@ TalleCNN/
 - Mostrar diff antes de aplicar cualquier edición a un archivo existente.
 - Verificar que el cambio aterrizó en disco después de cada edición.
 - No tocar archivos fuera del alcance explícito de la tarea.
+- Cuando un archivo es nuevo, generarlo. Cuando se trata de edición, escribir el prompt para CC en VSC.
+- Cuando se use CC indicar cambios necesarios en el modelo, plan first o think hard según se necesite.
 - Cuando una tarea requiera decisión de diseño no resuelta, preguntar
   antes de asumir.
 - Al final de cada sesión, siempre actualizar PROGRESO y hacer commit.

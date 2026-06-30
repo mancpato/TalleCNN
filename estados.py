@@ -31,6 +31,10 @@ class EstadoApp:
     def __init__(self):
         self.estado = IDLE
         self.epoca = 0
+        self.epocas_max = 200
+        self.dataset = config.DATASET_DEFECTO
+        self.dispositivo = config.detectar_dispositivo()
+        self.max_modelos = config.max_modelos_enjambre(self.dispositivo)
         self.notificacion_texto = ""
         self.notificacion_hasta = 0.0  # time.time() en que debe ocultarse
 
@@ -76,8 +80,8 @@ def converger():
 
 
 def reiniciar():
-    """CONVERGED → RUNNING, reinicia el enjambre desde época 0."""
-    if app.en_estado(CONVERGED):
+    """PAUSED o CONVERGED → RUNNING, reinicia el enjambre desde época 0."""
+    if app.en_estado(PAUSED, CONVERGED):
         app.epoca = 0
         app.transicionar(RUNNING)
         _actualizar_boton_principal()

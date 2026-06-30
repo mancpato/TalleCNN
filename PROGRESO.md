@@ -1,10 +1,11 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-06-26
-**Etapa actual**: Etapa 0 — Familiarización con Dear PyGui
-**Estado general**: Subtareas §0.1–§0.5 completas. Etapa 0 terminada.
-Pendiente: Milestone 1 de verificación y comienzo de Etapa 1.
+**Última actualización**: 2026-06-30
+**Etapa actual**: Etapa 1 completada — próximo: Milestone 2 y Etapa 2
+**Estado general**: Etapas 0 y 1 completas. Infraestructura base funcional
+(config, estados, ui, main). Pendiente: Milestone 2 de verificación y
+comienzo de Etapa 2 (motor de datos).
 
 ---
 
@@ -75,6 +76,26 @@ Pendiente: Milestone 1 de verificación y comienzo de Etapa 1.
   display en tiempo real + handler `deactivated_after_edit` para acción
   al soltar; ambos coexisten sin interferir
 
+### §1 — Infraestructura base ✅
+`config.py`, `estados.py`, `ui.py`, `main.py`
+- **`config.py`**: constantes globales definitivas — rutas (`RAIZ_PROYECTO`,
+  `RUTA_LOGO`, etc.), layout (BARRA_H, proporciones, tags de paneles),
+  colores del tema claro, paletas completas de los 5 módulos (§11),
+  parámetros de hardware (CPU máx 4, GPU máx 8), lista de datasets
+- **`estados.py`**: máquina de estados IDLE/RUNNING/PAUSED/CONVERGED;
+  transiciones nombradas (`iniciar_entrenamiento`, `detener`, `continuar`,
+  `converger`, `reiniciar`, `resetear`); sistema de notificaciones temporales
+  con expiración por tiempo (`notificar`, `actualizar_notificacion`)
+- **`ui.py`**: interfaz completa — barra global con logo PNG posicionado a
+  la derecha, 4 paneles con proporciones reales, Panel 3 con botón principal
+  (etiqueta dinámica por estado) + botón secundario "Reiniciar"
+  (visible solo en PAUSED/CONVERGED) + slider épocas máx. con handler
+  `deactivated_after_edit`, zona de notificación en Panel 4, resize
+  funcional con recálculo de proporciones en cada evento
+- **`main.py`**: render loop manual (`while is_dearpygui_running`) con
+  `actualizar_notificacion()` en cada frame; viewport con callback de
+  resize enlazado a `ui.recalcular_paneles`
+
 ---
 
 ## DECISIONES DE IMPLEMENTACIÓN (adicionales a las del Plan)
@@ -107,11 +128,11 @@ Pendiente: Milestone 1 de verificación y comienzo de Etapa 1.
 
 ## PENDIENTE INMEDIATO
 
-- **Milestone 1** — verificar criterios de aceptación del Plan antes
-  de comenzar Etapa 1 (los cinco experimentos los cubren todos)
-- **Etapa 1** — infraestructura base: estructura de archivos, layout
-  definitivo, máquina de estados, habilitación de controles,
-  notificaciones, paletas en `config.py`
+- **Milestone 2** — verificar criterios de aceptación de Etapa 1:
+  layout correcto, máquina de estados funcional, notificaciones,
+  resize, paletas en `config.py`
+- **Etapa 2** — motor de datos: datasets (Fashion-MNIST, MNIST,
+  EMNIST-Letters, SVHN), DataLoaders, normalización, carrete de lotes
 
 ---
 
@@ -149,3 +170,4 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 | I03 | `add_item_deactivated_after_edit_handler(parent=widget)` falla con error de padre incompatible — requiere `item_handler_registry` + `bind_item_handler_registry` |
 | I04 | `cb_pausar` no actualizaba el texto de estado — añadido `set_value("txt_estado_p1", "Estado: PAUSED")` |
 | I05 | Checkboxes del Patrón 3 quedaban deshabilitados por estar en `TAGS_CONFIG` — removidos de la lista; solo sliders y combos se deshabilitan al entrenar |
+| I06 | `reiniciar()` transitaba a RUNNING en vez de IDLE — el entrenamiento arrancaba automáticamente sin esperar que el usuario presionara "Entrenar"; corregido cambiando destino de transición a IDLE en `estados.py:83` |
