@@ -102,6 +102,26 @@ ETIQUETAS_VARIANTES = ["V0 base", "V1 AE", "V2 BN", "V3 Aug",
 DATASETS_DISPONIBLES = ["Fashion-MNIST", "MNIST", "EMNIST-Letters", "SVHN"]
 DATASET_DEFECTO      = "Fashion-MNIST"
 
+# ── Arquitectura base por dataset (§2.2–2.3 spec) ────────────────────────────
+# Parámetros de la arquitectura Base de cada dataset. Los cinco módulos del
+# enjambre parten de estos valores (no de los literales de Fashion-MNIST): los
+# módulos Profundidad y Filtros escalan proporcionalmente sobre `filtros_base`
+# para que A3/×1 coincidan siempre con la Base del dataset activo.
+ARQUITECTURA_BASE_POR_DATASET = {
+    "Fashion-MNIST":  {"canales_entrada": 1, "n_clases": 10,
+                       "filtros_base": (8, 16), "fc_oculta": 64,
+                       "kernel_base": (3, 3)},
+    "MNIST":          {"canales_entrada": 1, "n_clases": 10,
+                       "filtros_base": (8, 16), "fc_oculta": 64,
+                       "kernel_base": (3, 3)},
+    "EMNIST-Letters": {"canales_entrada": 1, "n_clases": 26,
+                       "filtros_base": (8, 16), "fc_oculta": 128,
+                       "kernel_base": (3, 3)},
+    "SVHN":           {"canales_entrada": 3, "n_clases": 10,
+                       "filtros_base": (16, 32), "fc_oculta": 128,
+                       "kernel_base": (3, 3)},
+}
+
 # ── Dispositivo de cómputo ───────────────────────────────────────────────────
 DISPOSITIVOS_DISPONIBLES = ["CPU", "CUDA (auto)"]
 DISPOSITIVO_DEFECTO       = "CUDA (auto)"
@@ -125,6 +145,12 @@ def max_modelos_enjambre(dispositivo: str = None) -> int:
     if dispositivo is None:
         dispositivo = detectar_dispositivo()
     return MAX_MODELOS_GPU if dispositivo == "cuda" else MAX_MODELOS_CPU
+
+# ── Entrenamiento ───────────────────────────────────────────────────────────
+BATCH_SIZE_DEFECTO = 64
+LAMBDA_AE          = 0.5    # peso de L_rec en L_total = L_clf + λ·L_rec
+SNAPSHOT_CADA_N    = 5      # guardar state_dict cada N épocas (rango §3.6: 1–10)
+CONV_J_UMBRAL      = 1e-3   # umbral de convergencia (calibrar §3.7: 5e-4–2e-3)
 
 # ── Viewport ──────────────────────────────────────────────────────────────────
 TITULO_VENTANA = "TalleCNN"

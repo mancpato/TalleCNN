@@ -2,10 +2,10 @@
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
 **Última actualización**: 2026-06-30
-**Etapa actual**: Etapa 1 completada — próximo: Milestone 2 y Etapa 2
-**Estado general**: Etapas 0 y 1 completas. Infraestructura base funcional
-(config, estados, ui, main). Pendiente: Milestone 2 de verificación y
-comienzo de Etapa 2 (motor de datos).
+**Etapa actual**: Etapa 2 completada — próximo: Etapa 3 (motor PyTorch)
+**Estado general**: Etapas 0, 1 y 2 completas. Motor de datos funcional
+(datos.py): descarga/caché, normalización, DataLoaders reproducibles,
+carrete de clases. Pendiente: Etapa 3 — modelos, enjambre, entrenamiento.
 
 ---
 
@@ -76,6 +76,50 @@ comienzo de Etapa 2 (motor de datos).
   display en tiempo real + handler `deactivated_after_edit` para acción
   al soltar; ambos coexisten sin interferir
 
+### Etapa 2 — Motor de datos ✅
+`datos.py`
+
+#### §2.1 — Descarga y caché de datasets ✅
+- `obtener_dataset(nombre, notificar_descarga=None)`: descarga con
+  torchvision si no existe caché local; detección heurística de caché
+  existente por carpeta/archivo según dataset
+- Rutas con `pathlib.Path` vía `config.RUTA_DATOS`
+- Datasets ya descargados previamente en `datos/`: EMNIST, FashionMNIST,
+  MNIST, SVHN (train_32x32.mat, test_32x32.mat)
+
+#### §2.2 — Normalización y DataLoaders ✅
+- `NORM_HARDCODED`: valores estándar de la comunidad para MNIST
+  (mu=0.1307, sigma=0.3081) y Fashion-MNIST (mu=0.2860, sigma=0.3530)
+- `_calcular_norm()`: calcula mu/sigma por canal sobre el dataset
+  completo de train para EMNIST-Letters y SVHN (sin valores estándar
+  tan establecidos); resultado cacheado en `datos/norm_cache.json`
+- `crear_dataloaders(dataset_train, dataset_test, batch_size, semilla)`:
+  usa `torch.Generator` con semilla fija en el train loader; verificado
+  que la misma semilla produce exactamente el mismo orden de batches
+  en dos llamadas distintas
+- `_worker_init_fn`: semilla derivada por worker para reproducibilidad
+  en DataLoader multi-proceso (num_workers > 0)
+
+**Verificado con Fashion-MNIST** (rama hardcodeada):
+train=60000, test=10000, mu=(0.286,), sigma=(0.353,);
+mismo batch en dos llamadas con semilla=42: True.
+
+**Verificado con EMNIST-Letters** (rama calculada+cacheada):
+train=124800, test=20800, mu=(0.1722...,), sigma=(0.3309...,);
+primera llamada (calcula norm): 12.53s; segunda llamada (lee caché):
+0.23s; valores iguales entre ambas llamadas: True (tras fix, ver
+bugs resueltos).
+
+#### §2.3 — Carrete de clases ✅ (parcial)
+- `generar_carrete(dataset_test, n_clases, red_base=None, dispositivo,
+  n_muestra=500)`: agrupa imágenes por clase sobre una submuestra del
+  test, selecciona la más cercana al centroide L2 en espacio de
+  píxeles (fallback sin modelo)
+- Verificado con Fashion-MNIST: 10/10 clases con imagen representativa
+- **Pendiente** (según el plan, depende de Etapa 3): la vía con
+  `red_base` real — forward pass con `torch.no_grad()` y selección por
+  centroide en espacio de features en vez de píxeles crudos
+
 ### §1 — Infraestructura base ✅
 `config.py`, `estados.py`, `ui.py`, `main.py`
 - **`config.py`**: constantes globales definitivas — rutas (`RAIZ_PROYECTO`,
@@ -95,6 +139,22 @@ comienzo de Etapa 2 (motor de datos).
 - **`main.py`**: render loop manual (`while is_dearpygui_running`) con
   `actualizar_notificacion()` en cada frame; viewport con callback de
   resize enlazado a `ui.recalcular_paneles`
+
+### Etapa 3 §3.3 — Bucle de entrenamiento ✅
+- `preparar_loaders()` en datos.py: loader base + loader aumentado
+  opcional (None si no se necesita aug — solo Variantes lo activa).
+- `paso_modelo()` en enjambre.py: una época completa por modelo —
+  forward, pérdida compuesta (L_clf + 0.5·L_rec si AE), backward,
+  step, evaluación test completa, accuracy_train sobre último batch,
+  append a historial, snapshot a CPU cada SNAPSHOT_CADA_N épocas.
+- `avanzar_enjambre()` en enjambre.py: avanza todos los modelos
+  activos una época secuencialmente; despacha loader_train_aug a
+  los modelos con usar_aug=True.
+- 4 constantes nuevas en config.py: BATCH_SIZE_DEFECTO=64,
+  LAMBDA_AE=0.5, SNAPSHOT_CADA_N=5, CONV_J_UMBRAL=1e-3.
+- Verificados: J_train baja de 0.53 a 0.26 en 5 épocas (A3,
+  Fashion-MNIST); snapshots en épocas {5,10}; AE loss > sin AE;
+  aug loader funcional; avanzar_enjambre con V0–V3 correcto.
 
 ---
 
@@ -123,16 +183,64 @@ comienzo de Etapa 2 (motor de datos).
   contenedor y `bind_item_handler_registry(tag_widget, registry)`.
 - **Constantes de paleta listas para `config.py`**: las tuplas RGBA
   de `02_tema.py` se copiarán sin cambios a `config.py` en Etapa 1.
+- **Valores de normalización**: MNIST y Fashion-MNIST usan los
+  estándares de la comunidad (no se calculan); EMNIST-Letters y SVHN
+  se calculan en el primer uso y se cachean en
+  `datos/norm_cache.json`, evitando recalcular en cada arranque.
+- **Carrete con fallback de píxeles**: hasta que exista `modelo.py`
+  (Etapa 3), el carrete de clases selecciona por centroide en espacio
+  de píxeles crudos, no de features.
+- **Conteo de parámetros ≠ capacidad cuando el pooling difiere**: el
+  conteo total de parámetros no es un proxy fiable de capacidad
+  representacional al comparar arquitecturas con distinto pooling. A0
+  (sin pooling) tiene más parámetros que A3 (con pooling), pese a tener
+  menos capacidad representacional, porque su flatten — y la `Linear`
+  final — son mucho mayores al no reducir la resolución espacial.
+  Verificado al construir `modelo.py`, §3.1.
+- **Escalado proporcional de Profundidad y Filtros (§3.2)** ⚠️
+  *extrapolación razonada, no literal de la spec — revisar con
+  cuidado*: los módulos Profundidad (A0–A5) y Filtros (×0.5/×1/×2/×4)
+  escalan proporcionalmente sobre `filtros_base` del dataset activo, en
+  lugar de usar los valores absolutos de las tablas de la spec (que
+  están calculados solo sobre Fashion-MNIST). Garantiza que A3
+  (Profundidad) y ×1 (Filtros) coincidan **siempre** con la Base del
+  dataset activo, preservando la comparabilidad de §5.2 también entre
+  datasets. Verificado: ×1 en SVHN da (16,32) = Base SVHN, y A3 en
+  Fashion-MNIST iguala exactamente los n_params de la Base.
+- **Tiempo por época en CPU (Fashion-MNIST, A3, batch=64)**: 20–30s
+  medido en PCU (RTX 3060, CPU). Con cap=4 y 50 épocas máximas el
+  peor caso es ~100 min en CPU — excesivo para clase. A revisar en
+  §3.5 (benchmark): posible reducción de cap a 2 en CPU o de épocas
+  máximas por defecto. No bloquea §3.4.
+- **accuracy_train en `paso_modelo`**: calculada solo sobre el último
+  batch de train (aproximación eficiente — evita un segundo forward
+  pass completo). Suficiente para mostrar tendencia, no para
+  comparación rigurosa con accuracy_test.
 
 ---
 
 ## PENDIENTE INMEDIATO
 
-- **Milestone 2** — verificar criterios de aceptación de Etapa 1:
-  layout correcto, máquina de estados funcional, notificaciones,
-  resize, paletas en `config.py`
-- **Etapa 2** — motor de datos: datasets (Fashion-MNIST, MNIST,
-  EMNIST-Letters, SVHN), DataLoaders, normalización, carrete de lotes
+- **Etapa 3** — motor PyTorch:
+  - **§3.1 `modelo.py` ✅** — clase `TalleCNN(nn.Module)` parametrizada
+    por dict `arquitectura`; encoder Conv configurable, cabeza FC,
+    BatchNorm opcional, decoder AE estático (fiel a spec §4.6), forward
+    `(logits, reconstruccion)`, `contar_parametros()`. Verificada con 6
+    casos (A0, A3, A5, Kernel 5×7, EMNIST, SVHN+AE): formas correctas.
+  - **§3.2 `enjambre.py` ✅** — `generar_enjambre(modulo, dataset,
+    semilla, dispositivo, config_modulo=None)`: fija semilla global una
+    vez (§4.5, sin semillas por modelo) y despacha a una de las 5
+    funciones internas (kernel/filtros/profundidad/pooling/variantes).
+    Cada modelo es un dict (red `.to(dispositivo)`, optimizador Adam
+    lr=1e-3, metadatos, estado 'activo', historial vacío). Cap por
+    hardware vía `config.max_modelos_enjambre()`. Añadido a config.py:
+    `ARQUITECTURA_BASE_POR_DATASET`. Verificado con los 5 módulos sobre
+    Fashion-MNIST/SVHN (CPU y GPU): formas, n_params, colores y caps OK.
+  - **§3.3 Bucle de entrenamiento ✅** — `preparar_loaders`,
+    `paso_modelo`, `avanzar_enjambre` (ver ETAPAS COMPLETADAS).
+  - **§3.4** — Criterios de terminación: `verificar_convergencia`,
+    `verificar_divergencia`, `verificar_limite` + integración en
+    `avanzar_enjambre` (OOM handling incluido). Prompt listo.
 
 ---
 
@@ -142,8 +250,6 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 | Etapa | Contenido | Milestone |
 |-------|-----------|-----------|
-| 1 | Infraestructura base: layout real, estados, notificaciones, paletas | M2 |
-| 2 | Motor de datos: datasets, DataLoaders, normalización, carrete | — |
 | 3 | Motor PyTorch: modelos, enjambre, entrenamiento, criterios | M3 |
 | 4 | Hilo asíncrono y Panel 1: Grad-CAM, feature maps, slider temporal | M4 |
 | 5 | Paneles 2, 3 y 4: curvas, controles, estadísticas | M5 |
@@ -171,3 +277,4 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 | I04 | `cb_pausar` no actualizaba el texto de estado — añadido `set_value("txt_estado_p1", "Estado: PAUSED")` |
 | I05 | Checkboxes del Patrón 3 quedaban deshabilitados por estar en `TAGS_CONFIG` — removidos de la lista; solo sliders y combos se deshabilitan al entrenar |
 | I06 | `reiniciar()` transitaba a RUNNING en vez de IDLE — el entrenamiento arrancaba automáticamente sin esperar que el usuario presionara "Entrenar"; corregido cambiando destino de transición a IDLE en `estados.py:83` |
+| I07 | `_cargar_cache_norm()` devolvía mu/sigma como listas (json.load), no tuplas — `mu == mu2` daba False entre caché y cálculo fresco aunque los valores numéricos coincidieran. Corregido convirtiendo a tuplas al leer el JSON. |
