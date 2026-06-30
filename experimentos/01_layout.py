@@ -1,3 +1,14 @@
+# Estos archivos del directorio experimentos sirven como tutoriales de 
+# DearPyGui, para aprender a usarlo y ver ejemplos de código.
+
+# Cada experimento resolvió una pregunta concreta:
+
+# 01_layout.py → cómo hacer resize proporcional
+# 02_tema.py → cómo aplicar temas y por qué ChildBg no funciona en group
+# 03_texturas.py → cómo actualizar texturas sin recrearlas, y que la LUT cuesta 0.075 ms
+# 04_hilo.py → el patrón productor/consumidor con queue.Queue y ciclo de vida limpio
+# 05_controles.py → qué controles van en el grupo deshabilitable y cuáles no
+
 import dearpygui.dearpygui as dpg
 
 BARRA_H = 60
