@@ -1,0 +1,114 @@
+"""
+config.py — TalleCNN
+Constantes globales: layout, tema, paletas de §11, rutas.
+Sin lógica — solo valores. Consultado por ui.py, visual.py, estados.py.
+"""
+
+from pathlib import Path
+
+# ── Rutas ────────────────────────────────────────────────────────────────────
+RAIZ_PROYECTO = Path(__file__).parent
+RUTA_RECURSOS = RAIZ_PROYECTO / "Recursos"
+RUTA_LOGO     = RUTA_RECURSOS / "logo_tallecnn.png"
+RUTA_DATOS    = RAIZ_PROYECTO / "datos"
+
+# ── Layout ───────────────────────────────────────────────────────────────────
+BARRA_H = 60
+ANCHO_DEF, ALTO_DEF = 1280, 800
+ANCHO_MIN, ALTO_MIN = 1100, 720
+
+PROP_HORIZONTAL = 0.60   # ancho izquierdo / ancho total
+PROP_VERTICAL   = 0.65   # alto superior / alto disponible
+
+TAG_BARRA  = "barra_global"
+TAG_PANEL1 = "panel1"
+TAG_PANEL2 = "panel2"
+TAG_PANEL3 = "panel3"
+TAG_PANEL4 = "panel4"
+
+# ── Colores base del tema (claro) ───────────────────────────────────────────
+COLOR_FONDO        = (240, 244, 248, 255)  # #f0f4f8
+COLOR_BORDE        = (200, 208, 216, 255)  # #c8d0d8
+COLOR_TEXTO        = (51,  51,  51,  255)  # #333333
+COLOR_ATENUADO     = (120, 130, 140, 255)
+COLOR_GRIS_LOGO    = (136, 135, 128, 255)  # #888780 — "Talle"
+COLOR_NARANJA_LOGO = (232, 131, 42,  255)  # #E8832A — "CNN"
+
+# ── Notificaciones §9.4 ─────────────────────────────────────────────────────
+COLOR_NOTIF_FONDO  = (255, 248, 225, 230)  # amarillo suave
+COLOR_NOTIF_BORDE  = (200, 180, 120, 255)
+COLOR_NOTIF_TEXTO  = (85,  85,  85,  255)  # #555555
+DURACION_NOTIF_S   = 4.0   # segundos visibles antes de desaparecer
+
+# ── Colores de estado de modelo (compartidos entre paneles) ────────────────
+COLOR_DIVERGENTE = (226, 75,  74,  255)  # #E24B4A
+COLOR_J_ESTRELLA = (204, 0,   0,   255)  # #cc0000
+COLOR_CONVERGIDO = (29,  158, 117, 255)  # #1D9E75 — verde, anillo de estado
+
+# ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
+COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
+COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A
+COLOR_KERNEL_5X7 = (123, 94,  167, 255)  # #7B5EA7
+
+PALETA_KERNEL    = [COLOR_KERNEL_3X3, COLOR_KERNEL_5X5, COLOR_KERNEL_5X7]
+ETIQUETAS_KERNEL = ["3×3", "5×5", "5×7"]
+
+# ── §11.2 Filtros — gradiente azul_claro → verde_oscuro ─────────────────────
+COLOR_FILTROS_X05 = (181, 212, 244, 255)  # #B5D4F4
+COLOR_FILTROS_X1  = (133, 183, 235, 255)  # #85B7EB
+COLOR_FILTROS_X2  = (55,  138, 221, 255)  # #378ADD
+COLOR_FILTROS_X4  = (59,  109, 17,  255)  # #3B6D11
+
+PALETA_FILTROS    = [COLOR_FILTROS_X05, COLOR_FILTROS_X1,
+                      COLOR_FILTROS_X2, COLOR_FILTROS_X4]
+ETIQUETAS_FILTROS = ["×0.5\n(4/8)", "×1\n(8/16)", "×2\n(16/32)", "×4\n(32/64)"]
+
+# ── §11.3 Profundidad — color por complejidad creciente ─────────────────────
+COLOR_PROF_A0 = (136, 135, 128, 255)  # #888780
+COLOR_PROF_A1 = (181, 212, 244, 255)  # #B5D4F4
+COLOR_PROF_A2 = (133, 183, 235, 255)  # #85B7EB
+COLOR_PROF_A3 = (55,  138, 221, 255)  # #378ADD (= base)
+COLOR_PROF_A4 = (151, 196, 89,  255)  # #97C459
+COLOR_PROF_A5 = (59,  109, 17,  255)  # #3B6D11
+
+PALETA_PROF    = [COLOR_PROF_A0, COLOR_PROF_A1, COLOR_PROF_A2,
+                   COLOR_PROF_A3, COLOR_PROF_A4, COLOR_PROF_A5]
+ETIQUETAS_PROF = ["A0", "A1", "A2", "A3", "A4", "A5"]
+
+# ── §11.4 Pooling — color por tipo ──────────────────────────────────────────
+COLOR_POOL_MAX  = (24,  95,  165, 255)  # #185FA5
+COLOR_POOL_AVG  = (216, 90,  48,  255)  # #D85A30
+COLOR_POOL_NONE = (29,  158, 117, 255)  # #1D9E75
+
+PALETA_POOL    = [COLOR_POOL_MAX, COLOR_POOL_AVG, COLOR_POOL_NONE]
+ETIQUETAS_POOL = ["Max 2×2", "Avg 2×2", "Sin pool"]
+
+# ── §11.5 Variantes — color por combinación (factorial 2³) ─────────────────
+COLOR_VAR_V0 = (136, 135, 128, 255)  # #888780 — base
+COLOR_VAR_V1 = (55,  138, 221, 255)  # #378ADD — AE
+COLOR_VAR_V2 = (232, 131, 42,  255)  # #E8832A — BN
+COLOR_VAR_V3 = (29,  158, 117, 255)  # #1D9E75 — Aug
+COLOR_VAR_V4 = (83,  74,  183, 255)  # #534AB7 — AE+BN
+COLOR_VAR_V5 = (13,  126, 138, 255)  # #0D7E8A — AE+Aug
+COLOR_VAR_V6 = (184, 134, 11,  255)  # #B8860B — BN+Aug
+COLOR_VAR_V7 = (216, 90,  48,  255)  # #D85A30 — AE+BN+Aug
+
+PALETA_VARIANTES    = [COLOR_VAR_V0, COLOR_VAR_V1, COLOR_VAR_V2, COLOR_VAR_V3,
+                        COLOR_VAR_V4, COLOR_VAR_V5, COLOR_VAR_V6, COLOR_VAR_V7]
+ETIQUETAS_VARIANTES = ["V0 base", "V1 AE", "V2 BN", "V3 Aug",
+                        "V4 AE+BN", "V5 AE+Aug", "V6 BN+Aug", "V7 AE+BN+Aug"]
+
+# ── Datasets disponibles (§ Plan) ───────────────────────────────────────────
+DATASETS_DISPONIBLES = ["Fashion-MNIST", "MNIST", "EMNIST-Letters", "SVHN"]
+DATASET_DEFECTO      = "Fashion-MNIST"
+
+# ── Dispositivo de cómputo ───────────────────────────────────────────────────
+DISPOSITIVOS_DISPONIBLES = ["CPU", "CUDA (auto)"]
+DISPOSITIVO_DEFECTO       = "CUDA (auto)"
+
+# ── Enjambre: tamaño según hardware ─────────────────────────────────────────
+MAX_MODELOS_CPU = 4
+MAX_MODELOS_GPU = 8
+
+# ── Viewport ──────────────────────────────────────────────────────────────────
+TITULO_VENTANA = "TalleCNN"
