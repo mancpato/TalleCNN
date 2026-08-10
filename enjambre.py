@@ -411,10 +411,16 @@ def verificar_divergencia(modelo_dict: dict) -> str | None:
     ('nan' | 'explosion') o None si el modelo sigue sano. El motivo 'sin_memoria'
     no se detecta aquí: nace de la excepción de OOM en avanzar_enjambre.
 
+    Hay dos detectores de explosión y hacen falta los dos (D14). El de ratio
+    (J[t] > J[t−1]·10) no puede ver una explosión que ocurre DENTRO de la época
+    1: no existe J[t−1], y a partir de la época 2 Adam re-normaliza y J baja, con
+    lo que la ventana de detección se cierra de forma permanente. El absoluto
+    (J > DIV_J_ABS_FACTOR·log K) sí dispara en la época 1.
+
     El orden importa: primero NaN/Inf (barato, sobre J_train), luego NaN en los
-    parámetros de la red, y solo al final la explosión. Con J_train = NaN toda
+    parámetros de la red, y solo al final las explosiones. Con J_train = NaN toda
     comparación devuelve False, así que comprobar la explosión antes dejaría
-    pasar un modelo ya muerto.
+    pasar un modelo ya muerto reportándolo con el motivo equivocado.
     """
     historial = modelo_dict["historial"]
     if len(historial) == 0:
@@ -429,6 +435,13 @@ def verificar_divergencia(modelo_dict: dict) -> str | None:
            for p in modelo_dict["red"].parameters()):
         return "nan"
 
+    # Explosión absoluta: no depende de la época anterior, así que puede
+    # disparar ya en la época 1 (D14). Un modelo sano arranca en J ≈ log K.
+    n_clases = modelo_dict["arquitectura"]["n_clases"]
+    if J_train > config.DIV_J_ABS_FACTOR * math.log(n_clases):
+        return "explosion"
+
+    # Explosión por ratio: crecimiento brusco entre dos épocas consecutivas.
     if len(historial) >= 2:
         J_prev = historial[-2]["J_train"]
         if (J_train > J_prev * config.DIV_FACTOR

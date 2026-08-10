@@ -158,7 +158,7 @@ bugs resueltos).
   Fashion-MNIST); snapshots en épocas {5,10}; AE loss > sin AE;
   aug loader funcional; avanzar_enjambre con V0–V3 correcto.
 
-### Etapa 3 §3.4 — Criterios de terminación por modelo ✅
+### Etapa 3 §3.4 — Criterios de terminación por modelo ✅ CERRADA (incluye §3.4b)
 `enjambre.py`, `config.py`
 
 - `verificar_convergencia(modelo_dict) -> bool` — dos medias móviles de
@@ -167,7 +167,8 @@ bugs resueltos).
   actualiza `contador_conv` (incremento o reset a 0, nunca decremento).
 - `verificar_divergencia(modelo_dict) -> str|None` — devuelve
   `'nan'` / `'explosion'` / `None`. Orden: NaN/Inf en `J_train` →
-  NaN/Inf en los parámetros → explosión (×10 y > 1.0).
+  NaN/Inf en los parámetros → explosión absoluta (`J > 10·log K`,
+  añadida en §3.4b, D14) → explosión por ratio (×10 y > 1.0, t≥2).
 - `verificar_limite(modelo_dict, max_epocas) -> bool`.
 - `enjambre_terminado(modelos) -> bool` — la consultará `main.py` para
   saber cuándo llamar a `estados.converger()`.
@@ -176,10 +177,11 @@ bugs resueltos).
   aplicación de los criterios en orden divergencia → convergencia →
   límite.
 - Campo `motivo` añadido al dict de modelo en `_crear_modelo`.
-- 5 constantes nuevas en `config.py`: `CONV_VENTANA=5`,
+- 6 constantes nuevas en `config.py`: `CONV_VENTANA=5`,
   `CONV_EPOCAS_CONSEC=5`, `CONV_TOL_ACC=0.005`, `DIV_FACTOR=10.0`,
-  `DIV_J_MIN=1.0`; comentario de `CONV_J_UMBRAL` actualizado con el
-  nuevo criterio de calibración.
+  `DIV_J_MIN=1.0` y `DIV_J_ABS_FACTOR=10.0` (§3.4b); comentario de
+  `CONV_J_UMBRAL` actualizado con el nuevo criterio de calibración, y
+  notas de escala efectiva en `CONV_J_UMBRAL` y `CONV_TOL_ACC` (D15).
 
 **Verificado** con batería de 8 casos (`verify_34.py`, temporal):
 
@@ -306,6 +308,50 @@ bugs resueltos).
 - **D13** — las constantes van a `config.py`, no como literales en
   `enjambre.py`, porque §3.7 va a requerir calibrarlas.
 
+### §3.4b — Cierre (D14, D15)
+
+- **D14** ⚠️ *extrapola la spec* — **criterio de divergencia absoluto**:
+  `J_train > DIV_J_ABS_FACTOR · log(n_clases)` ⇒ `'explosion'`, con
+  `DIV_J_ABS_FACTOR = 10.0` (K=10 → 23.03; K=26 → 32.58). Resuelve el
+  hallazgo de TEST 3a: el criterio de ratio tiene un punto ciego
+  permanente y no puede ver una explosión que ocurre **dentro de la
+  época 1** — en t=1 no existe `J[t−1]`, y desde t=2 Adam re-normaliza
+  y J *baja*, cerrando la ventana de detección para siempre. Sin él, un
+  modelo con `lr=10.0` entrenaba 10 épocas de basura y terminaba
+  `'no_convergido'`: cierto pero engañoso para el alumno. Reutiliza el
+  motivo `'explosion'` — la causa física es la misma, solo cambia el
+  detector. Se evalúa después de los chequeos de NaN (un `J_train` NaN
+  debe reportarse como `'nan'`) y antes del de ratio.
+  **Margen verificado**: modelo sano max J=1.67 (×13.8 de holgura);
+  modelo con AE y pérdida compuesta max J=2.38 (×9.7). Beneficio
+  secundario: mata el modelo en la época 1 en vez de gastar 9 épocas
+  más (~4 min de CPU por modelo explotado).
+- **D15** ⚠️ *corrige la justificación de la spec, no el criterio* — las
+  medias móviles solapadas **telescopan**:
+  `mean(J[t−4..t]) − mean(J[t−5..t−1]) = (J[t] − J[t−5])/5`. Los cinco
+  términos centrales se cancelan, así que `cond1` **no promedia nada**:
+  sigue siendo una diferencia puntual entre dos épocas separadas por 5.
+  La justificación original de §12.4 ("evita falsos positivos por
+  variación estocástica entre mini-batches") era falsa como mecanismo.
+  El criterio sí es robusto al ruido, pero por otras dos razones:
+  (a) alarga el horizonte de comparación de 1 a 5 épocas, exigiendo que
+  la mejora se haya detenido de forma sostenida; (b) escala el umbral
+  efectivo por 5. Consecuencia práctica: `cond1` ⟺
+  `|J[t] − J[t−5]| < 5·CONV_J_UMBRAL` y `cond2` ⟺
+  `acc[t] >= acc[t−5] − 5·CONV_TOL_ACC`. **El criterio se conserva sin
+  cambios**; lo que se corrigió fue la explicación y las escalas
+  documentadas en `config.py` y §12.4/§16, para que §3.7 no calibre en
+  la escala equivocada.
+
+**Verificado** con batería de 4 casos (`verify_34b.py`, temporal):
+
+| Test | Resultado |
+|---|---|
+| A Adam lr=10.0 desde cero (era 3a) | J=9.74e7 en ep 1 → `divergente`/`explosion`/`epoca_final=1` ✅ |
+| B lr sano → lr=50.0 (era 3b, no regresión) | J=2.51e11 en ep 4 → `divergente`/`explosion`/`epoca_final=4`; disparó el **absoluto** (va primero; el de ratio también se cumplía) |
+| C Kernel 3×3 sano, 8 épocas reales | `activo` en las 8; max J=1.6706 vs umbral 23.03 (margen ×13.78) |
+| D V1 AE, 5 épocas reales | `activo` en las 5; max J=2.3828 vs umbral 23.03 (margen ×9.66) |
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
@@ -327,15 +373,23 @@ bugs resueltos).
   `state_dict` con pesos NaN antes de que §3.4 lo marque divergente. El
   slider temporal de Etapa 4 no debe ofrecer épocas posteriores a
   `epoca_final`.
-- ⚠️ **Explosión dentro de la primera época, no detectada** (hallazgo de
-  TEST 3a): con Adam y `lr=10.0` desde cero, `J_train` alcanza 7.8e7 en
-  la época 1 y luego Adam re-normaliza y baja a ~2.6 (nivel de modelo
-  muerto). El criterio de explosión exige `t >= 2` y un **aumento** ×10,
-  así que nunca dispara; el modelo termina como `'no_convergido'` en la
-  época límite. No es incorrecto — la guardia D8 sí impide que se marque
-  'convergido' — pero el diagnóstico que ve el alumno es impreciso.
-  Opción para §3.7: añadir un criterio absoluto (`J_train > 10 ·
-  log(n_clases)` en cualquier época ⇒ `'explosion'`). No bloquea §3.5.
+
+### Notas para §3.7 (calibración)
+
+- ⚠️ **Calibración conjunta de `CONV_J_UMBRAL` y `CONV_TOL_ACC`**: son las
+  dos perillas del mismo criterio y, por el telescopaje, ambas operan
+  sobre una ventana de 5 épocas, no por época. Escalas efectivas:
+  `5·CONV_J_UMBRAL` y `5·CONV_TOL_ACC`. Con los valores actuales la
+  tolerancia de accuracy es de **2.5 puntos porcentuales sobre 5
+  épocas** — laxa: detectaría un colapso severo, no un sobreajuste
+  gradual. Si se quiere que `cond2` muerda, `CONV_TOL_ACC` baja a 0.001
+  (→ 0.5 pp sobre la ventana). Decidir con datos reales del módulo
+  Filtros.
+- **Nota empírica de la batería de §3.4**: con una curva de descenso
+  realista (2.30 → 0.30), la convergencia se marcó en la época **15**,
+  no en la 10. La frontera teórica de la época 10 es una cota inferior
+  que solo se alcanza con un historial artificialmente plano desde el
+  inicio.
 
 ---
 
@@ -358,14 +412,18 @@ bugs resueltos).
     Fashion-MNIST/SVHN (CPU y GPU): formas, n_params, colores y caps OK.
   - **§3.3 Bucle de entrenamiento ✅** — `preparar_loaders`,
     `paso_modelo`, `avanzar_enjambre` (ver ETAPAS COMPLETADAS).
-  - **§3.4 ✅** — Criterios de terminación: `verificar_convergencia`,
-    `verificar_divergencia`, `verificar_limite`, `enjambre_terminado` +
-    integración en `avanzar_enjambre` (OOM handling incluido).
-    Ver ETAPAS COMPLETADAS y decisiones D1–D13.
+  - **§3.4 ✅ CERRADA** (incluye §3.4b) — Criterios de terminación:
+    `verificar_convergencia`, `verificar_divergencia`,
+    `verificar_limite`, `enjambre_terminado` + integración en
+    `avanzar_enjambre` (OOM handling incluido). §3.4b añadió el criterio
+    de divergencia absoluto (D14) y corrigió la justificación de la
+    media móvil y las escalas de calibración (D15).
+    Ver ETAPAS COMPLETADAS y decisiones D1–D15.
   - **§3.5** — Benchmarking: medir tiempo/época real por módulo y
     dispositivo, decidir cap de CPU y estrategia de paralelismo.
-  - **§3.6–§3.7** — Calibración de `SNAPSHOT_CADA_N` y `CONV_J_UMBRAL`
-    (criterio de aceptación corregido, D11).
+  - **§3.6–§3.7** — Calibración de `SNAPSHOT_CADA_N`, `CONV_J_UMBRAL` y
+    `CONV_TOL_ACC` (criterio de aceptación corregido D11; escalas
+    efectivas ×5 por el telescopaje, D15 — ver notas para §3.7).
 
 ---
 
