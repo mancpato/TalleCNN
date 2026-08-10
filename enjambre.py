@@ -5,9 +5,11 @@ módulo (Kernel, Filtros, Profundidad, Pooling, Variantes) produce una lista de
 modelos que difieren en exactamente un aspecto de su arquitectura, partiendo de
 la Base del dataset activo. Aquí solo se construyen los modelos, sus
 optimizadores y sus metadatos en estado 'activo' con historial vacío; el bucle
-de entrenamiento (§3.3) y los criterios de convergencia (§3.4) van en otra etapa.
+de entrenamiento (§3.3) y los criterios de terminación (§3.4) cierran el núcleo
+del motor: convergencia por media móvil, divergencia numérica y límite de épocas.
 """
 
+import math
 import time
 
 import torch.nn as nn
@@ -49,6 +51,7 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
         "historial": [],
         "estado": "activo",
         "epoca_final": None,
+        "motivo": None,
         "contador_conv": 0,
         "n_params": contar_parametros(red),
         "snapshots": {},
@@ -342,25 +345,175 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     return metricas
 
 
+# ── Criterios de terminación (§3.4) ──────────────────────────────────────────
+
+def verificar_convergencia(modelo_dict: dict) -> bool:
+    """
+    Decide si un modelo ha convergido comparando dos medias móviles consecutivas
+    de ventana CONV_VENTANA sobre J_train y sobre accuracy_test, más una guardia
+    de calidad. Las tres condiciones deben cumplirse durante CONV_EPOCAS_CONSEC
+    épocas seguidas:
+
+      cond1  estabilidad: |mm_J[t] − mm_J[t−1]| < CONV_J_UMBRAL
+      cond2  la accuracy no empeora: mm_acc[t] >= mm_acc[t−1] − CONV_TOL_ACC
+      cond3  el modelo aprendió algo: J_test[t] < log(n_clases)/2
+
+    cond3 extrapola la spec (D8): cond1+cond2 detectan solo estabilidad, y un
+    modelo muerto (J_train plano en log K, accuracy plana en 1/K) las cumple
+    trivialmente — el bug B15/B19 de TalleRNA. cond3 se evalúa sobre el valor
+    PUNTUAL de la última época, no sobre media móvil: es una guardia de "ha
+    aprendido", no una detección de estabilidad.
+
+    Comparar dos ventanas de 5 épocas exige 6 épocas de historial, así que la
+    primera época evaluable es la 6 y la primera convergencia posible la 10
+    (corrige la spec §12.4, que decía "a partir de la época 5").
+
+    EFECTO SECUNDARIO: actualiza modelo_dict["contador_conv"] — lo incrementa si
+    se cumplen las tres condiciones y lo pone a 0 (reset, no decremento) si no.
+    """
+    historial = modelo_dict["historial"]
+    t = len(historial)                       # historial[i]["epoca"] == i + 1
+
+    # Se necesitan CONV_VENTANA + 1 épocas para tener dos ventanas completas.
+    if t < config.CONV_VENTANA + 1:
+        modelo_dict["contador_conv"] = 0
+        return False
+
+    # Ventana actual   → épocas t−4..t     Ventana anterior → épocas t−5..t−1
+    actual = historial[t - config.CONV_VENTANA:t]
+    anterior = historial[t - config.CONV_VENTANA - 1:t - 1]
+
+    def _media(ventana, clave):
+        return sum(e[clave] for e in ventana) / len(ventana)
+
+    mm_J_actual = _media(actual, "J_train")
+    mm_J_anterior = _media(anterior, "J_train")
+    mm_acc_actual = _media(actual, "accuracy_test")
+    mm_acc_anterior = _media(anterior, "accuracy_test")
+
+    n_clases = modelo_dict["arquitectura"]["n_clases"]
+
+    cond1 = abs(mm_J_actual - mm_J_anterior) < config.CONV_J_UMBRAL
+    cond2 = mm_acc_actual >= mm_acc_anterior - config.CONV_TOL_ACC
+    cond3 = historial[-1]["J_test"] < math.log(n_clases) / 2
+
+    if cond1 and cond2 and cond3:
+        modelo_dict["contador_conv"] += 1
+    else:
+        modelo_dict["contador_conv"] = 0
+
+    return modelo_dict["contador_conv"] >= config.CONV_EPOCAS_CONSEC
+
+
+def verificar_divergencia(modelo_dict: dict) -> str | None:
+    """
+    Detecta colapso numérico o explosión de la pérdida y devuelve el motivo
+    ('nan' | 'explosion') o None si el modelo sigue sano. El motivo 'sin_memoria'
+    no se detecta aquí: nace de la excepción de OOM en avanzar_enjambre.
+
+    El orden importa: primero NaN/Inf (barato, sobre J_train), luego NaN en los
+    parámetros de la red, y solo al final la explosión. Con J_train = NaN toda
+    comparación devuelve False, así que comprobar la explosión antes dejaría
+    pasar un modelo ya muerto.
+    """
+    historial = modelo_dict["historial"]
+    if len(historial) == 0:
+        return None
+
+    J_train = historial[-1]["J_train"]
+
+    if math.isnan(J_train) or math.isinf(J_train):
+        return "nan"
+
+    if any(not torch.isfinite(p).all()
+           for p in modelo_dict["red"].parameters()):
+        return "nan"
+
+    if len(historial) >= 2:
+        J_prev = historial[-2]["J_train"]
+        if (J_train > J_prev * config.DIV_FACTOR
+                and J_train > config.DIV_J_MIN):
+            return "explosion"
+
+    return None
+
+
+def verificar_limite(modelo_dict: dict, max_epocas: int) -> bool:
+    """Indica si el modelo agotó su presupuesto de épocas. El estado resultante
+    ('no_convergido') es terminal e irreversible: TalleCNN no ofrece reanudar."""
+    return len(modelo_dict["historial"]) >= max_epocas
+
+
+def enjambre_terminado(modelos: list) -> bool:
+    """True cuando ningún modelo sigue activo. main.py la consulta tras cada
+    época para saber cuándo llamar a estados.converger()."""
+    return all(m["estado"] != "activo" for m in modelos)
+
+
 def avanzar_enjambre(modelos: list, loader_train, loader_test,
-                     loader_train_aug, dispositivo: str) -> list:
+                     loader_train_aug, dispositivo: str,
+                     max_epocas: int) -> list:
     """
     Avanza todos los modelos ACTIVOS del enjambre exactamente una época
-    (entrenamiento secuencial; la estrategia de paralelismo se decide en §3.5).
-    Los modelos con usar_aug usan loader_train_aug si existe; el resto usan
-    loader_train. Los modelos en estado distinto de 'activo' se saltan sin error
-    (los criterios que los moverían de estado son §3.4). Devuelve la lista de
-    dicts de métricas, uno por cada modelo que avanzó.
+    (entrenamiento secuencial; la estrategia de paralelismo se decide en §3.5) y
+    les aplica los criterios de terminación de §3.4 en orden divergencia →
+    convergencia → límite. Los modelos con usar_aug usan loader_train_aug si
+    existe; el resto usan loader_train. Un modelo en estado terminal queda
+    congelado: en llamadas posteriores se salta sin error.
+
+    Un OOM durante la época no aborta el enjambre: ese modelo muere con
+    motivo 'sin_memoria' sin anexar la época al historial, se libera la caché de
+    CUDA y el resto del enjambre continúa. Los historiales quedan, por tanto, de
+    longitudes desiguales. Cualquier otro RuntimeError se propaga.
+
+    Devuelve la lista de dicts de métricas, uno por cada modelo que completó su
+    época — incluidos los que mueren en ese mismo paso, porque la época sí se
+    completó.
     """
     metricas_epoca = []
     for modelo_dict in modelos:
         if modelo_dict["estado"] != "activo":
             continue
+
         loader = (loader_train_aug
                   if modelo_dict["usar_aug"] and loader_train_aug is not None
                   else loader_train)
-        metricas = paso_modelo(modelo_dict, loader, loader_test, dispositivo)
+
+        try:
+            metricas = paso_modelo(modelo_dict, loader, loader_test,
+                                   dispositivo)
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower():
+                modelo_dict["estado"] = "divergente"
+                modelo_dict["motivo"] = "sin_memoria"
+                # La época no llegó a anexarse: epoca_final es la anterior.
+                modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+                if dispositivo == "cuda":
+                    torch.cuda.empty_cache()
+                continue
+            raise
+
         metricas_epoca.append(metricas)
+
+        # Divergencia primero: con J_train = NaN la media móvil no significa
+        # nada y el modelo quedaría 'activo' para siempre (D5).
+        motivo_div = verificar_divergencia(modelo_dict)
+        if motivo_div is not None:
+            modelo_dict["estado"] = "divergente"
+            modelo_dict["motivo"] = motivo_div
+            modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            continue
+
+        if verificar_convergencia(modelo_dict):
+            modelo_dict["estado"] = "convergido"
+            modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            continue
+
+        if verificar_limite(modelo_dict, max_epocas):
+            modelo_dict["estado"] = "no_convergido"
+            modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            continue
+
     return metricas_epoca
 
 

@@ -150,7 +150,19 @@ def max_modelos_enjambre(dispositivo: str = None) -> int:
 BATCH_SIZE_DEFECTO = 64
 LAMBDA_AE          = 0.5    # peso de L_rec en L_total = L_clf + λ·L_rec
 SNAPSHOT_CADA_N    = 5      # guardar state_dict cada N épocas (rango §3.6: 1–10)
-CONV_J_UMBRAL      = 1e-3   # umbral de convergencia (calibrar §3.7: 5e-4–2e-3)
+
+# ── Criterios de terminación por modelo (§3.4 / §12.4 spec) ─────────────────
+# CONV_J_UMBRAL se calibra en §3.7. Rango a explorar: 5e-4 a 2e-3.
+# Criterio de aceptación (corregido, D11): todo modelo del módulo Filtros
+# marcado 'convergido' en Fashion-MNIST debe tener accuracy_test >= 0.80. El
+# criterio original de la spec ("ninguno converge antes de la época 10") es
+# vacío: por construcción la convergencia más temprana posible ES la época 10.
+CONV_J_UMBRAL      = 1e-3   # |mm_J[t] − mm_J[t−1]| por debajo de esto = estable
+CONV_VENTANA       = 5      # épocas de la media móvil (J_train y accuracy_test)
+CONV_EPOCAS_CONSEC = 5      # épocas consecutivas cumpliendo criterio
+CONV_TOL_ACC       = 0.005  # tolerancia de caída de accuracy, escala [0,1]
+DIV_FACTOR         = 10.0   # J_train[t] > J_train[t−1] * DIV_FACTOR
+DIV_J_MIN          = 1.0    # umbral mínimo de J para considerar explosión
 
 # ── Viewport ──────────────────────────────────────────────────────────────────
 TITULO_VENTANA = "TalleCNN"

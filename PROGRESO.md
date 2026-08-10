@@ -1,11 +1,13 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-06-30
-**Etapa actual**: Etapa 2 completada — próximo: Etapa 3 (motor PyTorch)
-**Estado general**: Etapas 0, 1 y 2 completas. Motor de datos funcional
-(datos.py): descarga/caché, normalización, DataLoaders reproducibles,
-carrete de clases. Pendiente: Etapa 3 — modelos, enjambre, entrenamiento.
+**Última actualización**: 2026-08-10
+**Etapa actual**: Etapa 3 completada — próximo: §3.5 (benchmarking)
+**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.4) completas. Motor de datos
+(datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales: arquitectura
+parametrizada, generación de los 5 enjambres, bucle de entrenamiento y
+criterios de terminación por modelo. Pendiente: §3.5 benchmarking, §3.6–§3.7
+calibración, y Etapa 4 (hilo asíncrono + Panel 1).
 
 ---
 
@@ -156,6 +158,43 @@ bugs resueltos).
   Fashion-MNIST); snapshots en épocas {5,10}; AE loss > sin AE;
   aug loader funcional; avanzar_enjambre con V0–V3 correcto.
 
+### Etapa 3 §3.4 — Criterios de terminación por modelo ✅
+`enjambre.py`, `config.py`
+
+- `verificar_convergencia(modelo_dict) -> bool` — dos medias móviles de
+  ventana 5 sobre `J_train` **y** sobre `accuracy_test`, más la guardia
+  de calidad `J_test < log(n_clases)/2`. Efecto secundario documentado:
+  actualiza `contador_conv` (incremento o reset a 0, nunca decremento).
+- `verificar_divergencia(modelo_dict) -> str|None` — devuelve
+  `'nan'` / `'explosion'` / `None`. Orden: NaN/Inf en `J_train` →
+  NaN/Inf en los parámetros → explosión (×10 y > 1.0).
+- `verificar_limite(modelo_dict, max_epocas) -> bool`.
+- `enjambre_terminado(modelos) -> bool` — la consultará `main.py` para
+  saber cuándo llamar a `estados.converger()`.
+- `avanzar_enjambre(..., max_epocas)` — nueva firma; `try/except
+  RuntimeError` con detección de OOM (`empty_cache()` + `continue`), y
+  aplicación de los criterios en orden divergencia → convergencia →
+  límite.
+- Campo `motivo` añadido al dict de modelo en `_crear_modelo`.
+- 5 constantes nuevas en `config.py`: `CONV_VENTANA=5`,
+  `CONV_EPOCAS_CONSEC=5`, `CONV_TOL_ACC=0.005`, `DIV_FACTOR=10.0`,
+  `DIV_J_MIN=1.0`; comentario de `CONV_J_UMBRAL` actualizado con el
+  nuevo criterio de calibración.
+
+**Verificado** con batería de 8 casos (`verify_34.py`, temporal):
+
+| Test | Resultado |
+|---|---|
+| 1a Frontera exacta (historial plano) | False en t=1..9, **True por primera vez en t=10** |
+| 1b Curva realista 2.30→0.30 | primera True en t=15 — la época 10 es cota inferior, no la típica |
+| 2 Modelo muerto (J=2.302, acc=0.10) | `contador_conv=0` en las 15 épocas, nunca True (cond3 bloquea: 2.302 > 1.1513) |
+| 3a Adam lr=10.0 desde cero | J=7.8e7 en época 1 → **no detectado**, ver nota diferida |
+| 3b lr sano 3 épocas → lr=50.0 | J=3.99e11 en época 4 → `divergente` / `explosion` |
+| 4 NaN inyectado en parámetro | `verificar_divergencia` → `'nan'` |
+| 5 Límite | `verificar_limite(50)=True`, `(51)=False` |
+| 6 Integración V0–V3 con V1 corrupto | V1 `divergente`/`nan`/`epoca_final=1`; V0,V2,V3 activos con historial=1; 4 métricas devueltas |
+| 7 `epoca_final` 1-based + `enjambre_terminado` | `epoca_final == 7 == historial[-1]['epoca']`; False/False/True |
+
 ---
 
 ## DECISIONES DE IMPLEMENTACIÓN (adicionales a las del Plan)
@@ -217,6 +256,87 @@ bugs resueltos).
   pass completo). Suficiente para mostrar tendencia, no para
   comparación rigurosa con accuracy_test.
 
+### §3.4 — Criterios de terminación (D1–D13)
+
+- **D1** ⚠️ *corrige la spec* — §12.4 decía "el criterio solo puede
+  activarse a partir de la época 5". Es incorrecto: comparar dos medias
+  móviles de ventana 5 requiere **6** épocas de historial. La primera
+  época evaluable es la 6 y, con contador de 5 épocas consecutivas, la
+  primera convergencia posible es la **10**.
+- **D2** — campo `motivo` nuevo en el dict de modelo, con valores
+  `{None, 'explosion', 'nan', 'sin_memoria'}`. No se amplió el enum de
+  `estado`: habría roto todos los `!= "activo"`.
+- **D3** — `avanzar_enjambre` recibe `max_epocas` como parámetro
+  posicional final, sin valor por defecto.
+- **D4** — `enjambre_terminado()` se implementa en `enjambre.py`; la
+  necesita `main.py` para saber cuándo llamar a `estados.converger()`.
+- **D5** — orden de verificación: divergencia → convergencia → límite.
+  Divergencia primero porque toda comparación con NaN devuelve False y
+  un modelo con NaN quedaría `'activo'` para siempre.
+- **D6** — chequeo de NaN sobre `J_train` **y** sobre los parámetros de
+  la red, con el barato (`J_train`) primero para cortocircuitar.
+- **D7** — ante OOM: `torch.cuda.empty_cache()` antes de seguir con el
+  resto del enjambre. El modelo muere sin anexar esa época, por lo que
+  los historiales quedan de longitudes desiguales.
+- **D8** ⚠️ *extrapola la spec — la más importante* — tercera condición
+  de convergencia: `J_test < log(n_clases)/2`. El criterio de la spec
+  detecta únicamente estabilidad, y un modelo que no aprende nada tiene
+  `J_train` plano y accuracy constante (que no empeora): sería marcado
+  'convergido' en verde en la época 10. Este bug exacto ocurrió en
+  TalleRNA (B15, B19) y costó dos rondas de corrección. Misma guardia
+  que usa TalleRNAmulti. Umbrales: K=10 → 1.151; K=26 → 1.629.
+- **D9** ⚠️ *extrapola la spec* — media móvil de 5 épocas aplicada
+  también a `accuracy_test`. La spec suaviza `J_train` para evitar
+  falsos positivos por ruido de mini-batch, pero luego comparaba
+  accuracy puntualmente; con fluctuación de ±0.3–0.8 pp y tolerancia de
+  0.5 pp, el contador se resetearía por ruido y casi nada convergiría.
+- **D10** — la tolerancia de accuracy son 0.005 **absolutos** en escala
+  [0,1]. Verificado: `paso_modelo` guarda `accuracy_test =
+  correctos/total`; no hay conversión de porcentaje.
+- **D11** ⚠️ *corrige la spec* — el criterio de aceptación de
+  `CONV_J_UMBRAL` ("ningún modelo de Filtros debe marcar convergencia
+  antes de la época 10") es **vacío**: por construcción la convergencia
+  más temprana posible es exactamente la época 10, para cualquier valor
+  del umbral, incluso absurdo. Sustituido por un criterio de calidad:
+  todo modelo de Filtros marcado 'convergido' en Fashion-MNIST debe
+  tener `accuracy_test >= 0.80`.
+- **D12** — `epoca_final = len(historial)`, que coincide numéricamente
+  con el campo `epoca` 1-based de la última entrada (`paso_modelo` usa
+  `epoca = len(historial) + 1`). Verificado en TEST 7.
+- **D13** — las constantes van a `config.py`, no como literales en
+  `enjambre.py`, porque §3.7 va a requerir calibrarlas.
+
+---
+
+## NOTAS DIFERIDAS (afectan a Etapas 4–5)
+
+- ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
+  divergencia se detiene antes que el resto. Panel 2 debe manejar
+  curvas de distinta longitud. Además, Panel 4 calcula "tiempo/época"
+  como media de las últimas 3 épocas — un modelo que muere en la época
+  1 o 2 rompe ese cálculo.
+- ⚠️ **Colisión `accuracy_train` / "gap acc" de Panel 4**: `paso_modelo`
+  calcula `accuracy_train` sobre un solo batch (n=64, σ ≈ 3.8 puntos
+  porcentuales). La spec §10.1 muestra una tarjeta
+  "gap acc = acc_train − acc_test" con ejemplos de +2.1% vs +8.4%,
+  valores indistinguibles del ruido con n=64. En Etapa 5 hay que
+  decidir: evaluar `accuracy_train` sobre un subconjunto fijo de ~2000
+  imágenes, o retirar la tarjeta de gap.
+- ⚠️ **Snapshots posteriores a la divergencia**: si un modelo diverge en
+  una época múltiplo de `SNAPSHOT_CADA_N`, `paso_modelo` ya guardó el
+  `state_dict` con pesos NaN antes de que §3.4 lo marque divergente. El
+  slider temporal de Etapa 4 no debe ofrecer épocas posteriores a
+  `epoca_final`.
+- ⚠️ **Explosión dentro de la primera época, no detectada** (hallazgo de
+  TEST 3a): con Adam y `lr=10.0` desde cero, `J_train` alcanza 7.8e7 en
+  la época 1 y luego Adam re-normaliza y baja a ~2.6 (nivel de modelo
+  muerto). El criterio de explosión exige `t >= 2` y un **aumento** ×10,
+  así que nunca dispara; el modelo termina como `'no_convergido'` en la
+  época límite. No es incorrecto — la guardia D8 sí impide que se marque
+  'convergido' — pero el diagnóstico que ve el alumno es impreciso.
+  Opción para §3.7: añadir un criterio absoluto (`J_train > 10 ·
+  log(n_clases)` en cualquier época ⇒ `'explosion'`). No bloquea §3.5.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -238,9 +358,14 @@ bugs resueltos).
     Fashion-MNIST/SVHN (CPU y GPU): formas, n_params, colores y caps OK.
   - **§3.3 Bucle de entrenamiento ✅** — `preparar_loaders`,
     `paso_modelo`, `avanzar_enjambre` (ver ETAPAS COMPLETADAS).
-  - **§3.4** — Criterios de terminación: `verificar_convergencia`,
-    `verificar_divergencia`, `verificar_limite` + integración en
-    `avanzar_enjambre` (OOM handling incluido). Prompt listo.
+  - **§3.4 ✅** — Criterios de terminación: `verificar_convergencia`,
+    `verificar_divergencia`, `verificar_limite`, `enjambre_terminado` +
+    integración en `avanzar_enjambre` (OOM handling incluido).
+    Ver ETAPAS COMPLETADAS y decisiones D1–D13.
+  - **§3.5** — Benchmarking: medir tiempo/época real por módulo y
+    dispositivo, decidir cap de CPU y estrategia de paralelismo.
+  - **§3.6–§3.7** — Calibración de `SNAPSHOT_CADA_N` y `CONV_J_UMBRAL`
+    (criterio de aceptación corregido, D11).
 
 ---
 
