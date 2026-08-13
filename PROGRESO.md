@@ -2,14 +2,16 @@
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
 **Última actualización**: 2026-08-12
-**Etapa actual**: §3.5 completada — próximo: §3.6–§3.7 (calibración) y
-decisiones de operación pendientes
-**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.5) completas. Motor de datos
+**Etapa actual**: §3.6 completada — próximo: §3.7 (calibración de
+`CONV_J_UMBRAL` y `CONV_TOL_ACC`) y primera experimentación real
+**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.6) completas. Motor de datos
 (datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales, con el costo
-real medido y documentado en `benchmark_reporte.md`. **Dos bugs detectados y
-NO corregidos, pendientes de decisión**: EMNIST-Letters no se puede entrenar
-(targets 1..26) y `preparar_loaders` fuerza `num_workers=0`. Pendiente:
-§3.6–§3.7 calibración, y Etapa 4 (hilo asíncrono + Panel 1).
+real medido (`benchmark_reporte.md`) y la configuración de operación aplicada:
+train recortado a 10 000, test intacto, `num_workers` condicional por
+dispositivo. I08 (EMNIST) e I09 (`num_workers`) resueltos. 🔴 **B03 abierto:
+el carrete de EMNIST-Letters devuelve 25 de 26 clases vacías y bloquea
+Panel 1 para ese dataset en Etapa 4.** Pendiente: subtarea de B03, §3.7 y
+Etapa 4 (hilo asíncrono + Panel 1).
 
 ---
 
@@ -374,6 +376,50 @@ batches por época**, no la complejidad del dataset — relevante porque
 recortar el train es justo una de las palancas propuestas. El máximo
 histórico del proyecto sigue siendo 2.3828 (§3.4b TEST D), también holgado.
 
+### Etapa 3 §3.6 — Correcciones y configuración derivadas del benchmark ✅
+`datos.py`, `config.py`, `benchmark.py`, `README.md`
+
+Aplica las decisiones tomadas sobre los datos de §3.5. Cambios acotados:
+
+- **I08 / B01 — etiquetas de EMNIST-Letters**, corregido **aguas arriba**:
+  `datos.py::_target_emnist` pasado como `target_transform` en la
+  construcción del dataset. Función a nivel de módulo, no lambda, para que
+  sea picklable con `num_workers>0` bajo `spawn` (Windows/macOS). Va en la
+  construcción y no en el bucle de entrenamiento porque `generar_carrete`
+  usa la etiqueta como índice de clase y quedaría desalineado en 1 — un
+  fallo silencioso, peor que el `IndexError`.
+- **I09 / B02 — `num_workers`**: `config.num_workers_recomendado(dispositivo)`
+  devuelve `min(4, os.cpu_count())` en GPU y 0 en CPU. `preparar_loaders`
+  acepta `dispositivo="cpu"` y lo propaga a los tres loaders (train, test,
+  train_aug).
+- **Recorte del train**: `N_TRAIN_DEFECTO = 10000`, `N_TEST_DEFECTO = None`.
+  `preparar_loaders` aplica `Subset` sobre los primeros N índices y acepta
+  `n_train` explícito.
+- **benchmark.py**: retirado el workaround local `EmnistShift`; el
+  desplazamiento vive ahora en datos.py.
+- **README.md**: sección nueva de requisitos mínimos de hardware.
+
+**Decisiones de §3.6**: train a 10 000 (fijo por ahora), test intacto
+(firme), batch en 64 (sin cambios), cap de modelos sin cambios.
+
+**Verificado** con 4 comprobaciones (`verify_36.py`, temporal):
+
+| Test | Resultado |
+|---|---|
+| V1 alineamiento EMNIST (B01) | targets 0..25; una época sin excepción, J_train=1.6777, acc=0.7090 ✅ |
+| V1 carrete EMNIST | **✕ falla por B03**, no por B01 — ver abajo |
+| V2 recorte train / test intacto | train=10 000, test=10 000, `n_train=60000` → 60 000 ✅ |
+| V3 `num_workers` condicional | cpu→0, cuda→4, loaders coherentes ✅ |
+| V4 reproducibilidad (§2.2) | primer batch idéntico con semilla 42 y recorte activo ✅ |
+
+**Cifras del README** (30 épocas, `n_train=10000`, enjambre completo, del
+módulo más barato al más caro): CPU 9–18 min en Fashion-MNIST y 15–29 min en
+EMNIST-Letters; GPU 2–6 y 3–9 min. Con el recorte, **EMNIST deja de ser 2×
+más caro que Fashion-MNIST** (baja a ×1.61): su train pasa a ser idéntico y
+solo difiere el test, que sigue entero. La descomposición train/test usada
+para derivarlas se validó contra la Fase 2 con −0.1% de error en CPU y −1.3%
+en GPU.
+
 ### §3.4b — Cierre (D14, D15)
 
 - **D14** ⚠️ *extrapola la spec* — **criterio de divergencia absoluto**:
@@ -440,6 +486,35 @@ histórico del proyecto sigue siendo 2.3828 (§3.4b TEST D), también holgado.
   slider temporal de Etapa 4 no debe ofrecer épocas posteriores a
   `epoca_final`.
 
+### ⚠️ Nota de revisión pendiente (§3.6) — no perder
+
+**Revisar `N_TRAIN_DEFECTO` y las épocas máximas tras la primera
+experimentación real con la configuración nueva.** Dos incógnitas acopladas
+que solo se resuelven entrenando:
+
+- **(a) Menos pasos de gradiente por época.** Con train de 10 000, cada época
+  tiene 156 batches en vez de 938: seis veces menos actualizaciones. El
+  criterio de convergencia cuenta **épocas**, no pasos, así que las curvas
+  pueden tardar más épocas en aplanarse. 30 épocas podrían quedarse cortas
+  donde con el train completo sobrarían.
+- **(b) Interacción con `DIV_J_ABS_FACTOR`.** §3.5 Fase 5 encontró que lo que
+  sube J₀ es tener pocos batches por época, no la complejidad del dataset. El
+  margen se estrecha al recortar el train — sigue holgadísimo (×14.5 con
+  2 000 imágenes) y la relación es monótona, pero conviene tenerlo presente si
+  alguna vez se recorta más.
+
+### Notas para Etapa 5 — comunicación de tiempos al usuario
+
+La decisión de no diseñar para hardware modesto obliga a que el programa sea
+explícito al respecto. Tres elementos:
+
+- **Estimación de tiempo ANTES de arrancar el enjambre**, calculada con los
+  datos del benchmark y la configuración elegida. La espera debe ser una
+  decisión informada, no una sorpresa.
+- **Progreso visible por época en Panel 3.** En máquinas lentas es la
+  diferencia entre "va lento" y "se colgó".
+- **Los requisitos del README, accesibles también desde la app.**
+
 ### Notas para §3.7 (calibración)
 
 - ⚠️ **Calibración conjunta de `CONV_J_UMBRAL` y `CONV_TOL_ACC`**: son las
@@ -494,6 +569,10 @@ histórico del proyecto sigue siendo 2.3828 (§3.4b TEST D), también holgado.
     (0.081 GB proyectados), así que puede bajarse sin coste si el slider
     temporal lo pide.
 
+- 🔴 **Subtarea B03 — carrete de EMNIST-Letters.** Bloquea Panel 1 para ese
+  dataset, así que debe resolverse **antes de Etapa 4**. Ver la ficha en
+  BUGS ABIERTOS.
+
 ### Decisiones de operación pendientes (con datos de §3.5)
 
 Ninguna se toma en §3.5. Todas necesitan tu criterio:
@@ -536,17 +615,40 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 ---
 
-## BUGS DETECTADOS EN §3.5 — NO CORREGIDOS, PENDIENTES DE DECISIÓN
-
-Los dos salieron del benchmarking. Ninguno se ha tocado: §3.5 mide, no decide,
-y ambos son cambios de comportamiento del motor.
+## BUGS ABIERTOS — NO CORREGIDOS
 
 | ID | Descripción |
 |----|-------------|
-| **B01** | ⚠️ **EMNIST-Letters no se puede entrenar.** torchvision entrega targets `1..26` pero la arquitectura se construye con `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`, confirmado con un batch real. §2.2 solo validó carga y normalización, nunca un `paso_modelo`, por eso no se detectó antes. **Uno de los cuatro datasets del programa está roto en producción.** Arreglo probable: `target_transform=lambda y: y-1` en `_cargar_torchvision` para EMNIST, o desplazar en el `Dataset`. Ojo: `generar_carrete` tiene el mismo supuesto (`etiqueta < n_clases`), así que el carrete de EMNIST también está mal — clase 0 vacía y clase 26 descartada. Medido en §3.5 con un workaround **local a benchmark.py** (`EmnistShift`), que NO toca datos.py. Con él, EMNIST entrena con normalidad (J₀=0.5551). |
-| **B02** | `preparar_loaders()` en datos.py llama a `crear_dataloaders()` **sin pasar `num_workers`**, así que el motor siempre usa 0 pese a que la función acepta el parámetro. Impacto medido (§3.5 Fase 4.1): en GPU `num_workers=4` da **×2.48** (13.55 s → 5.47 s por época); en CPU solo ×1.09. Antes de corregirlo, tener en cuenta la advertencia de portabilidad: en Windows/macOS el `DataLoader` usa `spawn`, lo que exige la guarda `if __name__ == "__main__":` en `main.py` — sin ella el programa entra en bucle infinito de procesos. El óptimo de 4 medido en Pop!_OS no transfiere a Windows. Remedición: Etapa 6. |
+| **B03** | 🔴 **ABIERTO — bloquea EMNIST-Letters en Etapa 4.** Ver ficha completa abajo. |
 
----
+### B03 — Carrete de EMNIST-Letters: 25 de 26 clases vacías 🔴
+
+**Síntoma.** `generar_carrete(dataset_test, 26)` devuelve 26 entradas de las
+que 25 son `None`.
+
+**Causa.** El test de EMNIST viene **ordenado por clase** (800 imágenes
+consecutivas por letra) y `generar_carrete` solo muestrea los primeros
+`n_muestra=500` ejemplos, que son todos de la misma clase. Los otros tres
+datasets traen el test intercalado y por eso nunca se notó. Medido:
+`n_muestra=500` → 25 None; `5000` → 19 None; `20800` (test completo) → 0 None.
+
+**Impacto — no es un defecto cosmético del carrete.** El carrete alimenta el
+Panel 1 (feature maps y Grad-CAM). Con 25 clases vacías, **Panel 1 queda
+inutilizable para EMNIST-Letters**, es decir, uno de los cuatro datasets del
+programa se queda sin la visualización que es el núcleo de la herramienta.
+Bloquea Etapa 4 para ese dataset.
+
+**Estado**: diagnosticado, no corregido. El arreglo es una decisión de diseño
+—muestreo estratificado, escaneo incremental hasta cubrir las K clases,
+barajado con la semilla, o subir `n_muestra`— y **se aborda en subtarea
+propia**. La opción barata (subir `n_muestra` a 20 800) implica escanear el
+test entero cada vez que se regenera el carrete.
+
+**No confundir con I08**: el entrenamiento con EMNIST es correcto, B01 quedó
+resuelto en §3.6. B03 es un bug distinto y preexistente que I08 se limitó a
+destapar — antes, EMNIST reventaba con el `IndexError` mucho antes de llegar
+al carrete.
+
 
 ## BUGS / ISSUES RESUELTOS
 
@@ -559,3 +661,5 @@ y ambos son cambios de comportamiento del motor.
 | I05 | Checkboxes del Patrón 3 quedaban deshabilitados por estar en `TAGS_CONFIG` — removidos de la lista; solo sliders y combos se deshabilitan al entrenar |
 | I06 | `reiniciar()` transitaba a RUNNING en vez de IDLE — el entrenamiento arrancaba automáticamente sin esperar que el usuario presionara "Entrenar"; corregido cambiando destino de transición a IDLE en `estados.py:83` |
 | I07 | `_cargar_cache_norm()` devolvía mu/sigma como listas (json.load), no tuplas — `mu == mu2` daba False entre caché y cálculo fresco aunque los valores numéricos coincidieran. Corregido convirtiendo a tuplas al leer el JSON. |
+| I08 | ⚠️ **EMNIST-Letters no se podía entrenar** (era B01). torchvision entrega targets `1..26` pero la arquitectura usa `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`. **Uno de los cuatro datasets estaba roto en producción.** Detectado en §3.5 al preparar la Fase 2; corregido en §3.6 con `target_transform=_target_emnist` en `_cargar_torchvision`. **Por qué pasó**: §2.2 se dio por verificada habiendo validado carga, normalización y reproducibilidad de los DataLoaders, pero nunca un `paso_modelo` — el bug vivía justo detrás de esa frontera. Lección: la verificación de un motor de datos no está completa hasta que un modelo consume un batch. |
+| I09 | `preparar_loaders()` llamaba a `crear_dataloaders()` sin pasar `num_workers`, así que el motor siempre corría con 0 pese a que la función aceptaba el parámetro (era B02). Impacto medido en §3.5 Fase 4.1: ×2.48 en GPU, ×1.09 en CPU. Corregido en §3.6 con `config.num_workers_recomendado(dispositivo)`, condicional porque en CPU los workers compiten con el entrenamiento por los mismos núcleos. Pendiente de Etapa 6: con `num_workers>0`, Windows/macOS usan `spawn` y exigen la guarda `if __name__ == "__main__":` en `main.py`; sin ella el programa entra en bucle infinito de procesos. `main.py` no se tocó en §3.6. |

@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import torchvision
 import torchvision.transforms as T
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 
 import config
 
@@ -139,6 +139,20 @@ def _dataset_en_cache(nombre: str) -> bool:
     return any(carpeta.iterdir())
 
 
+def _target_emnist(y):
+    """EMNIST-Letters trae etiquetas 1..26 (1='a' … 26='z'), pero todo el resto
+    del programa asume 0..n_clases-1: con n_clases=26, CrossEntropyLoss revienta
+    con 'IndexError: Target 26 is out of bounds'. Se corrige aquí, en la
+    construcción del dataset, para que TODO consumidor reciba ya 0..25 —
+    incluido generar_carrete, que usa la etiqueta como índice de clase y
+    quedaría desalineado en 1 si el arreglo viviera solo en el entrenamiento.
+
+    Función a nivel de módulo y no lambda: debe ser picklable para num_workers>0
+    bajo 'spawn' (Windows/macOS).
+    """
+    return y - 1
+
+
 def _cargar_torchvision(nombre: str, transform):
     ruta = str(config.RUTA_DATOS)
     if nombre == "MNIST":
@@ -152,10 +166,13 @@ def _cargar_torchvision(nombre: str, transform):
         test = torchvision.datasets.FashionMNIST(ruta, train=False, download=True,
                                                    transform=transform)
     elif nombre == "EMNIST-Letters":
+        # target_transform desplaza 1..26 → 0..25 (ver _target_emnist).
         train = torchvision.datasets.EMNIST(ruta, split="letters", train=True,
-                                             download=True, transform=transform)
+                                             download=True, transform=transform,
+                                             target_transform=_target_emnist)
         test = torchvision.datasets.EMNIST(ruta, split="letters", train=False,
-                                            download=True, transform=transform)
+                                            download=True, transform=transform,
+                                            target_transform=_target_emnist)
     elif nombre == "SVHN":
         train = torchvision.datasets.SVHN(ruta, split="train", download=True,
                                            transform=transform)
@@ -246,17 +263,37 @@ def info_dataset(dataset_train, dataset_test) -> str:
 
 def preparar_loaders(nombre: str, semilla: int,
                      batch_size: int = config.BATCH_SIZE_DEFECTO,
-                     necesita_aug: bool = False):
+                     necesita_aug: bool = False,
+                     dispositivo: str = "cpu",
+                     n_train: int | None = None):
     """Devuelve (loader_train, loader_train_aug, loader_test).
 
     loader_train_aug es None si necesita_aug=False — los módulos Kernel,
     Filtros, Profundidad y Pooling nunca necesitan aug, por lo que no se
     construye el dataset aumentado innecesariamente. Solo el módulo Variantes
     pasa necesita_aug=True. El loader_test se comparte (el test nunca se
-    augmenta, §2.5)."""
+    augmenta, §2.5).
+
+    dispositivo determina los workers del DataLoader vía
+    config.num_workers_recomendado (§3.6/B02): 4 en GPU, 0 en CPU.
+
+    n_train recorta el train a sus primeros N ejemplos; None toma
+    config.N_TRAIN_DEFECTO. Se usan los primeros índices porque el orden del
+    dataset ya es fijo y el barajado lo hace el DataLoader con su generador
+    sembrado, de modo que la reproducibilidad verificada en §2.2 se mantiene.
+    El test NUNCA se recorta (config.N_TEST_DEFECTO = None): es el instrumento
+    de medición del enjambre.
+    """
     dataset_train, dataset_test, mu, sigma = obtener_dataset(nombre)
+
+    if n_train is None:
+        n_train = config.N_TRAIN_DEFECTO
+    if n_train is not None and n_train < len(dataset_train):
+        dataset_train = Subset(dataset_train, range(n_train))
+
+    workers = config.num_workers_recomendado(dispositivo)
     loader_train, loader_test = crear_dataloaders(
-        dataset_train, dataset_test, batch_size, semilla)
+        dataset_train, dataset_test, batch_size, semilla, num_workers=workers)
 
     loader_train_aug = None
     if necesita_aug:
@@ -267,8 +304,11 @@ def preparar_loaders(nombre: str, semilla: int,
             T.Normalize(mean=mu, std=sigma),
         ])
         dataset_train_aug, _ = _cargar_torchvision(nombre, transform_aug)
+        if n_train is not None and n_train < len(dataset_train_aug):
+            dataset_train_aug = Subset(dataset_train_aug, range(n_train))
         # [0] = loader_train; se descarta el [1] (loader_test redundante).
         loader_train_aug = crear_dataloaders(
-            dataset_train_aug, dataset_test, batch_size, semilla)[0]
+            dataset_train_aug, dataset_test, batch_size, semilla,
+            num_workers=workers)[0]
 
     return loader_train, loader_train_aug, loader_test

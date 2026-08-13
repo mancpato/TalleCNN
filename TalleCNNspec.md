@@ -31,6 +31,10 @@ Cuatro datasets, descargados automáticamente vía `torchvision.datasets` en el 
 
 El dataset activo se selecciona en la barra global. Cambiar de dataset detiene el entrenamiento, descarga si es necesario, regenera el enjambre y transiciona a IDLE.
 
+> ⚠️ **EMNIST-Letters: desplazamiento de etiquetas.** `torchvision` entrega este dataset con targets `1..26` (1='a' … 26='z'), no `0..25`. Todo el resto del programa asume `0..n_clases-1`, así que con `n_clases=26` la pérdida falla con `IndexError: Target 26 is out of bounds`. La corrección vive **aguas arriba**, en `datos.py::_target_emnist`, pasada como `target_transform` en la construcción del dataset (§3.6/B01). Debe permanecer ahí y no en el bucle de entrenamiento: `generar_carrete` usa la etiqueta como índice de clase y quedaría desalineado en 1 — un fallo silencioso, sin excepción, que mostraría la letra equivocada como representante de cada clase.
+>
+> ⚠️ **El conjunto de test de EMNIST-Letters está ordenado por clase** (800 imágenes consecutivas por letra). Los otros tres datasets lo traen intercalado. Cualquier función que muestree un prefijo del test — como `generar_carrete` con su `n_muestra` — obtendrá una sola clase. Ver B03 en PROGRESO.md.
+
 **Nota pedagógica — split triple (train/val/test)**: en v1.0 se usa únicamente train/test. Esto es una simplificación deliberada: el conjunto test actúa implícitamente como validación durante el entrenamiento, lo que es técnicamente incorrecto en la práctica real. La separación train/val/test — donde la convergencia se decide sobre val y el test solo se consulta al finalizar — es una lección importante que se incorporará en TalleRNN o en una revisión futura de TalleCNN. Puede señalarse en clase como una limitación explícita de la herramienta.
 
 ### 2.2 Arquitectura base
@@ -100,6 +104,14 @@ Transformaciones aplicadas en tiempo real durante el entrenamiento:
 - Traslación aleatoria: hasta 10% en cada eje (height_shift, width_shift)
 
 No se aplica flip horizontal (Fashion-MNIST y letras no son simétricas horizontalmente). Para SVHN sí se permite flip vertical desactivado.
+
+### 2.6 Tamaño de los conjuntos (§3.6, sobre datos de §3.5)
+
+**El train se recorta por defecto a `N_TRAIN_DEFECTO = 10 000` imágenes.** El benchmark de §3.5 (Fase 4.3) midió que el subconjunto da ×3.17 de velocidad en CPU a cambio de 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas). Sin él, un enjambre completo de 50 épocas en CPU cuesta 81 minutos, lo que saca a TalleCNN de una sesión de clase. Se toman los primeros N índices: el orden del dataset es fijo y el barajado lo hace el `DataLoader` con su generador sembrado, de modo que la reproducibilidad de §2.2 se mantiene. Es sobreescribible por argumento (`preparar_loaders(..., n_train=…)`), y `benchmark.py` mide siempre con el conjunto completo.
+
+**El test NO se recorta nunca** (`N_TEST_DEFECTO = None`). Es una decisión firme, no un valor por calibrar. El test es el instrumento de medición del enjambre: con 10 000 imágenes, el error estándar de una accuracy de ~0.85 es de ±0.36 pp; recortándolo a 2 000 sube a ±0.8 pp, del mismo orden que las diferencias entre modelos que los cinco módulos existen para mostrar (1–3 pp). Recortarlo destruiría la comparación controlada que es la firma pedagógica de la suite, y además aumentaría los resets del contador de convergencia, porque `cond2` (§12.4) compara accuracy entre ventanas.
+
+**Workers del DataLoader**: `config.num_workers_recomendado(dispositivo)` devuelve `min(4, os.cpu_count())` en GPU y 0 en CPU. La asimetría es física: §3.5 midió ×2.48 en GPU y ×1.09 en CPU, donde los workers compiten con el propio entrenamiento por los mismos núcleos en vez de añadir capacidad.
 
 ---
 
@@ -994,8 +1006,10 @@ Registradas aquí para resolución durante el desarrollo, tras benchmarking real
   - *Datos: §3.5 Fases 1 y 4.3, y la tabla de proyección.* El disparador de la spec (">5 min/época") no se cumple: A3 tarda 17.6 s/época en CPU. Pero el enjambre completo de Filtros son 81 min a 50 épocas. El coste **no escala con `n_params`** (A2 con 9 098 parámetros cuesta más que A0 con 62 810), así que la cap no puede decidirse por tamaño de modelo.
 - **Estrategia de paralelismo del enjambre**: `torch.multiprocessing` (un proceso por modelo) vs. entrenamiento secuencial con gestión manual de memoria. Decidir tras medir overhead de `mp.spawn` vs. ganancia de paralelismo real.
   - *Datos: §3.5 Fase 4.4.* Un enjambre de 4 modelos ocupa el **0.42% de la VRAM** (49 MB de 11.63 GB) y el bucle secuencial no añade overhead medible. Hay margen de sobra en memoria. **Advertencia**: el cuello medido es el `DataLoader`, no el cómputo; N procesos compitiendo por los mismos núcleos podrían no escalar. La comparación honesta es contra `num_workers=4` (Fase 4.1), que ya da ×2.48 en GPU sin cambiar la arquitectura del programa.
+  - *§3.6 tomó la vía barata*: `num_workers` condicional por dispositivo (B02), que captura la ganancia de GPU sin tocar la arquitectura. La decisión sobre `torch.multiprocessing` **sigue abierta** y ahora debe medirse contra esa nueva línea base, no contra `num_workers=0`.
 - **Batch size óptimo**: 64 como default. Si GPU tiene menos de 4GB VRAM, reducir a 32 para el módulo Variantes con 8 modelos simultáneos.
   - *Datos: §3.5 Fase 4.2.* **El disparador de VRAM es innecesario**: el pico con batch 256 es de 0.038 GB, y el peor caso completo (8 modelos, SVHN, AE) reserva 0.111 GB. Cabría en una tarjeta de 2 GB. Subir a 256 da ×1.30 en CPU y ×1.19 en GPU, a cambio de −2.1 pp de accuracy a igualdad de épocas (menos pasos de gradiente).
+  - *§3.6 dejó el batch en 64 deliberadamente.* La ganancia es modesta y el costo en accuracy se acumularía sobre el que ya paga el recorte del train a 10 000. **Sigue abierta**: si tras la experimentación real hace falta más velocidad en CPU, esta es la siguiente palanca.
 - **Estado adicional EVALUATING**: si durante el uso real se observa que el hilo de Grad-CAM introduce latencia perceptible que confunde al alumno sobre el estado del sistema, añadir un estado visual (no de la máquina de estados) que indique "calculando visualizaciones…".
 - **Tamaño del carrete para EMNIST-Letters**: 26 imágenes pueden no caber horizontalmente en la franja del carrete a resolución estándar. Opciones: scroll horizontal, dos filas, o reducir tamaño de cada miniatura. Decidir en implementación según resolución mínima de pantalla objetivo.
 - **Estrategia de snapshots para slider temporal**: la especificación prevé guardar `state_dict()` en cada época (§7.5). Para configuraciones de alta memoria (8 modelos × GPU × A5 × 50 épocas), el consumo puede exceder la RAM disponible. Alternativas a evaluar: (a) guardar solo cada N épocas (N=5 por defecto, configurable); (b) guardar únicamente las visualizaciones precalculadas (Grad-CAM + feature maps) en lugar de los pesos — mayor consumo de disco pero elimina la necesidad de recalcular; (c) guardar pesos completos solo para el modelo seleccionado. Decidir tras benchmarking de memoria con el dataset más pesado (SVHN, módulo Variantes, GPU).

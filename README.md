@@ -21,6 +21,41 @@ Universidad Autónoma de Baja California Sur (UABCS).
 GPU opcional — la aplicación detecta automáticamente si CUDA está disponible
 y ajusta el tamaño del enjambre en consecuencia (8 modelos en GPU, 4 en CPU).
 
+## Requisitos mínimos de hardware
+
+TalleCNN entrena de 3 a 8 redes convolucionales simultáneamente, de decenas a
+centenas de miles de parámetros cada una. No es TalleRNA, que corría en el
+navegador con unos pocos miles: requiere hardware acorde.
+
+**Mínimo recomendado: 4 núcleos de CPU y 8 GB de RAM.** La memoria no es la
+restricción — el peor caso medido usa 2.03 GB de RAM y 0.11 GB de VRAM. La
+restricción es el CPU.
+
+**GPU: opcional pero muy recomendable.** Marca una diferencia de ×2.5 a ×3.5
+según el caso. El cuello de botella del programa es la carga de datos, así que
+en GPU se usan 4 procesos de carga en paralelo; en CPU no, porque competirían
+con el propio entrenamiento por los mismos núcleos.
+
+### Expectativas de tiempo
+
+Enjambre completo, 30 épocas, con el subconjunto de entrenamiento por defecto
+(10 000 imágenes). El rango va del módulo más barato (Pooling) al más caro
+(Filtros en CPU, Variantes en GPU):
+
+| Configuración | Fashion-MNIST | EMNIST-Letters |
+|---|---|---|
+| **CPU** — 4 núcleos, 4 modelos | 9–18 min | 15–29 min |
+| **GPU** — RTX 3060, 8 modelos | 2–6 min | 3–9 min |
+
+Medido en: Intel de 4 núcleos, 32 GB de RAM, NVIDIA RTX 3060 (11.6 GB),
+Pop!\_OS, PyTorch 2.5.1+cu121. Las cifras de GPU son aproximadas por exceso de
+optimismo: el factor de aceleración de la carga paralela se midió con el
+conjunto completo. Reproducibles con `python benchmark.py`.
+
+Por debajo del mínimo el programa funcionará, pero los tiempos pueden hacerlo
+poco práctico para uso en clase. Con el conjunto de entrenamiento completo
+(60 000 imágenes) los tiempos de CPU se multiplican por algo más de tres.
+
 ## Instalación
 
 ```bash

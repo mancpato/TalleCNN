@@ -52,30 +52,10 @@ OBJETIVOS_RAM_GB = [16, 8]
 OBJETIVOS_VRAM_GB = [4]
 
 
-# ── Workaround local: EMNIST-Letters ────────────────────────────────────────
-
-class EmnistShift(torch.utils.data.Dataset):
-    """WORKAROUND LOCAL A benchmark.py — no modifica datos.py.
-
-    torchvision entrega EMNIST-Letters con targets 1..26, pero la arquitectura
-    se construye con n_clases=26 y CrossEntropyLoss espera 0..25: entrenar sin
-    corregir revienta con 'IndexError: Target 26 is out of bounds'. Aquí se
-    desplaza el target en 1 solo para poder MEDIR el dataset. La corrección de
-    verdad es una decisión sobre datos.py y se toma fuera de §3.5.
-    """
-
-    def __init__(self, base):
-        self.base = base
-
-    def __len__(self):
-        return len(self.base)
-
-    def __getitem__(self, i):
-        x, y = self.base[i]
-        return x, int(y) - 1
-
-
 # ── Infraestructura ─────────────────────────────────────────────────────────
+# Nota: hasta §3.5 este módulo llevaba un workaround local (EmnistShift) para
+# los targets 1..26 de EMNIST-Letters. Se retiró en §3.6: el desplazamiento
+# vive ahora aguas arriba, en datos.py::_target_emnist (B01).
 
 def info_hardware():
     """Registra la máquina donde se tomaron las medidas. Sin esto los números
@@ -117,8 +97,6 @@ def cargar_dataset(nombre):
     tiempo de época: se hace fuera de toda medición."""
     if nombre not in _CACHE_DATASETS:
         train, test, _, _ = datos.obtener_dataset(nombre)
-        if nombre == "EMNIST-Letters":
-            train, test = EmnistShift(train), EmnistShift(test)
         _CACHE_DATASETS[nombre] = (train, test)
     return _CACHE_DATASETS[nombre]
 
@@ -887,10 +865,13 @@ def main():
                              "columnas de GPU de las fases 1, 2, 4.1 y 4.2 no se "
                              "midieron.")
     res["avisos"].append(
-        "EMNIST-Letters se mide con un desplazamiento de target local a "
-        "benchmark.py (targets 1..26 vs n_clases=26). Sin él, entrenar ese "
-        "dataset lanza 'IndexError: Target 26 is out of bounds'. datos.py NO "
-        "se ha modificado.")
+        "EMNIST-Letters: el desplazamiento de targets 1..26 → 0..25 vive en "
+        "datos.py::_target_emnist desde §3.6 (B01). El workaround local que "
+        "benchmark.py usaba en §3.5 se retiró.")
+    res["avisos"].append(
+        f"benchmark.py mide siempre con el train COMPLETO (ignora "
+        f"config.N_TRAIN_DEFECTO={config.N_TRAIN_DEFECTO}), salvo en la Fase "
+        f"4.3, que barre el tamaño explícitamente.")
 
     tareas = [("1", fase_1), ("2", fase_2), ("3", fase_3),
               ("4.1", fase_4_1), ("4.2", fase_4_2), ("4.3", fase_4_3),

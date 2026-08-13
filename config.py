@@ -4,6 +4,7 @@ Constantes globales: layout, tema, paletas de §11, rutas.
 Sin lógica — solo valores. Consultado por ui.py, visual.py, estados.py.
 """
 
+import os
 from pathlib import Path
 
 # ── Rutas ────────────────────────────────────────────────────────────────────
@@ -150,6 +151,32 @@ def max_modelos_enjambre(dispositivo: str = None) -> int:
 BATCH_SIZE_DEFECTO = 64
 LAMBDA_AE          = 0.5    # peso de L_rec en L_total = L_clf + λ·L_rec
 SNAPSHOT_CADA_N    = 5      # guardar state_dict cada N épocas (rango §3.6: 1–10)
+
+# ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
+N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
+# 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).
+# 2000 daría ×7.54 pero cuesta 13.5 pp: demasiado. Valor fijo por ahora; ver
+# la nota de revisión pendiente en PROGRESO.md.
+
+N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
+# El test es el instrumento de medición del enjambre. Con 10000 imágenes el
+# error estándar de una accuracy de ~0.85 es ±0.36 pp; recortando a 2000 sube
+# a ±0.8 pp, del mismo orden que las diferencias entre modelos que los módulos
+# pretenden mostrar (1–3 pp). Recortarlo destruiría la comparación controlada
+# que es la firma pedagógica de la suite, y además aumentaría los resets del
+# contador de convergencia (cond2 compara accuracy).
+
+
+def num_workers_recomendado(dispositivo: str) -> int:
+    """Workers del DataLoader según dispositivo. En GPU la carga de datos es el
+    cuello de botella (§3.5 H1): 4 workers dan ×2.48. En CPU los workers
+    compiten con el entrenamiento por los mismos núcleos y no aportan (×1.09),
+    por lo que se usa 0. El tope de 4 fue el óptimo medido en una máquina de 4
+    núcleos (con 8 el rendimiento empeoraba); el min() evita pedir más workers
+    que núcleos en máquinas pequeñas."""
+    if dispositivo != "cuda":
+        return 0
+    return min(4, os.cpu_count() or 1)
 
 # ── Criterios de terminación por modelo (§3.4 / §12.4 spec) ─────────────────
 # CONV_J_UMBRAL se calibra en §3.7. Rango a explorar: 5e-4 a 2e-3.
