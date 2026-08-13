@@ -755,7 +755,7 @@ cualquier  → IDLE:      cambiar dataset, split o semilla en barra global
 mm_J[t]   = mean(J_train[t−4 : t+1])        # media móvil de ventana CONV_VENTANA = 5
 mm_acc[t] = mean(accuracy_test[t−4 : t+1])  # ídem sobre accuracy_test
 
-cond1  |mm_J[t] − mm_J[t−1]| < CONV_J_UMBRAL          # estabilidad, default 1e-3
+cond1  |mm_J[t] − mm_J[t−1]| < CONV_J_UMBRAL          # estabilidad, calibrado en §3.7: 0.015
 cond2  mm_acc[t] >= mm_acc[t−1] − CONV_TOL_ACC        # no empeora; 0.005 ABSOLUTO en [0,1]
 cond3  J_test[t] < log(n_clases) / 2                  # guardia: el modelo aprendió algo
 ```
@@ -774,9 +774,9 @@ de modo que `cond1` sigue siendo una diferencia **puntual**, solo que entre dos 
 La robustez al ruido es real, pero viene de otros dos efectos:
 
 1. **Horizonte de comparación de 5 épocas en vez de 1** — exige que la mejora se haya detenido de forma *sostenida*, no solo entre dos épocas contiguas. Un repunte aislado por ruido de mini-batch no basta para satisfacer el criterio, ni tampoco para romperlo.
-2. **Escalado del umbral efectivo por 5** — `cond1` equivale a `|J[t] − J[t−5]| < 5·CONV_J_UMBRAL` y `cond2` a `acc[t] >= acc[t−5] − 5·CONV_TOL_ACC`. Con los valores por defecto: 5e-3 de deriva de J y 2.5 pp de caída de accuracy, ambos **sobre la ventana de 5 épocas**, no por época.
+2. **Escalado del umbral efectivo por 5** — `cond1` equivale a `|J[t] − J[t−5]| < 5·CONV_J_UMBRAL` y `cond2` a `acc[t] >= acc[t−5] − 5·CONV_TOL_ACC`. Con los valores calibrados en §3.7: 0.075 de deriva de J y 2.5 pp de caída de accuracy, ambos **sobre la ventana de 5 épocas**, no por época (`CONV_TOL_ACC` no cambió respecto al valor por defecto).
 
-Consecuencia para la calibración (§3.7): `CONV_J_UMBRAL` y `CONV_TOL_ACC` son dos perillas del **mismo** criterio y ambas operan sobre la ventana de 5 épocas. El rango 5e-4..2e-3 de `CONV_J_UMBRAL` corresponde a diferencias de 2.5e-3..1e-2 sobre 5 épocas.
+Consecuencia de la calibración (§3.7, ya cerrada): `CONV_J_UMBRAL` y `CONV_TOL_ACC` son dos perillas del **mismo** criterio y ambas operan sobre la ventana de 5 épocas. El valor calibrado de `CONV_J_UMBRAL` es 0.015, equivalente a 5·0.015 = 0.075 sobre 5 épocas. El rango explorado originalmente aquí (5e-4..2e-3, equivalente a 2.5e-3..1e-2 sobre 5 épocas) quedó descartado: ninguna combinación de ese rango hacía converger a ningún modelo en 30 épocas — es puramente histórico.
 
 La ventana se aplica **también a `accuracy_test`** (D9): en Fashion-MNIST la accuracy de test fluctúa ±0.3–0.8 pp entre épocas, y comparada entre épocas contiguas contra una tolerancia de 0.5 pp el contador se resetearía por puro ruido.
 
@@ -784,7 +784,7 @@ La ventana se aplica **también a `accuracy_test`** (D9): en Fashion-MNIST la ac
 
 **Primera época evaluable** (D1): comparar dos medias móviles de ventana 5 exige **6** épocas de historial, no 5. La primera época en la que el criterio puede evaluarse es la **6**, y con 5 épocas consecutivas la primera convergencia posible es la época **10**.
 
-`CONV_J_UMBRAL` se define en `config.py` con valor inicial 1e-3 y debe calibrarse tras las primeras pruebas con Fashion-MNIST. Rango a explorar: 5e-4 a 2e-3. **Criterio de aceptación** (D11, sustituye al original): todo modelo del módulo Filtros marcado 'convergido' en Fashion-MNIST debe tener `accuracy_test >= 0.80`. El criterio anterior ("ningún modelo debe marcar convergencia antes de la época 10") es vacío: por construcción la convergencia más temprana posible es exactamente la época 10, para cualquier valor del umbral.
+`CONV_J_UMBRAL` se define en `config.py` con valor **calibrado en §3.7: 0.015**. El rango explorado originalmente aquí (5e-4 a 2e-3) resultó bajo por un factor de 7.5x a 30x: ninguna combinación de ese rango hacía converger a ningún modelo en 30 épocas. La calibración final se hizo sobre tres combinaciones módulo×dataset (Filtros/Fashion-MNIST, Filtros/EMNIST-Letters, Profundidad/Fashion-MNIST) — ver PROGRESO.md, §3.7. **Criterio de aceptación** (D11, sustituye al original): todo modelo del módulo Filtros marcado 'convergido' en Fashion-MNIST debe tener `accuracy_test >= 0.80`. El criterio anterior ("ningún modelo debe marcar convergencia antes de la época 10") es vacío: por construcción la convergencia más temprana posible es exactamente la época 10, para cualquier valor del umbral.
 
 **Divergente por explosión** — basta con que se cumpla **cualquiera** de las dos condiciones; ambas producen `motivo = 'explosion'`:
 ```
@@ -992,7 +992,7 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 - **Colormap en Dear PyGui**: `viridis` y `inferno` se implementan como LUT (look-up table) de 256 colores precalculada al inicio, aplicada con numpy vectorizado sobre el array del feature map.
 - **Separación de responsabilidades**: `modelo.py` no conoce la UI; `visual.py` no modifica el estado del modelo; `estados.py` es la única fuente de verdad sobre transiciones.
 - **Reproducibilidad**: `torch.manual_seed(semilla)` + `torch.cuda.manual_seed_all(semilla)` antes de crear cualquier modelo del enjambre. El DataLoader usa `worker_init_fn` con semilla derivada para reproducibilidad en multi-proceso.
-- **`CONV_J_UMBRAL` en config.py**: constante de convergencia con valor inicial 1e-3. Documentar junto a ella el rango de valores a probar (5e-4 a 2e-3) y el criterio de aceptación: que **todo modelo del módulo Filtros marcado 'convergido' en Fashion-MNIST tenga `accuracy_test >= 0.80`**. ⚠️ Corregido en §3.4 (D11): el criterio original — "que ningún modelo marque convergencia antes de la época 10" — es vacío, porque la convergencia más temprana posible es exactamente la época 10 sea cual sea el umbral (dos medias móviles de ventana 5 exigen 6 épocas de historial, más 5 épocas consecutivas). Un criterio de calibración debe discriminar sobre la *calidad* del modelo convergido, no sobre el instante. ⚠️ **Escala efectiva** (D15): por el telescopaje de las medias móviles solapadas, `cond1` equivale a `|J[t] − J[t−5]| < 5·CONV_J_UMBRAL`. El umbral real con el valor por defecto es 5e-3 **sobre 5 épocas**, no por época, y el rango de calibración 5e-4..2e-3 corresponde a diferencias de 2.5e-3..1e-2 sobre esa misma ventana. Calibrar junto con `CONV_TOL_ACC`, que tiene el mismo factor 5.
+- **`CONV_J_UMBRAL` en config.py**: constante de convergencia **calibrada en §3.7: 0.015**. El rango documentado originalmente aquí (5e-4 a 2e-3) resultó bajo por un factor de 7.5x a 30x: con ninguna combinación de ese rango convergía ningún modelo en 30 épocas. La calibración final (§3.7, PROGRESO.md) se validó sobre tres combinaciones módulo×dataset y el criterio de aceptación: que **todo modelo del módulo Filtros marcado 'convergido' en Fashion-MNIST tenga `accuracy_test >= 0.80`**. ⚠️ Corregido en §3.4 (D11): el criterio original — "que ningún modelo marque convergencia antes de la época 10" — es vacío, porque la convergencia más temprana posible es exactamente la época 10 sea cual sea el umbral (dos medias móviles de ventana 5 exigen 6 épocas de historial, más 5 épocas consecutivas). Un criterio de calibración debe discriminar sobre la *calidad* del modelo convergido, no sobre el instante. ⚠️ **Escala efectiva** (D15): por el telescopaje de las medias móviles solapadas, `cond1` equivale a `|J[t] − J[t−5]| < 5·CONV_J_UMBRAL`. El umbral real con el valor calibrado es 5 × 0.015 = **0.075 sobre 5 épocas**, no por época. `CONV_TOL_ACC` NO se calibró en §3.7 (ver PROGRESO.md): en las corridas de calibración y validación, la condición que controla resetó el contador de convergencia solo una vez en total, así que se mantiene en su valor por defecto sin evidencia que lo respalde sobre otro dentro del rango 0.0025–0.01.
 
 ---
 

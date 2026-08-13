@@ -31,7 +31,7 @@ class EstadoApp:
     def __init__(self):
         self.estado = IDLE
         self.epoca = 0
-        self.epocas_max = 200
+        self.epocas_max = config.MAX_EPOCAS_DEFECTO
         self.dataset = config.DATASET_DEFECTO
         self.dispositivo = config.detectar_dispositivo()
         self.max_modelos = config.max_modelos_enjambre(self.dispositivo)

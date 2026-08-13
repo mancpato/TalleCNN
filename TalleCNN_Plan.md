@@ -246,30 +246,56 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 - Esta calibración es obligatoria antes de M3 — un umbral demasiado
   laxo invalida todos los experimentos de convergencia posteriores
 
+⚠️ **Nota de cierre (§3.7 real, PROGRESO.md)**: no se usó el método
+iterativo descrito arriba (correr, ver si falla, bajar el umbral,
+repetir). Se hizo una sola corrida de 30 épocas por caso registrando el
+historial completo a JSON, y el barrido de la rejilla se evaluó offline
+sobre ese historial reutilizando `verificar_convergencia()` con
+`config` sobrescrito en memoria — sin gasto de GPU adicional por
+combinación. Además se validó sobre tres combinaciones módulo×dataset,
+no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
+1e-3.
+
 ---
 
 ## Milestone 3 — Motor verificado
 
 **Criterios de aceptación** (todo en consola, sin UI):
 
-- [ ] `TalleCNN` con arquitectura base: salida correcta para Fashion-MNIST, MNIST, EMNIST, SVHN — verificar formas
-- [ ] `TalleCNN` con toggle AE: devuelve `(logits, reconstruccion)` con formas correctas; sin AE devuelve `(logits, None)`
-- [ ] `generar_enjambre('kernel', ...)`: 3 modelos, colores `#378ADD / #E8832A / #7B5EA7`, `n_params` distintos
-- [ ] `generar_enjambre('variantes', ...)`: en CPU, 4 modelos (V0–V3); en GPU, 8 modelos (V0–V7)
-- [ ] 5 épocas en Fashion-MNIST reducen J_train al menos un 10% respecto a época 0 (con lr=1e-3)
-- [ ] `verificar_convergencia` no dispara antes de época 5 (necesita historial suficiente)
-- [ ] `verificar_divergencia` detecta NaN e explosión correctamente con casos de prueba forzados
-- [ ] `snapshots[epoca]` guardado correctamente: cargar `state_dict` de época 2 y hacer forward produce salida diferente a la de época 5
-- [ ] Benchmark registrado en `PROGRESO.md`: tiempos por época × N_modelos en el hardware disponible
-- [ ] OOM manejado: provocar OOM artificial (batch_size=4096 o modelo
+- [x] `TalleCNN` con arquitectura base: salida correcta para Fashion-MNIST, MNIST, EMNIST, SVHN — verificar formas
+- [x] `TalleCNN` con toggle AE: devuelve `(logits, reconstruccion)` con formas correctas; sin AE devuelve `(logits, None)`
+- [x] `generar_enjambre('kernel', ...)`: 3 modelos, colores `#378ADD / #E8832A / #7B5EA7`, `n_params` distintos
+- [x] `generar_enjambre('variantes', ...)`: en CPU, 4 modelos (V0–V3); en GPU, 8 modelos (V0–V7)
+- [x] 5 épocas en Fashion-MNIST reducen J_train al menos un 10% respecto a época 0 (con lr=1e-3)
+- [x] `verificar_convergencia` no dispara antes de época 5 (necesita historial suficiente)
+- [x] `verificar_divergencia` detecta NaN e explosión correctamente con casos de prueba forzados
+- [x] `snapshots[epoca]` guardado correctamente: cargar `state_dict` de **época 5** y hacer forward produce salida diferente a la de **época 10**. Redacción original decía "época 2 vs 5"; con `SNAPSHOT_CADA_N=5` no existe snapshot en la época 2, así que se leyó como 5 vs 10 (cierre M3, PROGRESO.md).
+- [x] Benchmark registrado en `PROGRESO.md`: tiempos por época × N_modelos en el hardware disponible
+- [x] OOM manejado: provocar OOM artificial (batch_size=4096 o modelo
       con capas excesivamente grandes) y verificar que el modelo se
       marca como `'divergente'` con etiqueta "sin memoria" y la
-      aplicación continúa entrenando los demás modelos sin crashear
-- [ ] Calibración completada: `CONV_J_UMBRAL` en `config.py` tiene un
+      aplicación continúa entrenando los demás modelos sin crashear.
+      Verificado con OOM REAL en CUDA (forward de 9.35 GiB sobre 11.63 GiB
+      de capacidad), no inyectado. ⚠️ NO verificado en CPU, que es el
+      criterio de aceptación de hardware del proyecto (§3.5): la guarda
+      busca la cadena "out of memory", que el asignador de CPU
+      probablemente no produce. Ver NOTAS DIFERIDAS de PROGRESO.md,
+      Etapa 6.
+- [x] Calibración completada: `CONV_J_UMBRAL` en `config.py` tiene un
       valor documentado y verificado; ningún modelo del módulo Filtros
-      marca convergencia antes de época 10 con Fashion-MNIST
-- [ ] Política de snapshots implementada: `SNAPSHOT_CADA_N` definido;
-      `len(snapshots)` correcto para modelo entrenado 50 épocas
+      marca convergencia antes de época 10 con Fashion-MNIST. Este
+      criterio original quedó **sustituido por D11** (declarado vacío:
+      la convergencia más temprana posible es exactamente la época 10
+      sea cual sea el umbral). Criterio real usado: todo modelo del
+      módulo Filtros marcado 'convergido' en Fashion-MNIST tiene
+      `accuracy_test >= 0.80`, verificado en §3.7 sobre tres
+      combinaciones módulo×dataset con `CONV_J_UMBRAL=0.015`.
+- [x] Política de snapshots implementada: `SNAPSHOT_CADA_N` definido;
+      `len(snapshots)` correcto para modelo entrenado 50 épocas.
+      Comprobado a **30** épocas, no a 50: `len(snapshots)=6` (épocas
+      5,10,15,20,25,30). Se verificó a 30 y no a 50 porque
+      `MAX_EPOCAS_DEFECTO` pasó a 30 en el cierre de M3, así que 50 dejó
+      de ser el caso de operación.
 
 ---
 

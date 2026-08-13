@@ -149,14 +149,28 @@ def max_modelos_enjambre(dispositivo: str = None) -> int:
 
 # ── Entrenamiento ───────────────────────────────────────────────────────────
 BATCH_SIZE_DEFECTO = 64
+# RATIFICADO como decisión de operación de cierre de Milestone 3: ×1.30 en
+# CPU con batch=256 no compensa −2.1 pp de accuracy, y a 256 con
+# n_train=10000 quedan solo 39 batches/época — la Fase 5 midió que pocos
+# batches por época es lo que sube J0, justo donde vive el criterio de
+# divergencia absoluto.
 LAMBDA_AE          = 0.5    # peso de L_rec en L_total = L_clf + λ·L_rec
 SNAPSHOT_CADA_N    = 5      # guardar state_dict cada N épocas (rango §3.6: 1–10)
+
+# RATIFICADO como decisión de operación de cierre de Milestone 3: la
+# convergencia necesita ≥10 épocas por construcción y el Test 1b (§3.4)
+# mostró una curva realista convergiendo en t=15; 30 deja margen. El default
+# REAL anterior era 200 (no 50): la reducción efectiva es ×6.67 y el peor
+# caso de la app baja de ~191 a ~28.6 min en CPU (EMNIST/filtros, con
+# workers y n_train=10000). Contra la base de proyección del benchmark de
+# §3.5 (50 épocas): Fashion-MNIST 23.6→14.2 min, EMNIST 47.7→28.6 min.
+MAX_EPOCAS_DEFECTO = 30
 
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).
-# 2000 daría ×7.54 pero cuesta 13.5 pp: demasiado. Valor fijo por ahora; ver
-# la nota de revisión pendiente en PROGRESO.md.
+# 2000 daría ×7.54 pero cuesta 13.5 pp: demasiado. RATIFICADO como decisión
+# de operación de cierre de Milestone 3 — no queda pendiente de revisión.
 
 N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
 # El test es el instrumento de medición del enjambre. Con 10000 imágenes el
@@ -179,23 +193,33 @@ def num_workers_recomendado(dispositivo: str) -> int:
     return min(4, os.cpu_count() or 1)
 
 # ── Criterios de terminación por modelo (§3.4 / §12.4 spec) ─────────────────
-# CONV_J_UMBRAL se calibra en §3.7. Rango a explorar: 5e-4 a 2e-3.
+# CONV_J_UMBRAL — CALIBRADO en §3.7, no valor inicial. El rango original de
+# la spec (5e-4..2e-3) resultó bajo por un factor de 7.5x a 30x: ninguna
+# combinación de ese rango hacía converger a ningún modelo en 30 épocas.
+# Validado sobre tres combinaciones módulo×dataset (Filtros/Fashion-MNIST,
+# Filtros/EMNIST-Letters, Profundidad/Fashion-MNIST), una corrida de 30
+# épocas por caso con barrido offline sobre el historial guardado. 0.01 se
+# descartó porque deja a A5 (Profundidad) sin converger nunca. Ver
+# PROGRESO.md, §3.7.
 # Criterio de aceptación (corregido, D11): todo modelo del módulo Filtros
 # marcado 'convergido' en Fashion-MNIST debe tener accuracy_test >= 0.80. El
 # criterio original de la spec ("ninguno converge antes de la época 10") es
 # vacío: por construcción la convergencia más temprana posible ES la época 10.
-CONV_J_UMBRAL      = 1e-3   # |mm_J[t] − mm_J[t−1]| por debajo de esto = estable
+CONV_J_UMBRAL      = 0.015  # |mm_J[t] − mm_J[t−1]| por debajo de esto = estable
 # OJO — escala efectiva: por el telescopaje de las medias móviles solapadas,
-# cond1 equivale a |J[t] − J[t−5]| < 5·CONV_J_UMBRAL. Con 1e-3 el umbral real
-# es 5e-3 sobre 5 épocas, no por época. Rango de calibración 5e-4..2e-3 →
-# 2.5e-3..1e-2 sobre 5 épocas.
+# cond1 equivale a |J[t] − J[t−5]| < 5·CONV_J_UMBRAL. Con 0.015 el umbral
+# real es 0.075 sobre 5 épocas, no por época.
 CONV_VENTANA       = 5      # épocas de la media móvil (J_train y accuracy_test)
 CONV_EPOCAS_CONSEC = 5      # épocas consecutivas cumpliendo criterio
+# CONV_TOL_ACC — SIN CAMBIO, pero §3.7 NO lo calibró: cond2 tuvo 1 solo
+# reset en toda la calibración (×4 de Filtros/Fashion-MNIST, época 18, el
+# modelo sobreajustado) y 0 resets en las tres corridas de validación.
+# Cualquier valor entre 0.0025 y 0.01 dio resultados idénticos en el
+# barrido. Se mantiene 0.005 por defecto, no por evidencia.
 CONV_TOL_ACC       = 0.005  # tolerancia de caída de accuracy, escala [0,1]
 # OJO — escala efectiva: cond2 equivale a acc[t] >= acc[t−5] − 5·CONV_TOL_ACC.
 # Con 0.005 la tolerancia real es 2.5 puntos porcentuales sobre 5 épocas
-# (equivalente a la tasa de 0.5 pp/época de la spec original). Calibrar junto
-# con CONV_J_UMBRAL en §3.7: son dos perillas del mismo criterio.
+# (equivalente a la tasa de 0.5 pp/época de la spec original).
 DIV_FACTOR         = 10.0   # J_train[t] > J_train[t−1] * DIV_FACTOR
 DIV_J_MIN          = 1.0    # umbral mínimo de J para considerar explosión
 DIV_J_ABS_FACTOR   = 10.0   # J_train > DIV_J_ABS_FACTOR·log(K) → explosión.

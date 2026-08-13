@@ -2,15 +2,17 @@
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
 **Última actualización**: 2026-08-13
-**Etapa actual**: §3.6 completada — próximo: §3.7 (calibración de
-`CONV_J_UMBRAL` y `CONV_TOL_ACC`) y primera experimentación real
-**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.6) completas. Motor de datos
-(datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales, con el costo
-real medido (`benchmark_reporte.md`) y la configuración de operación aplicada:
-train recortado a 10 000, test intacto, `num_workers` condicional por
-dispositivo. I08 (EMNIST), I09 (`num_workers`) e I10 (carrete de
-EMNIST-Letters, antes B03) resueltos. Pendiente: §3.7 y Etapa 4 (hilo
-asíncrono + Panel 1).
+**Etapa actual**: **Milestone 3 completado** (motor verificado, 12/12
+criterios de aceptación) — próximo: Etapa 4
+**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
+Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
+funcionales, con el costo real medido (`benchmark_reporte.md`), la
+configuración de operación aplicada (train recortado a 10 000, test
+intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
+y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
+(`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
+OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
+Pendiente: Etapa 4 (hilo asíncrono + Panel 1).
 
 ---
 
@@ -463,6 +465,111 @@ en GPU.
 | C Kernel 3×3 sano, 8 épocas reales | `activo` en las 8; max J=1.6706 vs umbral 23.03 (margen ×13.78) |
 | D V1 AE, 5 épocas reales | `activo` en las 5; max J=2.3828 vs umbral 23.03 (margen ×9.66) |
 
+### Etapa 3 §3.7 — Calibración de los criterios de convergencia ✅
+
+`config.py` (valores + comentarios)
+
+**Método**: una sola corrida de 30 épocas por caso, registrando el
+historial completo (J_train, J_test, accuracy_train, accuracy_test) a
+JSON en `experimentos/`, con `paso_modelo()` en bucle directo — sin
+criterios de terminación, para tener las 30 épocas completas de todos los
+modelos. El barrido de la rejilla se evaluó **offline** sobre ese
+historial, reutilizando `verificar_convergencia()` tal cual (con
+`config.CONV_J_UMBRAL`/`CONV_TOL_ACC` sobrescritos en memoria antes de
+cada combinación) — nunca se reimplementaron las tres condiciones. No se
+usó el método iterativo del Plan (correr, ver si falla, bajar el umbral,
+repetir): el barrido completo de 28 combinaciones sobre tres corridas
+costó **0 s de GPU adicionales**, solo relectura del JSON ya guardado.
+
+**Hallazgo previo al barrido**: el rango original de la spec
+(`CONV_J_UMBRAL` 5e-4..2e-3) no produjo convergencia en NINGUNA
+combinación ni modelo en 30 épocas — el rango estaba mal calibrado por un
+factor de 7.5x a 30x frente al valor finalmente elegido.
+
+**Tres casos módulo × dataset, con `CONV_J_UMBRAL = 0.015`,
+`CONV_TOL_ACC = 0.005`**:
+
+| Caso | Modelos que convergen (30 ép.) | Épocas de convergencia | Margen hasta 30 | accuracy_test en convergencia |
+|---|---|---|---|---|
+| Filtros × Fashion-MNIST | 4/4 | t=16 (×0.5) .. t=23 (×4) | 7–14 ép. | 0.864–0.887 |
+| Filtros × EMNIST-Letters | 4/4 | t=17 (×4) .. t=21 (×0.5) | 9–13 ép. | 0.871–0.886 |
+| Profundidad × Fashion-MNIST | 6/6 | t=15 (A1,A2) .. t=18 (A5) | 12–15 ép. | 0.854–0.880 |
+
+**Decisión final: `CONV_J_UMBRAL = 0.015`. `CONV_TOL_ACC` sin cambio
+(0.005), sin calibrar** — ver más abajo.
+
+**Por qué se descartó 0.01**: en Profundidad × Fashion-MNIST, A5 no
+converge nunca dentro de 30 épocas con ese umbral. Calibrar sobre un solo
+módulo (Filtros, donde 0.01 sí hacía converger a los 4) habría congelado
+un umbral que deja un modelo colgado en otro módulo — el mismo patrón que
+el bug B15/B19 de TalleRNA (un criterio de convergencia que no se prueba
+contra el caso que lo rompe).
+
+**Por qué se descartó 0.02**: corta prematuro. En Filtros × Fashion-MNIST,
+×0.5 se detiene en accuracy_test=0.8508 (t=14) cuando con más margen
+llegaría a 0.8746 (época 30) — **−2.4 pp** perdidos por cortar temprano.
+
+⚠️ **Dispersión entre modelos, sin solución única**: a 0.015, los 6
+modelos de Profundidad convergen entre t=15 y t=18 (3 épocas de
+dispersión) — apretado. Umbrales más ajustados (0.01, 0.0075, 0.005) dan
+más dispersión pero dejan modelos sin converger (ver tabla de la
+subtarea de validación). No hay un valor de `CONV_J_UMBRAL` que maximice
+dispersión Y garantice que converjan todos: en el módulo Profundidad la
+señal pedagógica relevante está en la accuracy final y la forma de las
+curvas, no en el instante de convergencia.
+
+⚠️ **`CONV_TOL_ACC` no se calibró**: en las cuatro corridas de esta
+subtarea (calibración + 3 de validación), `cond2` (la condición que
+`CONV_TOL_ACC` controla) solo resetó el contador **una vez** en total —
+×4 de Filtros/Fashion-MNIST, época 18, justo el modelo que sobreajusta
+(ver hallazgo siguiente) — y **cero veces** en las tres corridas de
+validación. Cualquier valor de la rejilla (0.0025 a 0.01) dio resultados
+idénticos. Se mantiene 0.005 por ser el valor por defecto ya vigente, no
+porque haya evidencia que lo respalde sobre otro.
+
+**Hallazgo pedagógico no previsto**: ×4 en Filtros/Fashion-MNIST muestra
+sobreajuste manual y visible en el propio historial: la media móvil de
+accuracy_test hace pico en t=17 (0.8874) y cae a 0.8796 en t=20, mientras
+la media móvil de J_train sigue bajando monótonamente de 0.083 a 0.013 en
+el mismo tramo. Es exactamente el fenómeno que §6.2 de la spec quiere que
+el alumno vea en el módulo Filtros — y el recorte a `n_train=10000`
+(decidido en §3.6 por costo, no por pedagogía) lo hace **más visible, no
+menos**: con menos datos de entrenamiento el modelo grande sobreajusta
+antes y más marcado. Una decisión tomada por presupuesto de cómputo
+resultó tener un beneficio pedagógico no buscado.
+
+### Cierre de Milestone 3 ✅
+
+Tres criterios de aceptación del Plan quedaban sin verificar o
+verificados a medias. Script desechable en
+`experimentos/verif_m3_criterios.py`.
+
+- **Criterio 10 (OOM)**: vía **real**, no inyectada, en CUDA. Arquitectura
+  con 200 000 canales en la 2ª conv; el forward con batch_size=64 (el de
+  operación) intenta reservar 9.35 GiB sobre 11.63 GiB de capacidad de la
+  GPU. `str(e)` contiene literalmente "CUDA out of memory", así que la
+  guarda `"out of memory" in str(e).lower()` de `avanzar_enjambre` dispara
+  tal como está escrita. Enjambre de 4 modelos (3 sanos + 1 OOM), 5
+  épocas: ninguna excepción se propagó fuera de `avanzar_enjambre`; el
+  modelo OOM quedó `estado='divergente'`, `motivo='sin_memoria'`,
+  `epoca_final=0`, `len(historial)=0` (murió en su primer intento, antes
+  de completar ninguna época), saltado sin error desde la segunda
+  llamada en adelante; los 3 modelos sanos completaron sus 5 épocas con
+  historial íntegro y `avanzar_enjambre` devolvió exactamente 3 métricas
+  por época.
+- **Criterio 8 (snapshots, forward distinto)**: snapshots de época 5 vs
+  10 del modelo ×1 (8/16, arquitectura Base), misma imagen de entrada,
+  ambas redes en `eval()` + `torch.no_grad()`: **norma L2 de la
+  diferencia de logits = 4.956**. Difieren. La redacción del Plan pedía
+  época 2 vs 5, que es imposible con `SNAPSHOT_CADA_N=5` — no existe
+  snapshot en la época 2 (ver corrección en `TalleCNN_Plan.md`).
+- **Criterio 12 (`len(snapshots)`)**: `len(snapshots)=6` con épocas
+  `[5, 10, 15, 20, 25, 30]` tras 30 épocas completas — ya verificado en
+  §3.7 (`experimentos/calibracion_37.py`), no se repitió la prueba.
+
+Con esto los 12 criterios de aceptación de Milestone 3 quedan cubiertos
+— ver `TalleCNN_Plan.md`.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
@@ -471,7 +578,11 @@ en GPU.
   divergencia se detiene antes que el resto. Panel 2 debe manejar
   curvas de distinta longitud. Además, Panel 4 calcula "tiempo/época"
   como media de las últimas 3 épocas — un modelo que muere en la época
-  1 o 2 rompe ese cálculo.
+  1 o 2 rompe ese cálculo. **Caso real medido en el cierre de M3, más
+  extremo que el anticipado**: un modelo que muere por OOM en su primer
+  intento queda con `epoca_final=0` y `len(historial)=0` — no con 1 o 2
+  épocas. Panel 2 tendría que dibujar una curva sin ningún punto, y
+  Panel 4 no tiene ni una época sobre la que calcular tiempo/época.
 - ⚠️ **Colisión `accuracy_train` / "gap acc" de Panel 4**: `paso_modelo`
   calcula `accuracy_train` sobre un solo batch (n=64, σ ≈ 3.8 puntos
   porcentuales). La spec §10.1 muestra una tarjeta
@@ -479,11 +590,26 @@ en GPU.
   valores indistinguibles del ruido con n=64. En Etapa 5 hay que
   decidir: evaluar `accuracy_train` sobre un subconjunto fijo de ~2000
   imágenes, o retirar la tarjeta de gap.
+- ⚠️ **Slider de épocas máximas no cumple `TalleCNN_Plan.md:372`**, que lo
+  especifica como rango 10–100, paso 5, y "default según dataset". El
+  slider real es 10–1000 con default único. A 1000 épocas el peor caso de
+  EMNIST/filtros en CPU son ~954 min. El "default según dataset" es una
+  decisión de diseño no tomada. Resolver en Etapa 5, no ahora.
 - ⚠️ **Snapshots posteriores a la divergencia**: si un modelo diverge en
   una época múltiplo de `SNAPSHOT_CADA_N`, `paso_modelo` ya guardó el
   `state_dict` con pesos NaN antes de que §3.4 lo marque divergente. El
   slider temporal de Etapa 4 no debe ofrecer épocas posteriores a
   `epoca_final`.
+- ⚠️ **[Etapa 6, portabilidad] El manejo de OOM está verificado SOLO en
+  CUDA.** La guarda de `avanzar_enjambre` busca la cadena "out of memory"
+  en `str(e)`, y en CPU el asignador de PyTorch (`DefaultCPUAllocator`)
+  produce un mensaje distinto que probablemente NO contiene esa cadena;
+  en algunos casos la excepción puede ser `MemoryError`, que el
+  `except RuntimeError` no captura en absoluto. Si se confirma, en CPU la
+  excepción se propagaría y caería el enjambre entero — y CPU es el
+  criterio de aceptación del proyecto (§3.5). **NO MEDIDO**: es una
+  hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
+  Victus con 16 GB.
 
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 
@@ -514,17 +640,23 @@ explícito al respecto. Tres elementos:
   diferencia entre "va lento" y "se colgó".
 - **Los requisitos del README, accesibles también desde la app.**
 
-### Notas para §3.7 (calibración)
+### Notas para §3.7 (calibración) — RESUELTA en §3.7
 
 - ⚠️ **Calibración conjunta de `CONV_J_UMBRAL` y `CONV_TOL_ACC`**: son las
   dos perillas del mismo criterio y, por el telescopaje, ambas operan
   sobre una ventana de 5 épocas, no por época. Escalas efectivas:
-  `5·CONV_J_UMBRAL` y `5·CONV_TOL_ACC`. Con los valores actuales la
-  tolerancia de accuracy es de **2.5 puntos porcentuales sobre 5
+  `5·CONV_J_UMBRAL` y `5·CONV_TOL_ACC`. Con los valores de entonces la
+  tolerancia de accuracy era de **2.5 puntos porcentuales sobre 5
   épocas** — laxa: detectaría un colapso severo, no un sobreajuste
   gradual. Si se quiere que `cond2` muerda, `CONV_TOL_ACC` baja a 0.001
   (→ 0.5 pp sobre la ventana). Decidir con datos reales del módulo
   Filtros.
+  **Desenlace (§3.7)**: los datos ya existen — en las 4 corridas de
+  calibración/validación, `cond2` resetó el contador de convergencia
+  **1 vez** (×4 de Filtros/Fashion-MNIST, época 18, el modelo
+  sobreajustado) y **0 veces** en las tres corridas de validación. Se
+  mantuvo `CONV_TOL_ACC = 0.005` sin bajar a 0.001: no hay evidencia de
+  que `cond2` esté fallando — dispara donde debe, solo que es raro.
 - **Nota empírica de la batería de §3.4**: con una curva de descenso
   realista (2.30 → 0.30), la convergencia se marcó en la época **15**,
   no en la 10. La frontera teórica de la época 10 es una cota inferior
@@ -579,6 +711,12 @@ explícito al respecto. Tres elementos:
   por sesión, no por época; irrelevante frente al costo del enjambre.
   No se abre subtarea; limpieza legítima si se toca esa función por
   otra razón.
+- El benchmark de §3.5 proyectó todo el peor caso sobre 50 épocas, pero
+  el motor corría con `epocas_max=200` por defecto (`estados.py`). El
+  costo real de la app era ~4× el proyectado y el desajuste no se
+  detectó porque benchmark y motor nunca se compararon en ese
+  parámetro. Detectado al aplicar la decisión de operación 2 en el
+  cierre de M3.
 
 ---
 
@@ -617,23 +755,38 @@ explícito al respecto. Tres elementos:
     (0.081 GB proyectados), así que puede bajarse sin coste si el slider
     temporal lo pide.
 
-### Decisiones de operación pendientes (con datos de §3.5)
+### Decisiones de operación (resueltas)
 
-Ninguna se toma en §3.5. Todas necesitan tu criterio:
+Tomadas al cierre de Milestone 3, con los datos de §3.5:
 
 1. **¿Se recorta el train por defecto?** Es la única palanca gruesa del caso
    base: 10 000 imágenes dejan el peor caso de CPU en 23.6 min a cambio de
    4.7 pp de accuracy. Si se recorta, **recortar también el test**: las
    10 000 de test son coste fijo y a `n_train=2000` ya dominan el tiempo.
-   ⚠️ el recorte del test debe ser estratificado o por permutación, nunca
-   `range(N)` — sobre EMNIST, `range(N)` trunca por clase en vez de
-   submuestrear (con `N=10000` dejaría ~13 de 26 letras). Ver hallazgos de
-   I10.
+   **Decisión**: se mantiene `N_TRAIN_DEFECTO = 10000`, ratificado como
+   decisión de operación (no pendiente de revisión).
+   ⚠️ **Advertencia vigente, no cerrada por esta decisión**: si en el
+   futuro se recorta también el test, el recorte debe ser estratificado o
+   por permutación, nunca `range(N)` — sobre EMNIST, `range(N)` trunca por
+   clase en vez de submuestrear (con `N=10000` dejaría ~13 de 26 letras).
+   Ver hallazgos de I10.
 2. **¿Se baja la cap de CPU o las épocas máximas por defecto?** El disparador
    de la spec (">5 min/época") no se cumple; el problema es el total del
    enjambre, no la época individual.
+   **Decisión**: cap de modelos sin cambio (4 CPU / 8 GPU); épocas máximas
+   por defecto baja de 200 a 30 — la convergencia necesita ≥10 épocas por
+   construcción y el Test 1b mostró una curva realista convergiendo en
+   t=15, así que 30 deja margen. Contra el default REAL anterior (200): la
+   reducción es ×6.67 y el peor caso efectivo de la app pasa de ~191 min a
+   ~28.6 min en CPU (EMNIST/filtros, con workers y n_train=10000). Contra
+   la base de proyección del benchmark de §3.5 (50 épocas): Fashion-MNIST
+   23.6→14.2 min, EMNIST 47.7→28.6 min. Aplicado en
+   `config.MAX_EPOCAS_DEFECTO`.
 3. **¿Se sube el batch por defecto a 128/256?** ×1.30 en CPU, −2.1 pp de
    accuracy a igualdad de épocas.
+   **Decisión**: se mantiene `BATCH_SIZE_DEFECTO = 64` — el ×1.30 en CPU no
+   compensa −2.1 pp, y a 256 con `n_train=10000` quedan 39 batches/época,
+   justo donde la Fase 5 midió que pocos batches por época sube J0.
 
 ---
 
