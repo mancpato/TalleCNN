@@ -952,9 +952,13 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 ├── visual.py                (renderizado Dear PyGui: paneles, carrete, feature maps)
 ├── ui.py                    (controles DOM: barra global, pestañas, Panel 3)
 ├── estados.py               (máquina de estados, transiciones, notificaciones)
+├── benchmark.py             (batería de medición de costo — §3.5, re-ejecutable)
+├── benchmark_reporte.md     (salida legible de benchmark.py, versionada)
 └── assets/
     └── logo_tallecnn.png
 ```
+
+`benchmark.py` no estaba previsto en la spec original: se añadió en §3.5 como archivo **permanente**, no como script temporal, porque §3.7 lo vuelve a correr para recalibrar y Etapa 6 lo correrá en la segunda máquina. Es parametrizable por línea de comandos (`--fases`, `--dispositivo`) y produce dos salidas en la raíz: `benchmark_resultados.json` (datos crudos, ignorado por git) y `benchmark_reporte.md` (tablas legibles, versionado). No forma parte de la aplicación: ningún módulo de producción lo importa.
 
 ### 15.3 Notas de portabilidad
 
@@ -984,12 +988,18 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 
 Registradas aquí para resolución durante el desarrollo, tras benchmarking real:
 
+> §3.5 ya aportó los datos para cuatro de estas decisiones. **Ninguna se cierra aquí**: se anota debajo de cada una la sección de `benchmark_reporte.md` que la alimenta.
+
 - **Número exacto de modelos por módulo en CPU**: la cap de 4 es estimada. Verificar con benchmarking tras configurar el entorno conda. Si Fashion-MNIST con A3 tarda más de 5 minutos por época en CPU, reducir cap a 2–3.
+  - *Datos: §3.5 Fases 1 y 4.3, y la tabla de proyección.* El disparador de la spec (">5 min/época") no se cumple: A3 tarda 17.6 s/época en CPU. Pero el enjambre completo de Filtros son 81 min a 50 épocas. El coste **no escala con `n_params`** (A2 con 9 098 parámetros cuesta más que A0 con 62 810), así que la cap no puede decidirse por tamaño de modelo.
 - **Estrategia de paralelismo del enjambre**: `torch.multiprocessing` (un proceso por modelo) vs. entrenamiento secuencial con gestión manual de memoria. Decidir tras medir overhead de `mp.spawn` vs. ganancia de paralelismo real.
+  - *Datos: §3.5 Fase 4.4.* Un enjambre de 4 modelos ocupa el **0.42% de la VRAM** (49 MB de 11.63 GB) y el bucle secuencial no añade overhead medible. Hay margen de sobra en memoria. **Advertencia**: el cuello medido es el `DataLoader`, no el cómputo; N procesos compitiendo por los mismos núcleos podrían no escalar. La comparación honesta es contra `num_workers=4` (Fase 4.1), que ya da ×2.48 en GPU sin cambiar la arquitectura del programa.
 - **Batch size óptimo**: 64 como default. Si GPU tiene menos de 4GB VRAM, reducir a 32 para el módulo Variantes con 8 modelos simultáneos.
+  - *Datos: §3.5 Fase 4.2.* **El disparador de VRAM es innecesario**: el pico con batch 256 es de 0.038 GB, y el peor caso completo (8 modelos, SVHN, AE) reserva 0.111 GB. Cabría en una tarjeta de 2 GB. Subir a 256 da ×1.30 en CPU y ×1.19 en GPU, a cambio de −2.1 pp de accuracy a igualdad de épocas (menos pasos de gradiente).
 - **Estado adicional EVALUATING**: si durante el uso real se observa que el hilo de Grad-CAM introduce latencia perceptible que confunde al alumno sobre el estado del sistema, añadir un estado visual (no de la máquina de estados) que indique "calculando visualizaciones…".
 - **Tamaño del carrete para EMNIST-Letters**: 26 imágenes pueden no caber horizontalmente en la franja del carrete a resolución estándar. Opciones: scroll horizontal, dos filas, o reducir tamaño de cada miniatura. Decidir en implementación según resolución mínima de pantalla objetivo.
 - **Estrategia de snapshots para slider temporal**: la especificación prevé guardar `state_dict()` en cada época (§7.5). Para configuraciones de alta memoria (8 modelos × GPU × A5 × 50 épocas), el consumo puede exceder la RAM disponible. Alternativas a evaluar: (a) guardar solo cada N épocas (N=5 por defecto, configurable); (b) guardar únicamente las visualizaciones precalculadas (Grad-CAM + feature maps) en lugar de los pesos — mayor consumo de disco pero elimina la necesidad de recalcular; (c) guardar pesos completos solo para el modelo seleccionado. Decidir tras benchmarking de memoria con el dataset más pesado (SVHN, módulo Variantes, GPU).
+  - *Datos: §3.5 Fase 6.2, medida exactamente en ese peor caso.* La arquitectura más pesada del enjambre son 271 005 parámetros = **1.03 MB por snapshot**; con `SNAPSHOT_CADA_N=5`, 50 épocas y 8 modelos, el total proyectado es **0.081 GB**. La premisa de la spec ("el consumo puede exceder la RAM disponible") **no se sostiene**: la opción (a) ya vigente sobra, y hasta guardar en cada época serían 0.4 GB.
 
 ### Candidatos para v1.1 (no implementar en v1.0)
 

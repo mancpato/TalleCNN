@@ -1,13 +1,15 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-08-10
-**Etapa actual**: Etapa 3 completada — próximo: §3.5 (benchmarking)
-**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.4) completas. Motor de datos
-(datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales: arquitectura
-parametrizada, generación de los 5 enjambres, bucle de entrenamiento y
-criterios de terminación por modelo. Pendiente: §3.5 benchmarking, §3.6–§3.7
-calibración, y Etapa 4 (hilo asíncrono + Panel 1).
+**Última actualización**: 2026-08-12
+**Etapa actual**: §3.5 completada — próximo: §3.6–§3.7 (calibración) y
+decisiones de operación pendientes
+**Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.5) completas. Motor de datos
+(datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales, con el costo
+real medido y documentado en `benchmark_reporte.md`. **Dos bugs detectados y
+NO corregidos, pendientes de decisión**: EMNIST-Letters no se puede entrenar
+(targets 1..26) y `preparar_loaders` fuerza `num_workers=0`. Pendiente:
+§3.6–§3.7 calibración, y Etapa 4 (hilo asíncrono + Panel 1).
 
 ---
 
@@ -308,6 +310,70 @@ bugs resueltos).
 - **D13** — las constantes van a `config.py`, no como literales en
   `enjambre.py`, porque §3.7 va a requerir calibrarlas.
 
+### Etapa 3 §3.5 — Benchmarking ✅
+`benchmark.py` (nuevo, permanente) · `benchmark_reporte.md` (versionado)
+
+Batería de 9 fases, **114.3 min** en PCU (4 núcleos, RTX 3060, 32 GB).
+Re-ejecutable y parametrizable (`--fases`, `--dispositivo`); §3.7 y Etapa 6
+la vuelven a correr. Tablas completas en `benchmark_reporte.md`; aquí solo
+los hallazgos.
+
+**H1 — El cuello de botella es el `DataLoader`, no el cómputo.** En GPU las
+24 arquitecturas de la Fase 1 tardan todas 12.7–14.2 s (±5%) pese a ir de
+9 098 a 220 234 parámetros: perfil completamente plano. `num_workers=4` baja
+la época de 13.55 s a 5.47 s (**×2.48**).
+
+**H2 — La palanca no sirve en CPU (×1.09).** Entrenamiento y carga compiten
+por los mismos 4 núcleos: los workers no añaden capacidad, la reparten.
+Como la CPU es el caso base de operación (CUDA es opcional en las máquinas
+de los alumnos), la palanca principal **no ayuda al criterio de aceptación**.
+
+**H3 — El costo no escala con `n_params`.** A2 (9 098 par.) cuesta 17.57 s y
+A0 (62 810 par.) 14.77 s: manda la resolución espacial que atraviesan las
+convoluciones, no el tamaño del modelo. `n_params` no es un proxi válido
+para decidir la cap por módulo.
+
+**H4 — El número de clases no cuesta; los canales sí.** EMNIST (K=26) escala
+linealmente con el tamaño (−2.8%). SVHN se desvía **+58.1%** en CPU: 3
+canales × 32×32 son ×3.9 en píxeles con solo ×1.22 en imágenes. SVHN cuesta
+en CPU casi lo mismo que EMNIST (40.71 s vs 42.62 s) con un 41% menos de
+imágenes.
+
+**H5 — Memoria: no hay problema en ningún escenario.** VRAM pico del peor
+caso (Variantes × SVHN × 8 modelos con AE) = 0.111 GB reservados; cabe hasta
+en 4 GB. Snapshots: 1.03 MB cada uno, 0.081 GB proyectados para 8 modelos ×
+10 snapshots. RSS ≤ 2.03 GB, cabe en 8 GB.
+
+**Proyección del peor caso** (50 épocas, enjambre completo, minutos):
+
+| Disp. | Módulo | Dataset | Actual | +workers | +wk +10k | +wk +2k |
+|---|---|---|---:|---:|---:|---:|
+| **CPU** | filtros | Fashion-MNIST | **81.3** | 74.7 | 23.6 | 9.9 |
+| CPU | filtros | EMNIST-Letters | 164.3 | 151.0 | 47.7 | 20.0 |
+| GPU | variantes | SVHN | 140.1 | 56.5 | 15.5 | 9.4 |
+
+La fila de CPU es el criterio de aceptación. Las cifras de CPU son **cota
+inferior**: la Fase 3 midió que la factorización subestima el costo real en
+CPU un +16.9% (en GPU solo +1.7%). Validación cruzada: la proyección de
+GPU/Variantes/SVHN (140.1 min) coincide con la medida directa de la Fase 6.1
+escalada a 50 épocas (143 min), 2% de error.
+
+**Conclusión operativa**: TalleCNN **no cabe hoy en una clase sobre CPU**
+(81 min en el mejor módulo, 164 en el peor dataset). Las dos palancas de CPU
+disponibles (`num_workers` ×1.09 × batch 256 ×1.30) dan un techo de ×1.4,
+insuficiente. La única palanca gruesa del caso base es **recortar el train**:
+10 000 imágenes dan ×3.17 en CPU a cambio de 4.7 pp de accuracy (0.889 →
+0.842 a 3 épocas), lo que deja el peor caso en 23.6 min. Decisión pendiente.
+
+**Fase 5 — `DIV_J_ABS_FACTOR = 10.0` CONFIRMADO.** max(J₀) sobre 92 modelos
+= **1.5882**, frente al criterio de 5.0 y al umbral real de 23.03 (K=10);
+margen ×14.5. La hipótesis de que el riesgo estaría en SVHN+AE resultó
+**falsa** (1.1431): el arranque más alto vino de A3 con `n_train=2000`, donde
+la época 1 tiene solo 32 batches. El factor que sube J₀ es **tener pocos
+batches por época**, no la complejidad del dataset — relevante porque
+recortar el train es justo una de las palancas propuestas. El máximo
+histórico del proyecto sigue siendo 2.3828 (§3.4b TEST D), también holgado.
+
 ### §3.4b — Cierre (D14, D15)
 
 - **D14** ⚠️ *extrapola la spec* — **criterio de divergencia absoluto**:
@@ -419,11 +485,31 @@ bugs resueltos).
     de divergencia absoluto (D14) y corrigió la justificación de la
     media móvil y las escalas de calibración (D15).
     Ver ETAPAS COMPLETADAS y decisiones D1–D15.
-  - **§3.5** — Benchmarking: medir tiempo/época real por módulo y
-    dispositivo, decidir cap de CPU y estrategia de paralelismo.
+  - **§3.5 ✅** — Benchmarking: `benchmark.py` permanente, 9 fases,
+    114.3 min. Ver ETAPAS COMPLETADAS y `benchmark_reporte.md`.
   - **§3.6–§3.7** — Calibración de `SNAPSHOT_CADA_N`, `CONV_J_UMBRAL` y
     `CONV_TOL_ACC` (criterio de aceptación corregido D11; escalas
     efectivas ×5 por el telescopaje, D15 — ver notas para §3.7).
+    `SNAPSHOT_CADA_N`: §3.5 midió que la memoria no es restricción
+    (0.081 GB proyectados), así que puede bajarse sin coste si el slider
+    temporal lo pide.
+
+### Decisiones de operación pendientes (con datos de §3.5)
+
+Ninguna se toma en §3.5. Todas necesitan tu criterio:
+
+1. **¿Se corrige B01 (EMNIST) y cómo?** Bloquea uno de los cuatro datasets.
+2. **¿Se corrige B02 (`num_workers`)?** ×2.48 en GPU, nada en CPU, y arrastra
+   la guarda `__main__` para Windows.
+3. **¿Se recorta el train por defecto?** Es la única palanca gruesa del caso
+   base: 10 000 imágenes dejan el peor caso de CPU en 23.6 min a cambio de
+   4.7 pp de accuracy. Si se recorta, **recortar también el test**: las
+   10 000 de test son coste fijo y a `n_train=2000` ya dominan el tiempo.
+4. **¿Se baja la cap de CPU o las épocas máximas por defecto?** El disparador
+   de la spec (">5 min/época") no se cumple; el problema es el total del
+   enjambre, no la época individual.
+5. **¿Se sube el batch por defecto a 128/256?** ×1.30 en CPU, −2.1 pp de
+   accuracy a igualdad de épocas.
 
 ---
 
@@ -447,6 +533,18 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 - **Conda env**: `tallecnn` — Python 3.11, PyTorch + cu121, torchvision,
   dearpygui 2.3.1, Pillow, scipy
 - **CUDA**: confirmado en RTX 3060
+
+---
+
+## BUGS DETECTADOS EN §3.5 — NO CORREGIDOS, PENDIENTES DE DECISIÓN
+
+Los dos salieron del benchmarking. Ninguno se ha tocado: §3.5 mide, no decide,
+y ambos son cambios de comportamiento del motor.
+
+| ID | Descripción |
+|----|-------------|
+| **B01** | ⚠️ **EMNIST-Letters no se puede entrenar.** torchvision entrega targets `1..26` pero la arquitectura se construye con `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`, confirmado con un batch real. §2.2 solo validó carga y normalización, nunca un `paso_modelo`, por eso no se detectó antes. **Uno de los cuatro datasets del programa está roto en producción.** Arreglo probable: `target_transform=lambda y: y-1` en `_cargar_torchvision` para EMNIST, o desplazar en el `Dataset`. Ojo: `generar_carrete` tiene el mismo supuesto (`etiqueta < n_clases`), así que el carrete de EMNIST también está mal — clase 0 vacía y clase 26 descartada. Medido en §3.5 con un workaround **local a benchmark.py** (`EmnistShift`), que NO toca datos.py. Con él, EMNIST entrena con normalidad (J₀=0.5551). |
+| **B02** | `preparar_loaders()` en datos.py llama a `crear_dataloaders()` **sin pasar `num_workers`**, así que el motor siempre usa 0 pese a que la función acepta el parámetro. Impacto medido (§3.5 Fase 4.1): en GPU `num_workers=4` da **×2.48** (13.55 s → 5.47 s por época); en CPU solo ×1.09. Antes de corregirlo, tener en cuenta la advertencia de portabilidad: en Windows/macOS el `DataLoader` usa `spawn`, lo que exige la guarda `if __name__ == "__main__":` en `main.py` — sin ella el programa entra en bucle infinito de procesos. El óptimo de 4 medido en Pop!_OS no transfiere a Windows. Remedición: Etapa 6. |
 
 ---
 

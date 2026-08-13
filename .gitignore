@@ -31,3 +31,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Benchmark §3.5 — los datos crudos se regeneran; el reporte .md SÍ se versiona
+benchmark_resultados.json
