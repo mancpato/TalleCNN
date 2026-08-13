@@ -218,8 +218,22 @@ def crear_dataloaders(dataset_train, dataset_test, batch_size: int,
 # ── Carrete de clases (§2.3) ─────────────────────────────────────────────────
 
 def generar_carrete(dataset_test, n_clases: int, red_base=None,
-                     dispositivo: str = "cpu", n_muestra: int = 500):
+                     dispositivo: str = "cpu", n_por_clase: int = 50):
     """Selecciona una imagen representativa por clase.
+
+    Escaneo incremental con cupo por clase y early-stop (B03): recorre el
+    test en orden 0,1,2,... acumulando hasta n_por_clase candidatos por
+    clase, y corta en cuanto todas las clases están llenas (o se agota el
+    dataset). No supone nada sobre el orden interno del dataset — algunos
+    test vienen ordenados en bloques por clase (EMNIST-Letters) y otros
+    intercalados; el escaneo con cupo produce un muestreo estratificado
+    en ambos casos sin necesidad de conocer ese orden de antemano.
+
+    Las etiquetas se leen siempre vía dataset_test[idx][1] (__getitem__),
+    nunca de atributos crudos como .targets/.labels: en EMNIST-Letters el
+    mapeo 1..26 → 0..25 se aplica con target_transform en la construcción
+    del dataset (I08), y los atributos crudos no pasan por esa
+    transformación — leerlos directamente da un desfase de 1.
 
     Si red_base es None (aún no hay ningún modelo entrenado): selecciona
     la imagen más cercana al centroide en el espacio de píxeles crudos.
@@ -229,26 +243,39 @@ def generar_carrete(dataset_test, n_clases: int, red_base=None,
     píxeles está disponible.
 
     Devuelve: lista de n_clases tensores (uno por clase), o None en el
-    índice de cualquier clase sin muestras suficientes en n_muestra.
+    índice de cualquier clase que quede sin candidatos. Si alguna clase
+    queda vacía, se emite un aviso explícito listándolas.
     """
     imagenes_por_clase = {i: [] for i in range(n_clases)}
-    for idx in range(min(n_muestra, len(dataset_test))):
+    clases_llenas = set()
+
+    for idx in range(len(dataset_test)):
         img, etiqueta = dataset_test[idx]
         etiqueta = int(etiqueta)
-        if etiqueta < n_clases:
+        if etiqueta < n_clases and len(imagenes_por_clase[etiqueta]) < n_por_clase:
             imagenes_por_clase[etiqueta].append(img)
+            if len(imagenes_por_clase[etiqueta]) == n_por_clase:
+                clases_llenas.add(etiqueta)
+                if len(clases_llenas) == n_clases:
+                    break
 
     carrete = []
+    clases_vacias = []
     for clase in range(n_clases):
         imgs = imagenes_por_clase[clase]
         if not imgs:
             carrete.append(None)
+            clases_vacias.append(clase)
             continue
         stack = torch.stack(imgs)  # (N, C, H, W)
         centroide = stack.mean(dim=0, keepdim=True)
         distancias = ((stack - centroide) ** 2).flatten(1).sum(dim=1)
         idx_mas_cercano = int(distancias.argmin())
         carrete.append(stack[idx_mas_cercano])
+
+    if clases_vacias:
+        print(f"AVISO — generar_carrete: sin candidatos para las clases "
+              f"{clases_vacias} (dataset agotado antes de completar el cupo).")
 
     return carrete
 

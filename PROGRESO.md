@@ -1,17 +1,16 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-08-12
+**Última actualización**: 2026-08-13
 **Etapa actual**: §3.6 completada — próximo: §3.7 (calibración de
 `CONV_J_UMBRAL` y `CONV_TOL_ACC`) y primera experimentación real
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.6) completas. Motor de datos
 (datos.py) y motor PyTorch (modelo.py, enjambre.py) funcionales, con el costo
 real medido (`benchmark_reporte.md`) y la configuración de operación aplicada:
 train recortado a 10 000, test intacto, `num_workers` condicional por
-dispositivo. I08 (EMNIST) e I09 (`num_workers`) resueltos. 🔴 **B03 abierto:
-el carrete de EMNIST-Letters devuelve 25 de 26 clases vacías y bloquea
-Panel 1 para ese dataset en Etapa 4.** Pendiente: subtarea de B03, §3.7 y
-Etapa 4 (hilo asíncrono + Panel 1).
+dispositivo. I08 (EMNIST), I09 (`num_workers`) e I10 (carrete de
+EMNIST-Letters, antes B03) resueltos. Pendiente: §3.7 y Etapa 4 (hilo
+asíncrono + Panel 1).
 
 ---
 
@@ -407,7 +406,7 @@ Aplica las decisiones tomadas sobre los datos de §3.5. Cambios acotados:
 | Test | Resultado |
 |---|---|
 | V1 alineamiento EMNIST (B01) | targets 0..25; una época sin excepción, J_train=1.6777, acc=0.7090 ✅ |
-| V1 carrete EMNIST | **✕ falla por B03**, no por B01 — ver abajo |
+| V1 carrete EMNIST | **✕ falla por B03**, no por B01 — resuelto en I10. |
 | V2 recorte train / test intacto | train=10 000, test=10 000, `n_train=60000` → 60 000 ✅ |
 | V3 `num_workers` condicional | cpu→0, cuda→4, loaders coherentes ✅ |
 | V4 reproducibilidad (§2.2) | primer batch idéntico con semilla 42 y recorte activo ✅ |
@@ -532,6 +531,55 @@ explícito al respecto. Tres elementos:
   que solo se alcanza con un historial artificialmente plano desde el
   inicio.
 
+### Hallazgos del diagnóstico de orden (B03 / I10)
+
+- Verificado que el train está intercalado en los **cuatro** datasets, así
+  que el recorte `Subset(range(10000))` de `preparar_loaders` es sano:
+  26/26 clases en los primeros 10 000 de EMNIST, ~385 por letra; el peor
+  índice de primera aparición en train es 52 (SVHN). Se comprobó por
+  sospecha explícita de que el recorte pudiera truncar EMNIST a dos
+  letras; no ocurre.
+- ⚠️ **Aviso ligado a la decisión de operación pendiente "recortar también
+  el test"** (punto 3 de las decisiones de operación pendientes): sobre el
+  test de EMNIST, `Subset(range(N))` NO submuestrea, **trunca por
+  clase** — con `N=10000` el test quedaría con ~13 de 26 letras. Si esa
+  decisión se toma, el recorte del test debe ser estratificado o por
+  permutación, nunca `range(N)`.
+- El muestreo por `n_muestra` fijo repartía candidatos de forma desigual
+  entre clases dentro del mismo dataset: en Fashion-MNIST, de 39
+  (clase 5) a 65 (clase 2) en los primeros 500, un rango de ×1.67. El
+  centroide de unas clases se estimaba con 40% menos evidencia que el de
+  otras, de forma invisible. El cupo por clase lo iguala.
+- Costo del escaneo, medido: EMNIST 3.05 s y 20050 lecturas
+  (= 20000 + cupo); los otros tres entre 0.09 y 0.20 s con 583–856
+  lecturas. El costo es íntegramente escaneo — centroides y selección no
+  son medibles. Se ejecuta una vez por cambio de dataset, no por época.
+  Ruta conocida si en Etapa 4 el stall molesta, por orden de
+  preferencia: caché del carrete por dataset, generarlo en el hilo
+  asíncrono, o índice de etiquetas rápido aplicando el
+  `target_transform` del dataset (ahorraría los 3 s, a cambio de
+  acoplarse a atributos internos).
+- Nota para Etapa 4: `generar_carrete` devuelve `stack[i]`, una vista que
+  mantiene vivo el tensor de los 50 candidatos de esa clase (~4 MB en el
+  peor caso). Irrelevante hoy; un `.clone()` lo libera cuando el carrete
+  se conserve durante toda la sesión.
+- Revisada _dataset_en_cache() por sospecha de falso negativo en
+  EMNIST-Letters (estructura anidada en EMNIST/raw/, no en el primer
+  nivel). Descartado: any(carpeta.iterdir()) cuenta a raw/ como
+  entrada válida sin importar su contenido, así que detecta bien el
+  caché en los 4 datasets — MNIST y Fashion-MNIST tienen la misma
+  estructura anidada y también se detectan bien. Nota sin medir: la
+  misma heurística es un falso positivo latente si raw/ existe vacía
+  o a medio descomprimir (descarga interrumpida) — no observado, no
+  accionable hoy.
+- obtener_dataset() construye el dataset dos veces (transform_base y
+  transform_norm); en MNIST/Fashion-MNIST, donde mu/sigma ya están
+  hardcodeados, la primera construcción es trabajo descartado — mide
+  ~0.056 s de ~0.12 s totales por llamada. Ocurre una vez por dataset
+  por sesión, no por época; irrelevante frente al costo del enjambre.
+  No se abre subtarea; limpieza legítima si se toca esa función por
+  otra razón.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -569,25 +617,22 @@ explícito al respecto. Tres elementos:
     (0.081 GB proyectados), así que puede bajarse sin coste si el slider
     temporal lo pide.
 
-- 🔴 **Subtarea B03 — carrete de EMNIST-Letters.** Bloquea Panel 1 para ese
-  dataset, así que debe resolverse **antes de Etapa 4**. Ver la ficha en
-  BUGS ABIERTOS.
-
 ### Decisiones de operación pendientes (con datos de §3.5)
 
 Ninguna se toma en §3.5. Todas necesitan tu criterio:
 
-1. **¿Se corrige B01 (EMNIST) y cómo?** Bloquea uno de los cuatro datasets.
-2. **¿Se corrige B02 (`num_workers`)?** ×2.48 en GPU, nada en CPU, y arrastra
-   la guarda `__main__` para Windows.
-3. **¿Se recorta el train por defecto?** Es la única palanca gruesa del caso
+1. **¿Se recorta el train por defecto?** Es la única palanca gruesa del caso
    base: 10 000 imágenes dejan el peor caso de CPU en 23.6 min a cambio de
    4.7 pp de accuracy. Si se recorta, **recortar también el test**: las
    10 000 de test son coste fijo y a `n_train=2000` ya dominan el tiempo.
-4. **¿Se baja la cap de CPU o las épocas máximas por defecto?** El disparador
+   ⚠️ el recorte del test debe ser estratificado o por permutación, nunca
+   `range(N)` — sobre EMNIST, `range(N)` trunca por clase en vez de
+   submuestrear (con `N=10000` dejaría ~13 de 26 letras). Ver hallazgos de
+   I10.
+2. **¿Se baja la cap de CPU o las épocas máximas por defecto?** El disparador
    de la spec (">5 min/época") no se cumple; el problema es el total del
    enjambre, no la época individual.
-5. **¿Se sube el batch por defecto a 128/256?** ×1.30 en CPU, −2.1 pp de
+3. **¿Se sube el batch por defecto a 128/256?** ×1.30 en CPU, −2.1 pp de
    accuracy a igualdad de épocas.
 
 ---
@@ -617,37 +662,7 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 ## BUGS ABIERTOS — NO CORREGIDOS
 
-| ID | Descripción |
-|----|-------------|
-| **B03** | 🔴 **ABIERTO — bloquea EMNIST-Letters en Etapa 4.** Ver ficha completa abajo. |
-
-### B03 — Carrete de EMNIST-Letters: 25 de 26 clases vacías 🔴
-
-**Síntoma.** `generar_carrete(dataset_test, 26)` devuelve 26 entradas de las
-que 25 son `None`.
-
-**Causa.** El test de EMNIST viene **ordenado por clase** (800 imágenes
-consecutivas por letra) y `generar_carrete` solo muestrea los primeros
-`n_muestra=500` ejemplos, que son todos de la misma clase. Los otros tres
-datasets traen el test intercalado y por eso nunca se notó. Medido:
-`n_muestra=500` → 25 None; `5000` → 19 None; `20800` (test completo) → 0 None.
-
-**Impacto — no es un defecto cosmético del carrete.** El carrete alimenta el
-Panel 1 (feature maps y Grad-CAM). Con 25 clases vacías, **Panel 1 queda
-inutilizable para EMNIST-Letters**, es decir, uno de los cuatro datasets del
-programa se queda sin la visualización que es el núcleo de la herramienta.
-Bloquea Etapa 4 para ese dataset.
-
-**Estado**: diagnosticado, no corregido. El arreglo es una decisión de diseño
-—muestreo estratificado, escaneo incremental hasta cubrir las K clases,
-barajado con la semilla, o subir `n_muestra`— y **se aborda en subtarea
-propia**. La opción barata (subir `n_muestra` a 20 800) implica escanear el
-test entero cada vez que se regenera el carrete.
-
-**No confundir con I08**: el entrenamiento con EMNIST es correcto, B01 quedó
-resuelto en §3.6. B03 es un bug distinto y preexistente que I08 se limitó a
-destapar — antes, EMNIST reventaba con el `IndexError` mucho antes de llegar
-al carrete.
+Sin bugs abiertos.
 
 
 ## BUGS / ISSUES RESUELTOS
@@ -663,3 +678,4 @@ al carrete.
 | I07 | `_cargar_cache_norm()` devolvía mu/sigma como listas (json.load), no tuplas — `mu == mu2` daba False entre caché y cálculo fresco aunque los valores numéricos coincidieran. Corregido convirtiendo a tuplas al leer el JSON. |
 | I08 | ⚠️ **EMNIST-Letters no se podía entrenar** (era B01). torchvision entrega targets `1..26` pero la arquitectura usa `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`. **Uno de los cuatro datasets estaba roto en producción.** Detectado en §3.5 al preparar la Fase 2; corregido en §3.6 con `target_transform=_target_emnist` en `_cargar_torchvision`. **Por qué pasó**: §2.2 se dio por verificada habiendo validado carga, normalización y reproducibilidad de los DataLoaders, pero nunca un `paso_modelo` — el bug vivía justo detrás de esa frontera. Lección: la verificación de un motor de datos no está completa hasta que un modelo consume un batch. |
 | I09 | `preparar_loaders()` llamaba a `crear_dataloaders()` sin pasar `num_workers`, así que el motor siempre corría con 0 pese a que la función aceptaba el parámetro (era B02). Impacto medido en §3.5 Fase 4.1: ×2.48 en GPU, ×1.09 en CPU. Corregido en §3.6 con `config.num_workers_recomendado(dispositivo)`, condicional porque en CPU los workers compiten con el entrenamiento por los mismos núcleos. Pendiente de Etapa 6: con `num_workers>0`, Windows/macOS usan `spawn` y exigen la guarda `if __name__ == "__main__":` en `main.py`; sin ella el programa entra en bucle infinito de procesos. `main.py` no se tocó en §3.6. |
+| I10 | **Síntoma**: `generar_carrete` devolvía 25 de 26 entradas `None` en EMNIST-Letters (era B03). **Causa**: la función muestreaba solo los primeros `n_muestra=500` ejemplos del test, y el test de EMNIST viene ordenado en bloques de 800 por clase. Diagnóstico medido: la última clase aparece por primera vez en el índice 20000 de 20800, y los primeros 500 contienen una sola clase. Los otros tres datasets traen el test intercalado (última primera aparición en los índices 19, 61 y 82), por eso nunca se notó. **Impacto**: el carrete alimenta Panel 1 (feature maps y Grad-CAM), así que uno de los cuatro datasets se quedaba sin el núcleo visual de la herramienta. Bloqueaba Etapa 4 para EMNIST-Letters. **Corregido** con escaneo incremental con cupo por clase y early-stop: recorre el test en orden acumulando hasta `n_por_clase` candidatos de cada clase y corta cuando todas están llenas. No supone nada sobre el orden interno del dataset. Las etiquetas se leen vía `__getitem__` y nunca de `.targets`/`.labels`, porque esos atributos no pasan por el `target_transform` de I08 (desfase de 1 confirmado por medición). **Cambio de firma**: `n_muestra=500` sustituido por `n_por_clase=50`; ningún caller pasaba `n_muestra`, verificado con grep. **Guarda estructural nueva**: si alguna clase queda sin candidatos se emite un aviso explícito listándolas. B03 sobrevivió sin detectarse porque el modo de fallo era mudo. **Por qué pasó**: la verificación original de §2.3 comprobó "10 de 10 clases con imagen representativa" en Fashion-MNIST, un dataset intercalado. La misma lección que I08 en otro punto: el supuesto implícito (el test viene intercalado) nunca se enunció, así que nunca se probó contra un dataset que lo violara. |

@@ -440,7 +440,7 @@ Franja horizontal fija en la parte inferior de Panel 1. Contiene una imagen repr
 | EMNIST-Letters | 26 | Letras A–Z |
 | SVHN | 10 | Dígitos 0–9 (en fotos reales) |
 
-**Selección de imagen representativa**: al cambiar de dataset, se selecciona automáticamente la imagen del conjunto de test más cercana al centroide de cada clase en el espacio de features de la red base (calculado con un forward pass rápido antes de mostrar el carrete). Esto garantiza que el carrete muestra ejemplos típicos, no atípicos.
+**Selección de imagen representativa**: al cambiar de dataset, se selecciona automáticamente la imagen del conjunto de test más cercana al centroide de cada clase en el espacio de features de la red base (calculado con un forward pass rápido antes de mostrar el carrete). Esto garantiza que el carrete muestra ejemplos típicos, no atípicos. Los candidatos de cada clase se obtienen por muestreo estratificado con cupo fijo por clase (50 por defecto), independiente del orden interno del dataset: algunos test vienen ordenados en bloques por clase y otros intercalados. El carrete es determinista y no depende de la semilla: no interviene RNG en su construcción.
 
 **Interacción**: click en cualquier imagen del carrete → imagen de muestra activa actualizada → todo el enjambre recalcula Grad-CAMs y feature maps para esa imagen. El cambio de imagen de muestra no reinicia el entrenamiento.
 
