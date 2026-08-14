@@ -172,6 +172,8 @@ N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 2000 daría ×7.54 pero cuesta 13.5 pp: demasiado. RATIFICADO como decisión
 # de operación de cierre de Milestone 3 — no queda pendiente de revisión.
 
+SEMILLA_DEFECTO = 42      # semilla global por defecto del motor (§14 spec)
+
 N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
 # El test es el instrumento de medición del enjambre. Con 10000 imágenes el
 # error estándar de una accuracy de ~0.85 es ±0.36 pp; recortando a 2000 sube

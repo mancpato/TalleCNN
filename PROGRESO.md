@@ -672,6 +672,39 @@ no como no-problema.
 
 ---
 
+### §4.0.a — app.py (orquestación, estado del motor) ✅
+
+`EstadoMotor` con instancia única `motor` (patrón de `estados.EstadoApp`):
+posee `semilla`, `modulo_activo`, `dataset_test`, `loader_train`,
+`loader_test`, `loader_train_aug`, `imagenes_carrete`,
+`etiquetas_carrete`, `imagen_activa_idx`, `modelos`,
+`modelo_seleccionado`, `modelo_hover`. No duplica `dataset`,
+`dispositivo`, `epoca`, `epocas_max` ni `max_modelos`, que siguen en
+`estados.app` y se leen de ahí (D24). Frontera respetada: `app.py` llama
+a `estados.py`, nunca al revés; `estados.py` sigue sin importar torch.
+
+- `SEMILLA_DEFECTO = 42` añadida a `config.py` (única constante de
+  semilla por defecto que faltaba).
+- Carrete clonado en el consumidor (`[t.clone() for t in carrete]`):
+  `generar_carrete` devuelve vistas de un stack mayor (datos.py:274) que
+  sin clonar mantendrían vivos ~4 MB por clase toda la sesión.
+  `red_base=None` — la vía por centroide en espacio de features sigue
+  pendiente de §4.6 (§2.3 "✅ parcial").
+- Invariante D25 (`id == índice` en `modelos[]`) verificado con `assert`
+  explícito tras `generar_enjambre`.
+- `motor.dataset_test` se toma de `loader_test.dataset`, no de una
+  llamada directa a `obtener_dataset` — verificado `FashionMNIST` sin
+  envolver (no `Subset`, porque `N_TEST_DEFECTO=None`), `len=10000`; las
+  10 imágenes del carrete generado por esta vía son idénticas
+  (`torch.equal`) a las de la vía anterior. Cierra de paso el
+  acoplamiento del carrete con un `dataset_test` distinto del
+  efectivamente evaluado (ver I11).
+- Verificado en ejecución real: `kernel · Fashion-MNIST · cuda` → 3
+  modelos, `train=10000`, `test=10000`, `n_params` y colores
+  coincidentes con §11.1.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -710,6 +743,13 @@ no como no-problema.
   criterio de aceptación del proyecto (§3.5). **NO MEDIDO**: es una
   hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
   Victus con 16 GB.
+- ⚠️ **`modulo_activo` es un literal `"kernel"` en `app.py`** por no haber
+  constante equivalente en `config.py`. Pasa a `config.MODULO_DEFECTO` en
+  §4.0.b.
+- ⚠️ **D22 (`SNAPSHOT_CADA_N=1`, snapshot de época 0, purga de snapshots
+  posteriores a `epoca_final`) queda asignada a §4.0.c**, que ya toca el
+  bucle de entrenamiento. No implementada todavía.
+
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 
 **Revisar `N_TRAIN_DEFECTO` y las épocas máximas tras la primera
@@ -932,3 +972,4 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 | I08 | ⚠️ **EMNIST-Letters no se podía entrenar** (era B01). torchvision entrega targets `1..26` pero la arquitectura usa `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`. **Uno de los cuatro datasets estaba roto en producción.** Detectado en §3.5 al preparar la Fase 2; corregido en §3.6 con `target_transform=_target_emnist` en `_cargar_torchvision`. **Por qué pasó**: §2.2 se dio por verificada habiendo validado carga, normalización y reproducibilidad de los DataLoaders, pero nunca un `paso_modelo` — el bug vivía justo detrás de esa frontera. Lección: la verificación de un motor de datos no está completa hasta que un modelo consume un batch. |
 | I09 | `preparar_loaders()` llamaba a `crear_dataloaders()` sin pasar `num_workers`, así que el motor siempre corría con 0 pese a que la función aceptaba el parámetro (era B02). Impacto medido en §3.5 Fase 4.1: ×2.48 en GPU, ×1.09 en CPU. Corregido en §3.6 con `config.num_workers_recomendado(dispositivo)`, condicional porque en CPU los workers compiten con el entrenamiento por los mismos núcleos. Pendiente de Etapa 6: con `num_workers>0`, Windows/macOS usan `spawn` y exigen la guarda `if __name__ == "__main__":` en `main.py`; sin ella el programa entra en bucle infinito de procesos. `main.py` no se tocó en §3.6. |
 | I10 | **Síntoma**: `generar_carrete` devolvía 25 de 26 entradas `None` en EMNIST-Letters (era B03). **Causa**: la función muestreaba solo los primeros `n_muestra=500` ejemplos del test, y el test de EMNIST viene ordenado en bloques de 800 por clase. Diagnóstico medido: la última clase aparece por primera vez en el índice 20000 de 20800, y los primeros 500 contienen una sola clase. Los otros tres datasets traen el test intercalado (última primera aparición en los índices 19, 61 y 82), por eso nunca se notó. **Impacto**: el carrete alimenta Panel 1 (feature maps y Grad-CAM), así que uno de los cuatro datasets se quedaba sin el núcleo visual de la herramienta. Bloqueaba Etapa 4 para EMNIST-Letters. **Corregido** con escaneo incremental con cupo por clase y early-stop: recorre el test en orden acumulando hasta `n_por_clase` candidatos de cada clase y corta cuando todas están llenas. No supone nada sobre el orden interno del dataset. Las etiquetas se leen vía `__getitem__` y nunca de `.targets`/`.labels`, porque esos atributos no pasan por el `target_transform` de I08 (desfase de 1 confirmado por medición). **Cambio de firma**: `n_muestra=500` sustituido por `n_por_clase=50`; ningún caller pasaba `n_muestra`, verificado con grep. **Guarda estructural nueva**: si alguna clase queda sin candidatos se emite un aviso explícito listándolas. B03 sobrevivió sin detectarse porque el modo de fallo era mudo. **Por qué pasó**: la verificación original de §2.3 comprobó "10 de 10 clases con imagen representativa" en Fashion-MNIST, un dataset intercalado. La misma lección que I08 en otro punto: el supuesto implícito (el test viene intercalado) nunca se enunció, así que nunca se probó contra un dataset que lo violara. |
+| I11 | La verificación de `app.py` imprimía `train=60000` pese a `N_TRAIN_DEFECTO=10000`. **Diagnóstico**: bug de reporte, no de recorte — `preparar_loaders` sí aplica el `Subset` (datos.py:316-319), pero sobre su copia interna; la línea de verificación leía `motor.dataset_train`, el objeto sin recortar que devolvía la llamada directa a `obtener_dataset`. **Causa de fondo**: `EstadoMotor` guardaba un campo `Dataset` que ningún consumidor leía y que contradecía lo que realmente entrenaba (spec §14 declara `datos_train` como `DataLoader`, no `Dataset`). **Corregido** eliminando `dataset_train` y leyendo los tamaños de `loader_train.dataset`/`loader_test.dataset`. **Lección**: la verificación pedía imprimir el tamaño *tras el recorte*; imprimir la cifra que importa, y no la fácil de obtener, fue lo que separó un bug de reporte de una configuración de operación inerte. |
