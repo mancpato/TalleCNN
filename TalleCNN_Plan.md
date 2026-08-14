@@ -301,7 +301,25 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 
 ## Etapa 4 — Hilo asíncrono y Panel 1
 
-**Objetivo**: la visualización central de TalleCNN. Es la etapa más compleja técnicamente. Se construye en orden estricto: primero el hilo aislado, luego Grad-CAM, luego la UI.
+**Objetivo**: la visualización central de TalleCNN. Es la etapa más compleja técnicamente. Se construye en orden estricto: primero la orquestación, luego el hilo aislado, luego Grad-CAM, luego la UI.
+
+### 4.0 Orquestación
+
+> ⚠️ Subtarea nueva — auditoría de verificación previa a Etapa 4 encontró
+> que nada conecta el motor (`datos.py`, `modelo.py`, `enjambre.py`) con
+> la aplicación (`main.py`/`ui.py`/`estados.py`): las únicas llamadas
+> vivas a `preparar_loaders`, `obtener_dataset`, `generar_carrete`,
+> `generar_enjambre`, `paso_modelo` y `avanzar_enjambre` están en
+> `benchmark.py` y en bloques `if __name__ == "__main__":`. Sin esta
+> subtarea, §4.1–§4.6 no tienen datos reales que visualizar.
+
+- Crear el módulo de orquestación que posee `modelos` y el resto del estado real de §14 (dataset activo, carrete, `modulo_activo`, `imagen_activa_idx`, semilla) — D24. `estados.py` sigue sin importar `torch`: conserva solo estado y transiciones de UI; `ui.py` llama al orquestador, que a su vez llama a `estados`.
+- Cablear la carga de dataset (`datos.obtener_dataset`), la construcción del carrete (`datos.generar_carrete`) y la generación del enjambre (`enjambre.generar_enjambre`) al arranque y al cambiar dataset/módulo desde la barra global.
+- Aplicar D16–D18 sobre `estados.py` y `ui.py`: `reiniciar()` transiciona a IDLE regenerando el enjambre (D16); el botón secundario "Reiniciar" visible solo en PAUSED (D17); retirar la rama muerta de `iniciar_entrenamiento()` que atendía PAUSED/CONVERGED (D18). Esto reabre y cierra I06 (`PROGRESO.md`).
+- Montar el hilo de entrenamiento de D19: bucle que llama `avanzar_enjambre` época a época, consulta `enjambre_terminado()` tras cada época y llama `estados.converger()` cuando corresponde. `paso_modelo` gana el parámetro opcional `evento_parada` (D19) para que "Detener" no espere una época-modelo completa.
+- **Sin ninguna visualización todavía** — ni Grad-CAM, ni feature maps, ni curvas. Esta subtarea termina cuando el enjambre entrena de verdad y la UI sigue respondiendo, nada más.
+
+**Criterio de verificación**: con el enjambre entrenando, la ventana de Dear PyGui sigue respondiendo (resize, hover, click) mientras la consola imprime la métrica de cada modelo época a época; "Detener" responde en menos de medio segundo (consistente con los ~112 ms medidos en D19), no al terminar la época en curso.
 
 ### 4.1 Implementación de Grad-CAM
 
@@ -332,25 +350,41 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 
-- Sub-panel "Conv1": galería de N_filtros texturas 48×48 (feature maps de primera capa Conv, colormap `viridis`)
-- Sub-panel "Conv2": galería de N_filtros texturas 48×48 (feature maps de segunda capa Conv)
-- Sub-panel "Latente" (solo si AE activo en el modelo seleccionado): imagen original + reconstruida + diferencia absoluta (colormap `hot`) + etiqueta de dimensiones del espacio latente + L_rec de la última época
-- Los sub-paneles se muestran como pestañas o secciones con título; "Latente" aparece y desaparece dinámicamente según el modelo seleccionado
+> ⚠️ **Corregido — D26 (auditoría previa a Etapa 4): galería dinámica**,
+> no "Conv1"/"Conv2" fijos. `len(arquitectura['filtros'])` va de 1
+> (A0/A1) a 3 (A4/A5) según la variante de Profundidad, y `encoder` es un
+> `nn.Sequential` cuya composición (2 a 11 módulos) varía con `usar_bn` y
+> `pool_despues` — los hooks y la extracción de feature maps deben
+> localizar las capas Conv por escaneo de tipo (`isinstance(m, nn.Conv2d)`), nunca por índice fijo.
+
+- Sub-paneles "Conv1".."ConvN" generados dinámicamente, uno por cada bloque Conv del modelo seleccionado (N = `len(arquitectura['filtros'])`, 1 a 3): galería de N_filtros texturas 48×48 por sub-panel, colormap `viridis`
+- Sub-panel "Latente" (solo si AE activo en el modelo seleccionado): imagen original + reconstruida + diferencia absoluta (colormap `hot`) + etiqueta de dimensiones del espacio latente ("32×8×8 = 2048 dims" para SVHN, D27) + L_rec de la última época
+- Los sub-paneles se muestran como pestañas o secciones con título; "Latente" aparece y desaparece dinámicamente según el modelo seleccionado; el número de sub-paneles Conv también cambia dinámicamente al cambiar el modelo seleccionado
 
 ### 4.5 Slider temporal
 
-- Slider horizontal entre nivel inferior y carrete: rango [0, época_actual], paso 1
+> ⚠️ **Corregido — D22, D23 (auditoría previa a Etapa 4).**
+
+- Slider horizontal entre nivel inferior y carrete: rango `[0, epoca_final]` por modelo, paso 1, continuo (`SNAPSHOT_CADA_N=1`, snapshot de época 0 incluido, D22)
 - En RUNNING: marcador sigue la época actual automáticamente, no es arrastrable
-- En PAUSED/CONVERGED: arrastrable — mover a época `e` señaliza al hilo asíncrono que cargue `snapshots[e]` del modelo seleccionado y recalcule Grad-CAM y feature maps
+- En PAUSED/CONVERGED: arrastrable — mover a época `e` señaliza al hilo asíncrono que cargue `snapshots[e]` **del enjambre completo, no solo del modelo seleccionado** (D23: rebobinar un único modelo rompe la comparación controlada de §5.2) y recalcule Grad-CAM y feature maps de todas las celdas
 - Línea vertical en Panel 2 en la época inspeccionada (sincronizada con el slider)
-- Slider oculto en IDLE (no hay historial)
+- Slider visible desde la época 0 (existe snapshot inicial, D22); oculto solo en IDLE (no hay historial todavía)
 
 ### 4.6 Carrete de clases
+
+> ⚠️ **Nota — auditoría previa a Etapa 4.** La vía `red_base` de
+> `generar_carrete` sigue pendiente: `PROGRESO.md` marca §2.3 "✅
+> (parcial)" por esto — hoy la selección es siempre por centroide en
+> espacio de píxeles crudos, nunca por centroide en espacio de features
+> de una red entrenada, aunque la firma de la función ya acepta el
+> parámetro.
 
 - Franja horizontal fija en la parte inferior del Panel 1
 - N texturas (una por clase), borde `#ffffff` en la imagen activa
 - Click en imagen → `imagen_activa_idx` actualizado → señalizar al hilo asíncrono para recalcular Grad-CAMs y feature maps de todos los modelos para la nueva imagen
 - El cambio de imagen no reinicia el entrenamiento
+- Añadir `.clone()` al tensor que devuelve `generar_carrete` (`datos.py`, `carrete.append(stack[idx_mas_cercano])`): sin él, cada entrada del carrete mantiene vivo el tensor completo de los `n_por_clase` candidatos de su clase (~4 MB en el peor caso) durante toda la sesión, porque el carrete se conserva en memoria desde Etapa 4 en adelante
 
 ---
 
@@ -367,6 +401,7 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 - [ ] Cerrar la ventana termina el hilo asíncrono limpiamente (sin bloqueo ni error)
 - [ ] Click en carrete: todo el enjambre actualiza Grad-CAMs para la nueva imagen sin reiniciar entrenamiento
 - [ ] Tooltip de normalización: aparece al hover sobre cualquier celda Grad-CAM
+- [ ] **D20**: entrenar un modelo con `usar_bn=True` mientras el hilo visual calcula Grad-CAMs en paralelo no altera `running_mean`/`running_var` de sus capas `BatchNorm2d` respecto a una corrida equivalente sin hilo visual (mismo modelo, misma semilla, mismos datos) — confirma que el hilo visual reconstruye la red desde el snapshot en vez de hacer forward sobre la instancia que se está entrenando
 
 ---
 

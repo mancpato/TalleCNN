@@ -572,6 +572,106 @@ Con esto los 12 criterios de aceptación de Milestone 3 quedan cubiertos
 
 ---
 
+## Decisiones de Etapa 4 (D16–D28)
+
+Trece decisiones tomadas tras la auditoría de verificación previa a
+Etapa 4, que encontró que M3 estaba cerrado en el motor pero que nada lo
+conecta con la aplicación (`main.py`/`ui.py`/`estados.py`), y que la
+entrada I06 de este archivo era falsa contra disco (ver BUGS ABIERTOS).
+
+**D16** — "Reiniciar" pone el enjambre a cero y transiciona a IDLE.
+Corrige el código actual, la spec §12.2 (CONVERGED → RUNNING) y reabre
+I06. Regenera el enjambre desde época 0 con la misma semilla, limpia
+historiales y snapshots, y deja visibles los Grad-CAMs de época 0
+(§5.4). El usuario decide cuándo entrenar.
+
+**D17** — El botón secundario "Reiniciar" solo es visible en PAUSED.
+Con D16, en CONVERGED el botón principal ya es "Reiniciar" y hace
+exactamente lo mismo: mantenerlo en ambos estados duplica la acción.
+
+**D18** — `iniciar_entrenamiento()` solo admite IDLE. Sus ramas PAUSED
+y CONVERGED son inalcanzables: `ui.cb_boton_principal` despacha por
+estado y nunca la llama desde ahí. Se retira la rama muerta con su
+reseteo de `app.epoca`.
+
+**D19** — Arquitectura de hilos: hilo de entrenamiento + hilo visual.
+No se trocea el entrenamiento en el render loop, porque exigiría
+refactorizar `paso_modelo` —código verificado y cerrado en M3, del que
+además depende `benchmark.py`—. Único cambio a `paso_modelo`: un
+parámetro opcional `evento_parada` que se consulta entre batches y
+aborta la época en curso. Con eso "Detener" responde en ~112 ms en CPU
+en vez de esperar una época-modelo completa (~17.6 s). Una época
+abortada no se anexa al historial; los pesos quedan a medio camino y al
+continuar esa época se reinicia — coste pedagógicamente irrelevante,
+documentado.
+
+**D20** — El hilo visual nunca toca la red viva. Reconstruye
+`TalleCNN(arquitectura)`, carga el snapshot y llama `.eval()`. Dos
+razones concretas, no de higiene: (1) `paso_modelo` mantiene
+`red.train()` durante toda la fase de entrenamiento, así que un forward
+visual sobre un modelo con `usar_bn=True` actualizaría
+`running_mean`/`running_var` con una sola imagen del carrete; (2) un
+backward visual escribiría en `.grad` de los parámetros dentro de la
+ventana `zero_grad` → `step`, corrompiendo la actualización de forma
+silenciosa.
+
+**D21** — Grad-CAM con `torch.autograd.grad(logit_c, activaciones)`,
+no `.backward()` con `register_full_backward_hook` como dice la spec
+§7.2/§16. Devuelve lo único que Grad-CAM necesita y no toca `.grad` de
+ningún parámetro: elimina el modo de fallo (2) de D20 por construcción
+y no por disciplina. El `register_forward_hook` para activaciones se
+mantiene.
+
+**D22** — `SNAPSHOT_CADA_N = 1`, snapshot de época 0, y purga de
+snapshots posteriores a `epoca_final`. Con `MAX_EPOCAS_DEFECTO=30`, el
+peor caso son 8 × 30 × 1.03 MB ≈ 247 MB (§3.5 Fase 6.2), holgado. A
+cambio: el slider es continuo con paso 1, y el hilo visual usa
+`snapshots[e]` tanto en tiempo real como al rebobinar — un solo camino
+de código. La purga resuelve la nota diferida de snapshots con pesos
+NaN: `paso_modelo` los guarda (línea 338) antes de que
+`avanzar_enjambre` marque divergencia (línea 513).
+
+**D23** — El slider rebobina el enjambre completo, no solo el modelo
+seleccionado. Mostrar celdas de épocas distintas rompe la comparación
+controlada de §5.2, que es la firma pedagógica de la suite. Cierra la
+opción (c) de §3.6.
+
+**D24** — Propiedad del estado. La lista `modelos` no vive hoy en
+ningún sitio. Nace un módulo de orquestación que la posee junto con
+dataset activo, carrete, `modulo_activo`, `imagen_activa_idx` y
+semilla. `estados.py` sigue sin importar torch: conserva estado y
+transiciones de UI. `ui.py` llama al orquestador, que a su vez llama a
+`estados`.
+
+**D25** — Contrato de identidad: `id == índice` en `modelos[]`. Se
+cumple hoy en los cuatro generadores vivos; el único camino que lo
+rompería (`_enjambre_profundidad` con `seleccionados` no contiguo) es
+inalcanzable porque `generar_enjambre` ignora `config_modulo`. Se
+congela como invariante ahora, antes de que Etapa 5 active ese
+parámetro. Corolario: el valor de retorno de `avanzar_enjambre` se
+ignora —salta inactivos con `continue`, así que no está alineado ni
+por índice ni por longitud—; la fuente es siempre
+`modelo["historial"][-1]`.
+
+**D26** — Galería dinámica. Los sub-paneles de §7.3 se generan por
+`len(arquitectura['filtros'])`, que va de 1 (A0/A1) a 3 (A4/A5). Hooks
+y extracción de feature maps localizan capas por escaneo de tipo,
+nunca por índice: el encoder va de 2 a 11 módulos según `usar_bn` y
+`pool_despues`.
+
+**D27** — Espacio latente de SVHN: 32×8×8 = 2048 dims. El código
+coincide con el diagrama de spec:77; la prosa de spec:426 ("16×8×8 =
+1024") es una inconsistencia interna. Esa cifra es texto de una
+etiqueta de UI de §4.4.
+
+**D28** — Invariante frágil del decoder AE. Está hardcodeado a 16/32
+canales de entrada; hoy ningún generador puede violarlo (verificado, 0
+divergencias en 5×4×2 combinaciones), pero el día que Etapa 5 permita
+AE fuera de Variantes, revienta por formas. Se anota como invariante,
+no como no-problema.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -610,7 +710,6 @@ Con esto los 12 criterios de aceptación de Milestone 3 quedan cubiertos
   criterio de aceptación del proyecto (§3.5). **NO MEDIDO**: es una
   hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
   Victus con 16 GB.
-
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 
 **Revisar `N_TRAIN_DEFECTO` y las épocas máximas tras la primera
@@ -815,7 +914,9 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 ## BUGS ABIERTOS — NO CORREGIDOS
 
-Sin bugs abiertos.
+| ID | Descripción |
+|----|-------------|
+| I06 | **REABIERTO tras auditoría de verificación previa a Etapa 4** (2026-08-14). La entrada I06 original (ver historial más abajo) afirmaba que `reiniciar()` se había corregido para transicionar a IDLE en `estados.py:83`. **Falso contra disco**: el código real de `estados.py`, función `reiniciar()`, transiciona a `RUNNING` — y el propio docstring de la función lo declara ("PAUSED o CONVERGED → RUNNING, reinicia el enjambre desde época 0"). El fix se reportó y no aterrizó en disco, o se revirtió sin dejar rastro. **Lección**: un cambio reportado por CC no está aplicado hasta verificarlo contra disco; el resumen de una sesión no es evidencia. **Resuelto por D16** (ver "Decisiones de Etapa 4 (D16–D28)" más abajo) — la corrección real se aplica en Etapa 4.0, no está hecha todavía. |
 
 
 ## BUGS / ISSUES RESUELTOS
@@ -827,7 +928,6 @@ Sin bugs abiertos.
 | I03 | `add_item_deactivated_after_edit_handler(parent=widget)` falla con error de padre incompatible — requiere `item_handler_registry` + `bind_item_handler_registry` |
 | I04 | `cb_pausar` no actualizaba el texto de estado — añadido `set_value("txt_estado_p1", "Estado: PAUSED")` |
 | I05 | Checkboxes del Patrón 3 quedaban deshabilitados por estar en `TAGS_CONFIG` — removidos de la lista; solo sliders y combos se deshabilitan al entrenar |
-| I06 | `reiniciar()` transitaba a RUNNING en vez de IDLE — el entrenamiento arrancaba automáticamente sin esperar que el usuario presionara "Entrenar"; corregido cambiando destino de transición a IDLE en `estados.py:83` |
 | I07 | `_cargar_cache_norm()` devolvía mu/sigma como listas (json.load), no tuplas — `mu == mu2` daba False entre caché y cálculo fresco aunque los valores numéricos coincidieran. Corregido convirtiendo a tuplas al leer el JSON. |
 | I08 | ⚠️ **EMNIST-Letters no se podía entrenar** (era B01). torchvision entrega targets `1..26` pero la arquitectura usa `n_clases=26` y `CrossEntropyLoss` espera `0..25`: `IndexError: Target 26 is out of bounds`. **Uno de los cuatro datasets estaba roto en producción.** Detectado en §3.5 al preparar la Fase 2; corregido en §3.6 con `target_transform=_target_emnist` en `_cargar_torchvision`. **Por qué pasó**: §2.2 se dio por verificada habiendo validado carga, normalización y reproducibilidad de los DataLoaders, pero nunca un `paso_modelo` — el bug vivía justo detrás de esa frontera. Lección: la verificación de un motor de datos no está completa hasta que un modelo consume un batch. |
 | I09 | `preparar_loaders()` llamaba a `crear_dataloaders()` sin pasar `num_workers`, así que el motor siempre corría con 0 pese a que la función aceptaba el parámetro (era B02). Impacto medido en §3.5 Fase 4.1: ×2.48 en GPU, ×1.09 en CPU. Corregido en §3.6 con `config.num_workers_recomendado(dispositivo)`, condicional porque en CPU los workers compiten con el entrenamiento por los mismos núcleos. Pendiente de Etapa 6: con `num_workers>0`, Windows/macOS usan `spawn` y exigen la guarda `if __name__ == "__main__":` en `main.py`; sin ella el programa entra en bucle infinito de procesos. `main.py` no se tocó en §3.6. |

@@ -107,7 +107,9 @@ No se aplica flip horizontal (Fashion-MNIST y letras no son simétricas horizont
 
 ### 2.6 Tamaño de los conjuntos (§3.6, sobre datos de §3.5)
 
-**El train se recorta por defecto a `N_TRAIN_DEFECTO = 10 000` imágenes.** El benchmark de §3.5 (Fase 4.3) midió que el subconjunto da ×3.17 de velocidad en CPU a cambio de 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas). Sin él, un enjambre completo de 50 épocas en CPU cuesta 81 minutos, lo que saca a TalleCNN de una sesión de clase. Se toman los primeros N índices: el orden del dataset es fijo y el barajado lo hace el `DataLoader` con su generador sembrado, de modo que la reproducibilidad de §2.2 se mantiene. Es sobreescribible por argumento (`preparar_loaders(..., n_train=…)`), y `benchmark.py` mide siempre con el conjunto completo.
+**El train se recorta por defecto a `N_TRAIN_DEFECTO = 10 000` imágenes.** El benchmark de §3.5 (Fase 4.3) midió que el subconjunto da ×3.17 de velocidad en CPU a cambio de 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas). Sin él, un enjambre completo de 50 épocas en CPU cuesta 81 minutos, lo que saca a TalleCNN de una sesión de clase. ⚠️ **Nota de auditoría previa a Etapa 4**: la cifra de 50 épocas de este párrafo es histórica — el default real, ratificado al cierre de Milestone 3, es `MAX_EPOCAS_DEFECTO = 30` (ver corrección más abajo en esta sección y `config.py`). Con la pila completa de correcciones de §3.6/§3.7 (recorte de train + workers + umbral de convergencia calibrado), el peor caso proyectado a 30 épocas es ~28.6 min (EMNIST-Letters/Filtros en CPU) — ver comentario de `config.MAX_EPOCAS_DEFECTO` en `config.py` para la proyección completa por dataset. Se toman los primeros N índices: el orden del dataset es fijo y el barajado lo hace el `DataLoader` con su generador sembrado, de modo que la reproducibilidad de §2.2 se mantiene. Es sobreescribible por argumento (`preparar_loaders(..., n_train=…)`), y `benchmark.py` mide siempre con el conjunto completo.
+
+**Épocas máximas por defecto: 30, no 50** (⚠️ corrección, auditoría previa a Etapa 4). `config.MAX_EPOCAS_DEFECTO = 30` es un único valor global para los cuatro datasets — Fashion-MNIST, MNIST, EMNIST-Letters y SVHN comparten el mismo default. No hay (todavía) un default distinto por dataset; ver también la nota de §9.1 sobre el slider de épocas máximas, donde "default según dataset" queda como decisión de diseño abierta para Etapa 5.
 
 **El test NO se recorta nunca** (`N_TEST_DEFECTO = None`). Es una decisión firme, no un valor por calibrar. El test es el instrumento de medición del enjambre: con 10 000 imágenes, el error estándar de una accuracy de ~0.85 es de ±0.36 pp; recortándolo a 2 000 sube a ±0.8 pp, del mismo orden que las diferencias entre modelos que los cinco módulos existen para mostrar (1–3 pp). Recortarlo destruiría la comparación controlada que es la firma pedagógica de la suite, y además aumentaría los resets del contador de convergencia, porque `cond2` (§12.4) compara accuracy entre ventanas.
 
@@ -160,10 +162,10 @@ Al cambiar de pestaña con entrenamiento activo: detener entrenamiento, mantener
 - Fila superior: 65% del alto disponible
 - Fila inferior: 35% del alto disponible
 - Columnas: 60/40 (Panel 1 más ancho que en TalleRNA, por la naturaleza visual del contenido)
-- Fondo general: `#1a1a2e` (oscuro, para que los feature maps resalten)
-- Bordes entre paneles: `#333355`, 1px
+- Fondo general: `#f0f4f8` (claro — `config.COLOR_FONDO`)
+- Bordes entre paneles: `#c8d0d8`, 1px (`config.COLOR_BORDE`)
 
-**Nota sobre el fondo oscuro**: a diferencia de TalleRNA (fondo blanco), TalleCNN usa fondo oscuro porque los feature maps y Grad-CAMs son visualizaciones de intensidad que ganan legibilidad sobre oscuro. Los colormaps seleccionados (ver §7) están elegidos para este fondo.
+**⚠️ Corrección post-implementación (auditoría previa a Etapa 4)**: el diseño original de esta sección preveía fondo oscuro `#1a1a2e` para que feature maps y Grad-CAMs resaltaran por contraste. La implementación real adoptó el tema claro de la suite (`config.py`, §0.2) y ningún color de §11 se calcula para fondo oscuro — las paletas de Kernel/Filtros/Profundidad/Pooling/Variantes son independientes del tema. Los colormaps `viridis`/`inferno` de §7 siguen siendo válidos sobre fondo claro (ambos incluyen extremos oscuros y claros por diseño).
 
 ---
 
@@ -395,10 +397,22 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 
 **Grad-CAM** (implementación):
 
+> ⚠️ **Corregido — D21 (auditoría previa a Etapa 4).** La versión original
+> calculaba los gradientes con `.backward()` completo vía
+> `register_full_backward_hook`. Eso escribe en `.grad` de todos los
+> parámetros de la red — inaceptable para un cálculo que corre en el hilo
+> visual sobre una red que puede estar entrenándose en paralelo en el hilo
+> de entrenamiento (ver §13.4, D19/D20). Se usa `torch.autograd.grad`
+> dirigido, que devuelve el gradiente respecto a las activaciones sin
+> tocar `.grad` de ningún parámetro — elimina ese modo de fallo por
+> construcción, no por disciplina. El `register_forward_hook` para
+> capturar activaciones se mantiene sin cambios.
+
 ```python
-# Para la última capa Conv del modelo, dado input x y clase c:
-activaciones = hook en forward de última Conv
-gradientes   = hook en backward de CrossEntropyLoss respecto a esa capa
+# Para la última capa Conv del encoder del modelo, dado input x y clase c:
+activaciones = hook en forward de última Conv (register_forward_hook)
+logit_c      = logits[:, c]
+gradientes   = torch.autograd.grad(logit_c, activaciones)[0]  # no .backward()
 pesos_canal  = gradientes.mean(dim=[2,3])               # GAP sobre H×W
 cam          = (pesos_canal * activaciones).sum(dim=1)  # suma ponderada
 cam          = F.relu(cam)
@@ -414,18 +428,30 @@ cam          = (cam − cam.min()) / (cam.max() + 1e-8)  # normalización [0,1]
 
 Muestra los feature maps de todas las capas Conv del modelo seleccionado, organizados por capa.
 
-**Sub-panel "Conv1"**: galería de los 8 (o N) feature maps de la primera capa Conv después de ReLU. Cada feature map mostrado como miniatura con colormap `viridis`. Dimensiones originales: 14×14 para Fashion-MNIST/MNIST/EMNIST; 16×16 para SVHN. Escalados a ~48×48px para visualización.
+> ⚠️ **Corregido — D26 (auditoría previa a Etapa 4).** La versión original
+> fijaba exactamente dos sub-paneles, "Conv1" y "Conv2". `TalleCNN.encoder`
+> es un `nn.Sequential` anónimo cuya composición varía con `usar_bn` y
+> `pool_despues` (de 2 a 11 módulos según la variante), y el número de
+> bloques Conv va de **1** (A0/A1 del módulo Profundidad) a **3** (A4/A5),
+> no siempre 2. Los sub-paneles son dinámicos: se genera uno por cada
+> bloque Conv, `N = len(arquitectura['filtros'])`. Hooks y extracción de
+> feature maps localizan las capas Conv por **escaneo de tipo**
+> (`isinstance(modulo, nn.Conv2d)`) recorriendo `encoder`, nunca por
+> índice fijo — un índice fijo rompe en cuanto `usar_bn=True` desplaza la
+> posición de cada Conv dentro del `Sequential`.
 
-**Sub-panel "Conv2"**: galería de los 16 (o N) feature maps de la segunda capa Conv después de ReLU. Dimensiones originales: 7×7 para datasets 28×28; 8×8 para SVHN. Escalados a ~48×48px.
+**Sub-paneles "Conv1".."ConvN"** (N = número de bloques Conv del modelo seleccionado, 1 a 3): galería de los feature maps de esa capa Conv después de ReLU. Cada feature map mostrado como miniatura con colormap `viridis`. Dimensiones originales según profundidad y dataset (p. ej. 14×14 → 7×7 para Fashion-MNIST/MNIST/EMNIST con dos niveles de pooling; 16×16 → 8×8 para SVHN). Escalados a ~48×48px para visualización.
 
 **Sub-panel "Latente"** (solo visible si toggle AE activo para el modelo seleccionado):
 - Imagen original (escala de grises o RGB, según dataset)
 - Imagen reconstruida por el decoder (misma escala)
 - Diferencia absoluta |original − reconstruida| con colormap `hot`
 - Valor numérico de L_rec (MSE de reconstrucción) de la última época
-- Etiqueta de dimensiones del espacio latente: e.g., "Espacio latente: 16×7×7 = 784 dims" para Fashion-MNIST/MNIST, "16×8×8 = 1024 dims" para SVHN. Permite al alumno relacionar el grado de compresión con la calidad de la reconstrucción.
+- Etiqueta de dimensiones del espacio latente: "Espacio latente: 16×7×7 = 784 dims" para Fashion-MNIST/MNIST/EMNIST-Letters. Para SVHN: **"Espacio latente: 32×8×8 = 2048 dims"** — ⚠️ **corregido, D27**: la versión anterior de esta línea decía "16×8×8 = 1024 dims" para SVHN, una inconsistencia interna con el propio diagrama de arquitectura de §2.3 (línea ~77), que ya especificaba `[32×8×8]` para el segundo bloque Conv de SVHN (`filtros_base=(16,32)`, el decoder toma los 32 canales de salida). El código coincide con el diagrama; la prosa de esta etiqueta era la que estaba mal. Permite al alumno relacionar el grado de compresión con la calidad de la reconstrucción.
 
-Los tres sub-paneles tienen pestañas o secciones con título. El sub-panel Latente aparece automáticamente cuando el modelo seleccionado tiene AE activo.
+Los sub-paneles Conv1..ConvN y el sub-panel Latente tienen pestañas o secciones con título. El sub-panel Latente aparece automáticamente cuando el modelo seleccionado tiene AE activo.
+
+**Invariante frágil (D28)**: el decoder AE de `modelo.py` está hardcodeado a 16/32 canales de entrada (uno u otro según `canales_entrada` del dataset). Hoy ningún generador de enjambre puede crear `usar_ae=True` con un número de filtros distinto al de la Base del dataset (verificado, 0 divergencias en las 5×4×2 combinaciones módulo×dataset×dispositivo), así que el hardcode no falla en la práctica. El día que Etapa 5 permita AE fuera del módulo Variantes (p. ej. combinarlo con Filtros o Profundidad), el decoder revienta por incompatibilidad de formas — anotado como invariante a vigilar, no como problema resuelto.
 
 **Actualización**: los feature maps del nivel inferior se actualizan de forma síncrona con el Grad-CAM, en el mismo hilo asíncrono.
 
@@ -457,13 +483,41 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 
 **Comportamiento**:
 - El slider solo es interactivo en estados PAUSED y CONVERGED. En RUNNING el marcador avanza automáticamente hasta la época actual y no es arrastrable.
-- Al mover el slider a la época `e`, el sistema recupera los snapshots de pesos de esa época para el modelo seleccionado, recalcula Grad-CAM y feature maps (vía hilo asíncrono), y actualiza el nivel superior e inferior de Panel 1.
+- Al mover el slider a la época `e`, el sistema recupera los snapshots de pesos de esa época **de todo el enjambre** (no solo del modelo seleccionado) y recalcula Grad-CAM y feature maps (vía hilo asíncrono) para todas las celdas del nivel superior e inferior de Panel 1.
 - Las curvas de Panel 2 muestran una línea vertical en la época inspeccionada, sin modificar las curvas completas.
 - Volver al extremo derecho del slider restaura la vista de la época actual.
 
-**Snapshots de pesos**: durante el entrenamiento en RUNNING, se guarda una copia de `model.state_dict()` en cada época para todos los modelos activos. El almacenamiento estimado es `N_modelos × N_epocas × tamaño_modelo`. Para la configuración base (4 modelos × 50 épocas × A3 ~63K params × 4 bytes): ~50 MB en RAM, aceptable. Para configuraciones más grandes (8 modelos × GPU × A5), el límite y estrategia de muestreo (e.g., guardar solo cada 5 épocas) se definen en §17.
+> ⚠️ **Corregido — D22, D23 (auditoría previa a Etapa 4).**
+>
+> **Rebobinado del enjambre completo, no del modelo seleccionado (D23)**:
+> mostrar en pantalla celdas de épocas distintas entre modelos rompería la
+> comparación controlada de §5.2, que es la firma pedagógica de la suite.
+> Se descarta así la opción (c) que dejaba abierta §3.6 ("guardar pesos
+> completos solo para el modelo seleccionado").
+>
+> **Slider de paso 1, no muestreado (D22)**: `SNAPSHOT_CADA_N = 1` — se
+> guarda snapshot en **todas** las épocas, incluida la **época 0** (antes
+> de cualquier paso de optimización), y se **purgan** los snapshots
+> posteriores a `epoca_final` cuando un modelo termina (converge, diverge
+> o agota el límite). Esto reemplaza el muestreo cada 5 épocas que preveía
+> la versión original de esta sección. Con `MAX_EPOCAS_DEFECTO=30`
+> (§2.3), el peor caso medido es 8 modelos × 30 épocas × 1.03 MB ≈ 247 MB
+> — holgado (§3.5 Fase 6.2). A cambio, el hilo visual usa `snapshots[e]`
+> tanto en tiempo real como al rebobinar: un solo camino de código, sin
+> distinguir "época actual en vivo" de "época inspeccionada".
+>
+> La purga resuelve además la nota diferida sobre snapshots con pesos
+> `NaN`: `paso_modelo` (enjambre.py:338) guarda el snapshot de la época
+> **antes** de que `avanzar_enjambre` (enjambre.py:513) evalúe la
+> divergencia de esa misma época — un modelo que diverge en la época `t`
+> deja un snapshot con pesos `NaN` en `snapshots[t]`. La purga posterior a
+> `epoca_final` no evita que ese snapshot puntual exista, pero sí evita
+> que el slider lo ofrezca como navegable más allá del punto de
+> terminación real del modelo.
 
-**Disponibilidad**: el slider aparece desde la época 1. En IDLE (época 0) no hay historial que inspeccionar y el slider está oculto.
+**Snapshots de pesos**: durante el entrenamiento en RUNNING, se guarda una copia de `model.state_dict()` en **cada** época (`SNAPSHOT_CADA_N=1`, ver D22) para todos los modelos activos, incluida la época 0. El almacenamiento estimado es `N_modelos × N_epocas × tamaño_modelo`. Para el peor caso real (8 modelos GPU × 30 épocas × A5/271 005 params ≈ 1.03 MB): ~247 MB en RAM, aceptable — no hace falta la estrategia de muestreo que preveía §17.
+
+**Disponibilidad**: el slider aparece desde la época 0 (existe snapshot inicial, D22). En IDLE no hay historial que inspeccionar y el slider está oculto. Rango real: `[0, epoca_final]` por modelo, con paso 1 y comportamiento continuo (no discreto cada 5 épocas).
 
 ---
 
@@ -507,9 +561,10 @@ Al transicionar a IDLE: limpiar completamente el gráfico.
 ### 9.1 Estructura general (común a todos los módulos)
 
 ```
-[ Entrenar enjambre ]     ← etiqueta varía por estado (§12.3)
+[ Entrenar enjambre ]  [ Reiniciar ]   ← etiqueta principal varía por estado (§12.3);
+                                          "Reiniciar" secundario solo visible en PAUSED (§9.3, D17)
 
-Épocas máx.:  [slider 10–100, paso 5, default según dataset]
+Épocas máx.:  [slider 10–1000, sin paso fijo, default único 30]
 [ ☑ Mostrar curvas de test ]
 
 ── Enjambre ──────────────────────────────────────────────────
@@ -522,6 +577,16 @@ Al transicionar a IDLE: limpiar completamente el gráfico.
 ── Notificaciones ────────────────────────────────────────────
   [área de mensajes temporales — ver §9.4]
 ```
+
+> ⚠️ **Corregido — auditoría previa a Etapa 4.** El slider real
+> (`ui.py`, `slider_epocas_max`) es `min_value=10, max_value=1000` —no
+> 10–100—, `default_value=config.MAX_EPOCAS_DEFECTO=30` fijo para los
+> cuatro datasets —no "según dataset"— y **sin paso**: `dpg.add_slider_int`
+> no admite un parámetro de paso/step, así que "paso 5" nunca estuvo
+> implementado (arrastre continuo). **"Paso 5" y "default por dataset"
+> quedan como decisiones de diseño abiertas para Etapa 5**, no como bugs
+> de Etapa 4 — no hay evidencia de que se hayan descartado, solo de que
+> nunca se implementaron.
 
 **Sin selector de velocidad**: TalleCNN corre siempre a máxima velocidad disponible. La velocidad no es controlable — depende del hardware. Se muestra la duración estimada restante calculada con la velocidad media de las últimas 3 épocas.
 
@@ -553,6 +618,7 @@ Display: "N modelos activos (de 8 posibles)". Con los tres toggles activos: 8 mo
 | Control | IDLE | RUNNING | PAUSED | CONVERGED |
 |---|---|---|---|---|
 | Botón principal | Entrenar ✓ | Detener ✓ | Continuar ✓ | Reiniciar ✓ |
+| Botón secundario "Reiniciar" (D17, ⚠️ no documentado en versión original) | oculto | oculto | ✓ visible | oculto*** |
 | Épocas máx. | ✓ | ✗ | ✗ | ✓* |
 | Mostrar test | ✓ | ✓ | ✓ | ✓ |
 | Config. módulo | ✓ | ✗ | ✗ | ✓* |
@@ -561,18 +627,23 @@ Display: "N modelos activos (de 8 posibles)". Con los tres toggles activos: 8 mo
 
 *Cambiar en CONVERGED transiciona a IDLE y regenera el enjambre.
 **Cambio en barra global → detiene entrenamiento → IDLE.
+***En CONVERGED el botón secundario se oculta porque el botón principal ya se llama "Reiniciar" y hace exactamente lo mismo (D16/D17) — mostrar ambos duplicaría el control.
 
 ### 9.4 Sistema de notificaciones
 
-Área fija en la zona inferior de Panel 3. Mensajes que duran 4 segundos y desaparecen. Estilo: fondo `rgba(40,40,80,0.95)`, borde redondeado 4px, fuente 11px color `#aaaacc`.
+Área fija en la zona inferior de Panel 4 (ver §3.3 y `ui.construir_zona_notificacion`). Mensajes que duran `config.DURACION_NOTIF_S = 4.0` segundos y desaparecen. Estilo real (`config.py`, tema claro): fondo `#fff8e1` a 90% opacidad — amarillo suave, no `rgba(40,40,80,0.95)` — borde `#c8b478`, texto `#555555`.
 
-| Situación | Mensaje |
+**⚠️ Corrección post-implementación (auditoría previa a Etapa 4)**: la tabla de mensajes se alinea con las constantes reales de `estados.py`. El texto de "cambio de dataset" difiere del original y su alcance real es más amplio (cualquier cambio de barra global, no solo dataset):
+
+| Situación | Mensaje real (`estados.py`) |
 |---|---|
-| Cambio de parámetro en RUNNING | "Cambio ignorado durante entrenamiento" |
-| Cambio de dataset con entrenamiento activo | "Entrenamiento detenido — dataset cambiado" |
-| Cambio de módulo con entrenamiento activo | "Módulo cambiado — enjambre reiniciado" |
-| Épocas máximas alcanzadas sin converger | "Épocas máximas alcanzadas sin convergencia" |
-| Todos los modelos divergieron | "Todas las trayectorias divergieron" |
+| Cambio de parámetro en RUNNING | `MSG_CAMBIO_IGNORADO` = "Cambio ignorado durante entrenamiento" |
+| Cambio en barra global con entrenamiento activo | `MSG_BARRA_DETENIDA` = "Animación detenida — configuración regenerada" *(no "Entrenamiento detenido — dataset cambiado"; el mensaje real no es específico de dataset)* |
+| Cambio de módulo con entrenamiento activo | `MSG_MODULO_CAMBIADO` = "Módulo cambiado — enjambre reiniciado" |
+| Épocas máximas alcanzadas sin converger | `MSG_EPOCAS_MAX` = "Épocas máximas alcanzadas sin convergencia" |
+| Todos los modelos divergieron | `MSG_TODOS_DIVERGIERON` = "Todas las trayectorias divergieron" |
+
+**Faltan** (no tienen constante en `estados.py` todavía): el mensaje de descarga de dataset en curso (`datos.obtener_dataset` acepta un callback `notificar_descarga` pero nada en producción lo conecta — consistente con la falta de orquestación, D24) y el mensaje de GPU detectada al arrancar. Pendientes de Etapa 4.0/4.x.
 | Dataset descargando | "Descargando [nombre]… esto ocurre solo la primera vez" |
 | GPU detectada | "GPU detectada: [nombre]. Cap. enjambre: 8 modelos" |
 
@@ -724,14 +795,23 @@ CONVERGED  Todos los modelos en estado terminal. Tabla de ranking visible.
 
 ### 12.2 Transiciones
 
+> ⚠️ **Corregido — D16 (auditoría previa a Etapa 4).** La versión original
+> de esta tabla decía `CONVERGED → RUNNING: presionar "Reiniciar"
+> (reinicia enjambre desde época 0)`. Eso es lo que hacía el código real
+> (`estados.reiniciar()` transiciona a `RUNNING`), pero es la decisión
+> incorrecta: reiniciar debe poner el enjambre a cero y dejarlo en IDLE,
+> no arrancar el entrenamiento automáticamente — el usuario decide cuándo
+> entrenar. Esta era además la entrada I06 de `PROGRESO.md`, reportada
+> como corregida y nunca aterrizada en disco; D16 la reabre y la resuelve
+> de verdad en Etapa 4.0.
+
 ```
 IDLE       → RUNNING:   presionar "Entrenar enjambre"
 RUNNING    → PAUSED:    presionar "Detener"
 RUNNING    → CONVERGED: todos los modelos terminaron
 PAUSED     → RUNNING:   presionar "Continuar" (reanuda desde época actual)
-PAUSED     → IDLE:      cambiar config. del módulo o cualquier control de barra global
-CONVERGED  → RUNNING:   presionar "Reiniciar" (reinicia enjambre desde época 0)
-CONVERGED  → IDLE:      cambiar config. del módulo o cualquier control de barra global
+PAUSED     → IDLE:      presionar "Reiniciar" (D16/D17) o cambiar config. del módulo o cualquier control de barra global
+CONVERGED  → IDLE:      presionar "Reiniciar" (D16) — pone el enjambre a cero desde época 0 con la misma semilla, limpia historiales y snapshots, deja visibles los Grad-CAMs de época 0; o cambiar config. del módulo o cualquier control de barra global
 cualquier  → IDLE:      cambiar dataset, split o semilla en barra global
 ```
 
@@ -743,6 +823,8 @@ cualquier  → IDLE:      cambiar dataset, split o semilla en barra global
 | RUNNING | "Detener" |
 | PAUSED | "Continuar" |
 | CONVERGED | "Reiniciar" |
+
+**Botón secundario "Reiniciar"** (⚠️ no documentado en la versión original de esta sección, añadido aquí tras auditoría previa a Etapa 4 — D17): junto al botón principal, en Panel 3, hay un segundo botón fijo con etiqueta "Reiniciar" que hace lo mismo que describe D16 (poner el enjambre a cero, transición a IDLE). Es visible **solo en PAUSED**. No se muestra en CONVERGED porque ahí el botón principal ya se llama "Reiniciar" y dispara exactamente la misma acción — mostrar los dos duplicaría el control. Inspirado en el botón equivalente de TalleRNAmulti.
 
 ### 12.4 Criterios de terminación por modelo
 
@@ -857,9 +939,39 @@ while entrenando:
 
 Dear PyGui actualiza los elementos de UI consumiendo la `cola_ui` en el callback del render loop, garantizando que la actualización ocurre en el hilo principal de UI.
 
+### 13.4 Arquitectura de hilos
+
+> ⚠️ **Sección nueva — auditoría previa a Etapa 4, decisiones D19, D20, D21.**
+
+Dos hilos, con responsabilidades disjuntas:
+
+**Hilo de entrenamiento (D19)**. Llama `avanzar_enjambre` época a época. No se trocea el entrenamiento dentro del render loop de `main.py` — eso exigiría refactorizar `paso_modelo` (`enjambre.py`), código verificado y cerrado en Milestone 3 y del que además depende `benchmark.py`. El único cambio a `paso_modelo` es un parámetro opcional `evento_parada` (un `threading.Event`) que se consulta entre batches del bucle de entrenamiento y aborta la época en curso si está señalado. Con eso, "Detener" responde en ~112 ms en CPU en vez de esperar a que termine la época-modelo completa en curso (~17.6 s medidos para A3/Fashion-MNIST). Una época abortada no se anexa al historial; los pesos quedan a medio camino del optimizador y, al presionar "Continuar", esa época se reinicia desde el principio — coste pedagógicamente irrelevante, ya documentado en Milestone 3.
+
+**Hilo visual (D20, D21)**. Calcula Grad-CAM y feature maps para las celdas de Panel 1. **Nunca toca la red que se está entrenando.** Reconstruye una instancia nueva de `TalleCNN(arquitectura)`, le carga el `state_dict` del snapshot correspondiente (§7.5, D22) y la deja en `.eval()`. Hay dos razones concretas para esto, no una cuestión de higiene general:
+
+1. **Contaminación de BatchNorm.** `paso_modelo` (`enjambre.py:270`) llama `red.train()` y mantiene la red en modo entrenamiento durante toda la fase de train de la época — `red.eval()` solo se activa después, para la fase de test (`enjambre.py:306`). Si el hilo visual hiciera un forward directamente sobre esa misma instancia mientras está en `.train()`, y el modelo tiene `usar_bn=True` (las capas `nn.BatchNorm2d` se insertan en `modelo.py:62`), ese forward actualizaría `running_mean`/`running_var` de las BatchNorm con las estadísticas de una sola imagen del carrete — contaminando las estadísticas que el modelo usa para inferencia real, de forma silenciosa e irreversible.
+2. **Contaminación de `.grad`.** Un Grad-CAM calculado con `.backward()` completo (la implementación original de §7.2, ya corregida por D21) escribe gradientes en `.grad` de todos los parámetros de la red. Si eso ocurre en la ventana entre `optimizador.zero_grad()` (`enjambre.py:280`) y `optimizador.step()` (`enjambre.py:291`) del hilo de entrenamiento — perfectamente posible, porque los dos hilos corren en paralelo sin coordinación explícita sobre esa ventana —, el `.step()` subsiguiente aplicaría una actualización de pesos corrompida por gradientes que no vienen del batch de entrenamiento, sin lanzar ningún error. D21 elimina este modo de fallo por construcción: `torch.autograd.grad(logit_c, activaciones)` devuelve el gradiente respecto a las activaciones capturadas por `register_forward_hook`, sin tocar `.grad` de ningún parámetro, así que ya no importa si el hilo visual se solapa con `zero_grad → step` — no hay `.grad` que ensuciar.
+
+Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y escribe únicamente en `cola_ui`, nunca en el estado de un modelo ni en `estado_actual`/`estados.app`. El consumo de `cola_ui` en el render loop de `main.py` es la única sección que actualiza la UI, y corre en el hilo principal.
+
 ---
 
 ## 14. ESTRUCTURA DE DATOS GLOBAL
+
+> ⚠️ **Nota de estado real (auditoría previa a Etapa 4).** Esta sección
+> describe la estructura de datos objetivo. El estado real hoy es mucho
+> más pequeño: `estados.EstadoApp` (`estados.py:28-39`) tiene **7 campos**
+> — `estado, epoca, epocas_max, dataset, dispositivo, max_modelos,
+> notificacion_texto/notificacion_hasta` — y ninguno de los otros campos
+> de este esquema existe todavía en producción. En particular, **la lista
+> `modelos` no vive en ningún contenedor de producción**: `generar_enjambre()`
+> se llama solo desde `benchmark.py` y bloques `if __name__ == "__main__":`
+> (ver §16), nunca desde `main.py`/`ui.py`/`estados.py`. **D24** (Etapa
+> 4.0) crea el módulo de orquestación que posee `modelos` junto con
+> dataset activo, carrete, `modulo_activo`, `imagen_activa_idx` y semilla;
+> `estados.py` sigue sin importar `torch` y conserva solo estado y
+> transiciones de UI. Hasta que exista ese módulo, el esquema de abajo es
+> aspiracional, no descriptivo.
 
 ```python
 # Configuración global
@@ -985,7 +1097,7 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 ## 16. NOTAS TÉCNICAS
 
 - **Grad-CAM vs. GradCAM++**: se implementa Grad-CAM estándar (Selvaraju et al., 2017). GradCAM++ es marginalmente mejor para objetos múltiples; no justifica la complejidad adicional en el contexto pedagógico.
-- **Hooks de PyTorch**: `register_forward_hook` y `register_full_backward_hook` para capturar activaciones y gradientes de la última capa Conv sin modificar el forward del modelo. En modelos con AE activo, el hook se registra sobre la última Conv del encoder, no sobre ninguna capa del decoder.
+- **Hooks de PyTorch**: ⚠️ **corregido — D21 (auditoría previa a Etapa 4)**. `register_forward_hook` para capturar activaciones de la última capa Conv del encoder, sin modificar el forward del modelo. Los gradientes **no** se capturan con `register_full_backward_hook` + `.backward()` como decía la versión original de esta nota: se usan con `torch.autograd.grad(logit_c, activaciones)`, dirigido, que no escribe en `.grad` de ningún parámetro de la red — imprescindible porque el hilo visual puede correr mientras el hilo de entrenamiento está en medio de `zero_grad → step` sobre esa misma red (§13.4, D19/D20). En modelos con AE activo, el hook se registra sobre la última Conv del encoder, no sobre ninguna capa del decoder.
 - **Grad-CAM en A0 (sin MaxPool)**: la arquitectura A0 tiene Conv(8) sin pooling; la salida de la capa Conv es 28×28 (no 14×14). El upsampling bilinear de 28×28 a 28×28 es una operación identidad (`F.interpolate` con `align_corners=False`). El resultado es correcto; verificar en implementación que no se introduce artefacto de interpolación.
 - **Normalización del heatmap por modelo**: cada Grad-CAM se normaliza independientemente a [0,1]. Esto permite comparar la estructura del mapa entre modelos, aunque no la magnitud absoluta de los gradientes. Advertido al alumno mediante tooltip (§7.2).
 - **Feature maps en inferencia**: calculados con `torch.no_grad()` para no contaminar los gradientes del entrenamiento.
@@ -1012,7 +1124,7 @@ Registradas aquí para resolución durante el desarrollo, tras benchmarking real
   - *§3.6 dejó el batch en 64 deliberadamente.* La ganancia es modesta y el costo en accuracy se acumularía sobre el que ya paga el recorte del train a 10 000. **Sigue abierta**: si tras la experimentación real hace falta más velocidad en CPU, esta es la siguiente palanca.
 - **Estado adicional EVALUATING**: si durante el uso real se observa que el hilo de Grad-CAM introduce latencia perceptible que confunde al alumno sobre el estado del sistema, añadir un estado visual (no de la máquina de estados) que indique "calculando visualizaciones…".
 - **Tamaño del carrete para EMNIST-Letters**: 26 imágenes pueden no caber horizontalmente en la franja del carrete a resolución estándar. Opciones: scroll horizontal, dos filas, o reducir tamaño de cada miniatura. Decidir en implementación según resolución mínima de pantalla objetivo.
-- **Estrategia de snapshots para slider temporal**: la especificación prevé guardar `state_dict()` en cada época (§7.5). Para configuraciones de alta memoria (8 modelos × GPU × A5 × 50 épocas), el consumo puede exceder la RAM disponible. Alternativas a evaluar: (a) guardar solo cada N épocas (N=5 por defecto, configurable); (b) guardar únicamente las visualizaciones precalculadas (Grad-CAM + feature maps) en lugar de los pesos — mayor consumo de disco pero elimina la necesidad de recalcular; (c) guardar pesos completos solo para el modelo seleccionado. Decidir tras benchmarking de memoria con el dataset más pesado (SVHN, módulo Variantes, GPU).
+- **Estrategia de snapshots para slider temporal**: ⚠️ **RESUELTA — D22, D23 (auditoría previa a Etapa 4); ver §7.5 para el detalle.** Se guarda `state_dict()` en cada época (`SNAPSHOT_CADA_N=1`, opción "cada época" sin muestreo) para todo el enjambre, con purga posterior a `epoca_final`; la opción (b) se descarta (recálculo desde snapshot es más simple que persistir visualizaciones) y la opción (c) también (D23: rebobinar solo el modelo seleccionado rompe la comparación controlada de §5.2). Alternativas originalmente listadas, ya cerradas:
   - *Datos: §3.5 Fase 6.2, medida exactamente en ese peor caso.* La arquitectura más pesada del enjambre son 271 005 parámetros = **1.03 MB por snapshot**; con `SNAPSHOT_CADA_N=5`, 50 épocas y 8 modelos, el total proyectado es **0.081 GB**. La premisa de la spec ("el consumo puede exceder la RAM disponible") **no se sostiene**: la opción (a) ya vigente sobra, y hasta guardar en cada época serían 0.4 GB.
 
 ### Candidatos para v1.1 (no implementar en v1.0)

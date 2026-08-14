@@ -2,7 +2,7 @@
 
 ## Qué es este proyecto
 
-TalleCNN es la tercera herramienta de la suite SuiteRN a la que pertenecen también TalleRNA y TalleRNAmulti. Este es P3 en el roadmap.
+TalleCNN es la tercera herramienta de la suite SuiteRNA a la que pertenecen también TalleRNA y TalleRNAmulti. Este es P3 en el roadmap.
 Visualizador de enjambre de redes neuronales convolucionales con entrenamiento
 en tiempo real, Grad-CAM en vivo y galería de feature maps animados.
 
@@ -20,9 +20,10 @@ Lee estos archivos antes de cualquier tarea:
 
 ## Estado actual
 
-Etapa 0 — Familiarización Dear PyGui (en curso)
+Milestones 1, 2 y 3 cerrados. En curso Etapa 4 — Hilo asíncrono y Panel 1
+(empieza por §4.0 Orquestación: nada conecta hoy el motor con la
+aplicación — ver `PROGRESO.md`, "Decisiones de Etapa 4 (D16–D28)").
 Directorio de experimentos desechables: `experimentos/`
-Milestone 1 pendiente.
 
 ## Estructura de archivos del proyecto
 TalleCNN/
@@ -30,9 +31,22 @@ TalleCNN/
     ├── TalleCNN_Plan.md
     ├── PROGRESO.md
     ├── CLAUDE.md
+    ├── README.md
     ├── environment.yml
-    ├── experimentos/        ← sandbox desechable, no va a producción
-    └── (src vendrá en Etapa 1)
+    ├── config.py             ← constantes globales, sin lógica
+    ├── estados.py            ← máquina de estados IDLE/RUNNING/PAUSED/CONVERGED
+    ├── ui.py                 ← construcción de la interfaz Dear PyGui
+    ├── main.py               ← punto de entrada, render loop
+    ├── datos.py              ← descarga/caché de datasets, DataLoaders, carrete
+    ├── modelo.py             ← TalleCNN(nn.Module), arquitectura parametrizada
+    ├── enjambre.py           ← generación del enjambre, entrenamiento, criterios
+    ├── visual.py             ← LUTs viridis/inferno, logo
+    ├── benchmark.py          ← script de benchmarking de hardware (§3.5)
+    ├── benchmark_reporte.md
+    ├── benchmark_resultados.json
+    ├── Recursos/             ← assets (logo, etc.)
+    ├── datos/                ← caché local de datasets descargados
+    └── experimentos/         ← sandbox desechable, no va a producción
 
 ## Reglas de trabajo
 
@@ -45,6 +59,17 @@ TalleCNN/
 - Cuando una tarea requiera decisión de diseño no resuelta, preguntar
   antes de asumir.
 - Al final de cada sesión, siempre actualizar PROGRESO y hacer commit.
+- `TalleCNNspec.md` contiene correcciones marcadas `⚠️` in situ,
+  posteriores al texto base, que documentan dónde la implementación real
+  difiere de (y corrige a) la especificación original. Auditar el código
+  contra el texto base sin leer las marcas `⚠️` genera falsos positivos
+  de deriva — verificar siempre si ya existe una corrección anotada antes
+  de reportar una discrepancia como nueva.
+- El hilo visual (Grad-CAM y feature maps, Etapa 4) nunca escribe estado
+  global ni toca la red que se está entrenando: reconstruye el modelo
+  desde un snapshot y trabaja sobre esa copia en `.eval()`. Solo escribe
+  en `cola_ui` y solo lee copias — nunca `estados.app`, nunca
+  `modelo_dict["red"]` en vivo (D20, `PROGRESO.md`).
 
 ## Convenciones
 
