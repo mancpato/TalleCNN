@@ -20,7 +20,7 @@ class EstadoMotor:
 
     def __init__(self):
         self.semilla = config.SEMILLA_DEFECTO
-        self.modulo_activo = "kernel"  # default inicial; Panel 3 lo cambiará
+        self.modulo_activo = config.MODULO_DEFECTO
 
         self.dataset_test = None
         self.loader_train = None
@@ -98,6 +98,18 @@ def regenerar_enjambre():
     motor.modelos = modelos
     motor.modelo_seleccionado = 0
     motor.modelo_hover = None
+
+
+def reiniciar_enjambre():
+    """D16 — 'Reiniciar': pone el enjambre a cero (misma semilla,
+    historiales y snapshots limpios) y deja la app en IDLE; el usuario
+    decide cuándo entrenar. Solo tiene efecto en PAUSED o CONVERGED: la
+    guarda se repite aquí para no pagar la regeneración cuando la
+    transición va a ser rechazada por estados.reiniciar()."""
+    if not estados.app.en_estado(estados.PAUSED, estados.CONVERGED):
+        return
+    regenerar_enjambre()
+    estados.reiniciar()
 
 
 def arrancar():

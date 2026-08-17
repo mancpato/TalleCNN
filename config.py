@@ -123,6 +123,9 @@ ARQUITECTURA_BASE_POR_DATASET = {
                        "kernel_base": (3, 3)},
 }
 
+# ── Módulo del enjambre por defecto ─────────────────────────────────────────
+MODULO_DEFECTO = "kernel"
+
 # ── Dispositivo de cómputo ───────────────────────────────────────────────────
 DISPOSITIVOS_DISPONIBLES = ["CPU", "CUDA (auto)"]
 DISPOSITIVO_DEFECTO       = "CUDA (auto)"

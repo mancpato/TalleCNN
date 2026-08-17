@@ -3,7 +3,7 @@ ui.py — TalleCNN
 Construcción de la interfaz: ventana raíz, barra global, cuatro paneles,
 tema visual, logo, zona de notificación. Funciones de renderizado que NO
 modifican el estado de la app — solo construyen y devuelven referencias.
-La lógica de negocio vive en estados.py, motor.py, enjambre.py.
+La lógica de negocio vive en estados.py, app.py, enjambre.py.
 """
 
 import dearpygui.dearpygui as dpg
@@ -11,6 +11,7 @@ import dearpygui.dearpygui as dpg
 import config
 import visual
 import estados
+import app as orq
 
 
 def calcular_geometria(ancho: int, alto: int) -> dict:
@@ -37,22 +38,13 @@ def cb_boton_principal(sender, app_data):
     elif estados.app.en_estado(estados.PAUSED):
         estados.continuar()
     elif estados.app.en_estado(estados.CONVERGED):
-        estados.reiniciar()
-    _sincronizar_boton_reiniciar()
+        orq.reiniciar_enjambre()
 
 
 def cb_boton_reiniciar(sender, app_data):
-    """Reinicia el enjambre desde época 0. Disponible en PAUSED (detenido
-    a medio entrenamiento) y CONVERGED — inspirado en TalleRNAmulti."""
-    estados.reiniciar()
-    _sincronizar_boton_reiniciar()
-
-
-def _sincronizar_boton_reiniciar():
-    """El botón Reiniciar solo es visible en PAUSED y CONVERGED."""
-    if dpg.does_item_exist("btn_reiniciar"):
-        visible = estados.app.en_estado(estados.PAUSED, estados.CONVERGED)
-        dpg.configure_item("btn_reiniciar", show=visible)
+    """Reinicia el enjambre desde época 0. D17: disponible solo en
+    PAUSED (detenido a medio entrenamiento)."""
+    orq.reiniciar_enjambre()
 
 
 def cb_epocas_max_soltar(sender, app_data):
@@ -80,8 +72,7 @@ def construir_panel3_controles():
             dpg.add_spacer(width=8)
             dpg.add_button(tag="btn_reiniciar", label="Reiniciar",
                            callback=cb_boton_reiniciar, width=110,
-                           show=estados.app.en_estado(estados.PAUSED,
-                                                       estados.CONVERGED))
+                           show=estados.app.en_estado(estados.PAUSED))
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
             dpg.add_spacer(width=16)

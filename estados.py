@@ -54,37 +54,38 @@ app = EstadoApp()
 # ── Transiciones nombradas (§12.2 del spec, adaptado) ───────────────────────
 
 def iniciar_entrenamiento():
-    if app.en_estado(IDLE, PAUSED, CONVERGED):
-        if app.estado == CONVERGED:
-            app.epoca = 0
+    """IDLE → RUNNING. D18: las ramas PAUSED y CONVERGED eran
+    inalcanzables — ui.cb_boton_principal despacha por estado."""
+    if app.en_estado(IDLE):
         app.transicionar(RUNNING)
-        _actualizar_boton_principal()
+        _actualizar_controles_estado()
 
 
 def detener():
     if app.en_estado(RUNNING):
         app.transicionar(PAUSED)
-        _actualizar_boton_principal()
+        _actualizar_controles_estado()
 
 
 def continuar():
     if app.en_estado(PAUSED):
         app.transicionar(RUNNING)
-        _actualizar_boton_principal()
+        _actualizar_controles_estado()
 
 
 def converger():
     if app.en_estado(RUNNING):
         app.transicionar(CONVERGED)
-        _actualizar_boton_principal()
+        _actualizar_controles_estado()
 
 
 def reiniciar():
-    """PAUSED o CONVERGED → RUNNING, reinicia el enjambre desde época 0."""
+    """PAUSED o CONVERGED → IDLE (D16). Pone la época a cero y deja al
+    usuario decidir cuándo entrenar. NO regenera el enjambre: eso lo
+    hace app.reiniciar_enjambre(), que llama aquí después de
+    regenerarlo. Corrige I06 y la spec §12.2."""
     if app.en_estado(PAUSED, CONVERGED):
-        app.epoca = 0
-        app.transicionar(RUNNING)
-        _actualizar_boton_principal()
+        resetear()
 
 
 def resetear():
@@ -92,15 +93,19 @@ def resetear():
     o módulo activo."""
     app.epoca = 0
     app.transicionar(IDLE)
-    _actualizar_boton_principal()
+    _actualizar_controles_estado()
 
 
-def _actualizar_boton_principal():
-    """Sincroniza la etiqueta del botón principal con el estado actual.
-    Solo actúa si el tag ya existe (la UI fue construida)."""
+def _actualizar_controles_estado():
+    """Sincroniza con el estado actual la etiqueta del botón principal y
+    la visibilidad del botón secundario 'Reiniciar' (D17: visible solo en
+    PAUSED — en CONVERGED el botón principal ya se llama 'Reiniciar' y
+    hace lo mismo). Solo actúa sobre los tags que ya existen."""
     if dpg.does_item_exist("btn_principal"):
         dpg.configure_item("btn_principal",
                             label=ETIQUETA_BOTON[app.estado])
+    if dpg.does_item_exist("btn_reiniciar"):
+        dpg.configure_item("btn_reiniciar", show=app.en_estado(PAUSED))
 
 
 # ── Sistema de notificaciones (§9.4) ────────────────────────────────────────

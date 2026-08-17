@@ -705,6 +705,89 @@ a `estados.py`, nunca al revés; `estados.py` sigue sin importar torch.
 
 ---
 
+### §4.0.b — D16, D17, D18, D29 + `config.MODULO_DEFECTO` ✅
+
+Cierra I06 y las tres ramas muertas/duplicadas detectadas en la
+auditoría previa a Etapa 4.
+
+- `config.MODULO_DEFECTO = "kernel"` añadida. No existía una lista de
+  módulos válidos en `config.py` — solo duplicada en `benchmark.py:MODULOS`
+  y `enjambre.py:_DESPACHO` (ver nota ⚠️ nueva en NOTAS DIFERIDAS); se
+  añadió únicamente la constante pedida, sin unificar esas dos listas
+  (fuera de alcance de esta subtarea).
+- `app.py`: `EstadoMotor.modulo_activo` lee `config.MODULO_DEFECTO` en vez
+  del literal `"kernel"`. Nueva función `reiniciar_enjambre()`: efecto
+  solo en PAUSED/CONVERGED, regenera el enjambre y **después**
+  transiciona a IDLE vía `estados.reiniciar()` — orden deliberado: si
+  `regenerar_enjambre()` lanza (p. ej. OOM), `motor.modelos` conserva el
+  enjambre anterior y el estado de UI se queda en PAUSED/CONVERGED,
+  coherente con lo que sigue en pantalla. Con el orden inverso quedaría
+  IDLE con un enjambre viejo, incoherente.
+- `estados.py`:
+  - `iniciar_entrenamiento()` (**D18**) solo admite IDLE; se retira la
+    rama muerta PAUSED/CONVERGED (inalcanzable porque
+    `ui.cb_boton_principal` ya despacha por estado).
+  - `reiniciar()` (**D16**) va a IDLE en vez de RUNNING, delegando en
+    `resetear()` en vez de duplicar su cuerpo. Cierra I06 de verdad esta
+    vez, verificado contra disco (ver abajo).
+  - `_actualizar_boton_principal` renombrada a
+    `_actualizar_controles_estado` (**D29**): además de la etiqueta del
+    botón principal, sincroniza ahora la visibilidad de `btn_reiniciar`
+    (**D17**: visible solo en PAUSED). Motivo del renombre/traslado: la
+    sincronización vivía en `ui.py` y solo se disparaba desde clics de
+    botón; en §4.0.c el hilo puede llamar `converger()` sin que medie un
+    clic, y nadie habría actualizado la visibilidad del botón. Centralizar
+    en `estados.py` (que ya conocía el tag `btn_principal` y ya toca dpg)
+    elimina esa clase de bug por construcción.
+- `ui.py`: alias `import app as orq` (evita colisión con `estados.app`
+  vivo ya en el módulo). `cb_boton_principal` (rama CONVERGED) y
+  `cb_boton_reiniciar` llaman ahora `orq.reiniciar_enjambre()` en vez de
+  `estados.reiniciar()` a secas. Eliminada `_sincronizar_boton_reiniciar()`
+  por completo — su trabajo lo hace `estados._actualizar_controles_estado()`.
+  `show=` inicial de `btn_reiniciar` pasa de `en_estado(PAUSED, CONVERGED)`
+  a `en_estado(PAUSED)`. Docstring del módulo corregido
+  (`motor.py` no existe, es `app.py`).
+
+**Verificación contra disco:**
+- `grep -rn "_actualizar_boton_principal\|_sincronizar_boton_reiniciar" *.py`
+  → 0 líneas.
+- `grep -n "transicionar(RUNNING)" estados.py` → solo en
+  `iniciar_entrenamiento()` y `continuar()`.
+- `grep -n "_actualizar_controles_estado" estados.py` → 6 líneas (5
+  llamadas: `iniciar_entrenamiento`, `detener`, `continuar`, `converger`,
+  `resetear`; + 1 definición).
+- `grep -n "import torch" estados.py` → 0 líneas (D24 conservado:
+  `estados.py` sigue sin importar torch — `ui.py` sí lo hace ahora de
+  forma transitiva vía `orq`, sin violar el invariante porque este es
+  sobre `estados.py`).
+- `grep -n "^import\|^from" ui.py` → aparece `import app as orq`, ningún
+  `import app` a secas.
+- `reiniciar()` con contexto DPG inicializado: `PAUSED→ IDLE 0` y
+  `IDLE→ IDLE 7` (la guarda rechaza sin tocar `epoca` cuando el estado no
+  es PAUSED/CONVERGED).
+- `python app.py` arranca y `Enjambre (kernel): 3 modelos` confirma
+  `config.MODULO_DEFECTO` en efecto.
+- `python main.py`, prueba manual IDLE→RUNNING→PAUSED (botón Reiniciar
+  visible)→clic Reiniciar→IDLE→... repetida varias veces, traza real:
+  ```
+  [estado] IDLE → RUNNING
+  [estado] RUNNING → PAUSED
+  [estado] PAUSED → RUNNING
+  [estado] RUNNING → PAUSED
+  [estado] PAUSED → IDLE
+  ```
+  (y repeticiones análogas) — nunca aparece `PAUSED → RUNNING` como
+  resultado del botón Reiniciar, solo `PAUSED → IDLE`.
+
+Nota de rendimiento a vigilar en §4.0.c (no bug de esta subtarea): en
+CONVERGED, el clic en el botón principal ahora dispara
+`regenerar_enjambre()` de forma síncrona dentro del callback. Con hasta 8
+modelos es solo construcción de redes, no entrenamiento — debería ser
+imperceptible; si se nota un tirón en la UI al pulsar Reiniciar, es
+candidato a mover al hilo de entrenamiento, no un defecto de D16.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -743,12 +826,16 @@ a `estados.py`, nunca al revés; `estados.py` sigue sin importar torch.
   criterio de aceptación del proyecto (§3.5). **NO MEDIDO**: es una
   hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
   Victus con 16 GB.
-- ⚠️ **`modulo_activo` es un literal `"kernel"` en `app.py`** por no haber
-  constante equivalente en `config.py`. Pasa a `config.MODULO_DEFECTO` en
-  §4.0.b.
 - ⚠️ **D22 (`SNAPSHOT_CADA_N=1`, snapshot de época 0, purga de snapshots
   posteriores a `epoca_final`) queda asignada a §4.0.c**, que ya toca el
   bucle de entrenamiento. No implementada todavía.
+- ⚠️ **Lista de módulos válidos duplicada**: `('kernel','filtros',
+  'profundidad','pooling','variantes')` aparece como literal en
+  `benchmark.py:MODULOS` y como claves de `enjambre.py:_DESPACHO`, sin una
+  constante única en `config.py`. §4.0.b solo añadió `MODULO_DEFECTO`
+  (verificado contra la lista existente); unificar en una
+  `MODULOS_VALIDOS` queda pendiente para cuando se toque alguno de esos
+  dos archivos.
 
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 
@@ -956,13 +1043,13 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 | ID | Descripción |
 |----|-------------|
-| I06 | **REABIERTO tras auditoría de verificación previa a Etapa 4** (2026-08-14). La entrada I06 original (ver historial más abajo) afirmaba que `reiniciar()` se había corregido para transicionar a IDLE en `estados.py:83`. **Falso contra disco**: el código real de `estados.py`, función `reiniciar()`, transiciona a `RUNNING` — y el propio docstring de la función lo declara ("PAUSED o CONVERGED → RUNNING, reinicia el enjambre desde época 0"). El fix se reportó y no aterrizó en disco, o se revirtió sin dejar rastro. **Lección**: un cambio reportado por CC no está aplicado hasta verificarlo contra disco; el resumen de una sesión no es evidencia. **Resuelto por D16** (ver "Decisiones de Etapa 4 (D16–D28)" más abajo) — la corrección real se aplica en Etapa 4.0, no está hecha todavía. |
 
 
 ## BUGS / ISSUES RESUELTOS
 
 | ID | Descripción |
 |----|-------------|
+| I06 | **REABIERTO tras auditoría de verificación previa a Etapa 4** (2026-08-14), **RESUELTO en §4.0.b** (2026-08-17). La entrada I06 original afirmaba que `reiniciar()` se había corregido para transicionar a IDLE, pero el código real transicionaba a RUNNING — el fix reportado no había aterrizado en disco. **Corrección real aplicada en §4.0.b (D16)**: `reiniciar()` ahora delega en `resetear()` y va a IDLE. Verificado contra disco: `grep -n "transicionar(RUNNING)" estados.py` → solo en `iniciar_entrenamiento()` y `continuar()`, nunca en `reiniciar()`; y prueba programática con contexto DPG: `estados.app.estado='PAUSED'; estados.reiniciar()` → `IDLE 0`. **Lección que se mantiene**: un cambio reportado por CC no está aplicado hasta verificarlo contra disco; el resumen de una sesión no es evidencia. |
 | I01 | `bind_item_theme` sobre `group` no aplica `ChildBg` — corregido moviendo el bind al `child_window` contenedor |
 | I02 | Logo con fuente bold: `draw_text` en dpg no soporta bold nativo ni posicionamiento relativo confiable — resuelto cargando PNG externo |
 | I03 | `add_item_deactivated_after_edit_handler(parent=widget)` falla con error de padre incompatible — requiere `item_handler_registry` + `bind_item_handler_registry` |
