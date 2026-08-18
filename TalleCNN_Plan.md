@@ -316,10 +316,19 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 - Crear el módulo de orquestación que posee `modelos` y el resto del estado real de §14 (dataset activo, carrete, `modulo_activo`, `imagen_activa_idx`, semilla) — D24. `estados.py` sigue sin importar `torch`: conserva solo estado y transiciones de UI; `ui.py` llama al orquestador, que a su vez llama a `estados`.
 - Cablear la carga de dataset (`datos.obtener_dataset`), la construcción del carrete (`datos.generar_carrete`) y la generación del enjambre (`enjambre.generar_enjambre`) al arranque y al cambiar dataset/módulo desde la barra global.
 - Aplicar D16–D18 sobre `estados.py` y `ui.py`: `reiniciar()` transiciona a IDLE regenerando el enjambre (D16); el botón secundario "Reiniciar" visible solo en PAUSED (D17); retirar la rama muerta de `iniciar_entrenamiento()` que atendía PAUSED/CONVERGED (D18). Esto reabre y cierra I06 (`PROGRESO.md`).
-- Montar el hilo de entrenamiento de D19: bucle que llama `avanzar_enjambre` época a época, consulta `enjambre_terminado()` tras cada época y llama `estados.converger()` cuando corresponde. `paso_modelo` gana el parámetro opcional `evento_parada` (D19) para que "Detener" no espere una época-modelo completa.
+- Montar el hilo de entrenamiento de D19: bucle que llama `avanzar_enjambre` época a época, consulta `enjambre_terminado()` y llama `estados.converger()` cuando corresponde. `paso_modelo` gana el parámetro opcional `evento_parada` (D19) para que "Detener" no espere una época-modelo completa.
 - **Sin ninguna visualización todavía** — ni Grad-CAM, ni feature maps, ni curvas. Esta subtarea termina cuando el enjambre entrena de verdad y la UI sigue respondiendo, nada más.
 
+**Split en subtareas** (el alcance original resultó demasiado grande para una sola sesión verificable):
+
+- **§4.0.a — `app.py`, orquestación y estado del motor** ✅. `EstadoMotor` con instancia única `motor` (D24), carga de dataset/loaders/carrete y `regenerar_enjambre()`.
+- **§4.0.b — D16, D17, D18, D29 + `config.MODULO_DEFECTO`** ✅. `reiniciar()` a IDLE (cierra I06), rama muerta de `iniciar_entrenamiento()` retirada, botón secundario solo en PAUSED, y la sincronización de ambos botones centralizada en `estados._actualizar_controles_estado()` (D29) para que el hilo pueda disparar `converger()` sin que medie un clic.
+- **§4.0.c — hilo de entrenamiento (D19), `evento_parada`, cola de eventos (D31) y rollback de época abortada (D30)** ✅. El enjambre entrena de verdad desde la app. El hilo nunca toca `dpg` ni escribe en `estados.app` (D31); una parada a media época se revierte para conservar el invariante de comparación controlada (D30).
+- **§4.0.d — D22** (pendiente): `SNAPSHOT_CADA_N = 1`, snapshot de época 0 y purga de snapshots posteriores a `epoca_final`. Se sacó de §4.0.c para no mezclarla con el hilo. Revisar ahí también el check de `evento_parada` en la fase test (ver NOTAS DIFERIDAS de `PROGRESO.md`).
+
 **Criterio de verificación**: con el enjambre entrenando, la ventana de Dear PyGui sigue respondiendo (resize, hover, click) mientras la consola imprime la métrica de cada modelo época a época; "Detener" responde en menos de medio segundo (consistente con los ~112 ms medidos en D19), no al terminar la época en curso.
+
+> ⚠️ Cumplido **parcialmente** en §4.0.c: la UI sigue respondiendo y las métricas salen época a época, pero "Detener" solo baja de medio segundo cuando la parada cae en los batches de entrenamiento (28–47 ms medidos). Si cae en la fase test —que no tiene check de `evento_parada`— tarda 518–674 ms. 3 de 10 paradas medidas quedaron por encima del criterio. Ver NOTAS DIFERIDAS de `PROGRESO.md`.
 
 ### 4.1 Implementación de Grad-CAM
 

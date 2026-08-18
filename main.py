@@ -1,9 +1,10 @@
 """
 main.py — TalleCNN
 Punto de entrada. Crea el contexto dpg, construye la interfaz (ui.py),
-registra callbacks de resize y notificación, y ejecuta el render loop
-manual — el mismo patrón verificado en experimentos/04_hilo.py, necesario
-porque Etapa 3+ requerirá ejecutar épocas de entrenamiento dentro del loop.
+registra callbacks de resize y notificación, arranca el motor y ejecuta el
+render loop manual — el mismo patrón verificado en experimentos/04_hilo.py.
+El loop no entrena: drena en cada frame los eventos que publica el hilo de
+entrenamiento de app.py (D19/D31).
 """
 
 import dearpygui.dearpygui as dpg
@@ -11,6 +12,7 @@ import dearpygui.dearpygui as dpg
 import config
 import ui
 import estados
+import app
 
 
 def main():
@@ -31,11 +33,20 @@ def main():
     dpg.set_viewport_clear_color(config.COLOR_FONDO)
     dpg.show_viewport()
 
-    # Render loop manual: en cada frame se actualiza la notificación y,
-    # a partir de Etapa 3, se ejecutarán los pasos de entrenamiento del
-    # enjambre cuando estados.app.estado == estados.RUNNING.
+    # El motor arranca con la ventana ya visible: carga el dataset, prepara
+    # los loaders y genera el enjambre. Bloquea unos segundos la primera vez.
+    app.arrancar()
+    dpg.set_exit_callback(lambda: app.cerrar())
+
+    # Render loop manual: en cada frame se actualiza la notificación y se
+    # drena cola_eventos con lo que el hilo de entrenamiento haya publicado.
+    # El entrenamiento NO se trocea aquí (D19 descartó ese diseño): corre en
+    # un hilo aparte que nunca toca dpg ni escribe en estados.app — todas las
+    # transiciones de estado nacen de app.procesar_eventos(), en este hilo
+    # (D31).
     while dpg.is_dearpygui_running():
         estados.actualizar_notificacion()
+        app.procesar_eventos()
         dpg.render_dearpygui_frame()
 
     dpg.destroy_context()

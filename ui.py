@@ -32,11 +32,11 @@ def cb_boton_principal(sender, app_data):
     """El botón principal despacha a la transición correcta según el
     estado actual — la etiqueta ya refleja qué transición corresponde."""
     if estados.app.en_estado(estados.IDLE):
-        estados.iniciar_entrenamiento()
+        orq.iniciar()
     elif estados.app.en_estado(estados.RUNNING):
-        estados.detener()
+        orq.detener()
     elif estados.app.en_estado(estados.PAUSED):
-        estados.continuar()
+        orq.continuar()
     elif estados.app.en_estado(estados.CONVERGED):
         orq.reiniciar_enjambre()
 

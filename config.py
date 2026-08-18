@@ -134,6 +134,10 @@ DISPOSITIVO_DEFECTO       = "CUDA (auto)"
 MAX_MODELOS_CPU = 4
 MAX_MODELOS_GPU = 8
 
+# Margen para que el hilo de entrenamiento vea evento_parada y salga del
+# batch en curso. D19 midió ~112 ms en CPU: 2.0 s es holgura, no expectativa.
+TIMEOUT_JOIN_HILO_S = 2.0
+
 
 def detectar_dispositivo():
     """Detecta si CUDA está disponible. Import de torch diferido para que

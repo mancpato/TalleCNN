@@ -1,9 +1,10 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-08-13
-**Etapa actual**: **Milestone 3 completado** (motor verificado, 12/12
-criterios de aceptación) — próximo: Etapa 4
+**Última actualización**: 2026-08-18
+**Etapa actual**: **Etapa 4 en curso** — §4.0.a, §4.0.b y §4.0.c cerradas:
+la app ya entrena el enjambre de verdad en un hilo aparte, con la UI viva.
+Siguiente: §4.0.d (D22) y luego §4.1 (Grad-CAM).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
 funcionales, con el costo real medido (`benchmark_reporte.md`), la
@@ -12,7 +13,8 @@ intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
 y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
 (`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
 OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
-Pendiente: Etapa 4 (hilo asíncrono + Panel 1).
+Pendiente: §4.0.d (D22) y §4.1–§4.6 (Grad-CAM, feature maps, Panel 1).
+Ninguna visualización todavía: §4.0.c termina con métricas por consola.
 
 ---
 
@@ -788,6 +790,123 @@ candidato a mover al hilo de entrenamiento, no un defecto de D16.
 
 ---
 
+### §4.0.c — Hilo de entrenamiento (D19), evento_parada, cola de eventos (D31) y rollback (D30) ✅
+
+El enjambre entrena de verdad desde la aplicación. `config.TIMEOUT_JOIN_HILO_S = 2.0`.
+
+- **`enjambre.py` — parada cooperativa, cambio mínimo sobre código de M3.**
+  `paso_modelo(..., evento_parada=None) -> dict | None`: al inicio de cada
+  iteración del `for` de batches (línea 276) devuelve `None` si el evento está
+  activo. El aborto queda antes del append al historial (336) y del snapshot
+  (338–343), así que una época abortada no deja rastro (D19).
+  `avanzar_enjambre(..., evento_parada=None)` lo propaga, comprueba el evento
+  antes de arrancar cada modelo, y ante un `None` hace `break` — no `continue`:
+  `verificar_convergencia` tiene efecto secundario sobre `contador_conv` (401)
+  y lo evaluaría contra la época ANTERIOR, adelantando la convergencia. Su
+  valor de retorno se sigue ignorando (corolario D25).
+  Ambos parámetros son el ÚLTIMO y con default `None`: `benchmark.py` llama a
+  las dos funciones solo con posicionales y no se tocó.
+
+- **`app.py` — el hilo vive junto al estado que manipula.** `motor.hilo`,
+  `motor.evento_parada`, y `cola_eventos = queue.Queue()` a nivel de módulo.
+  `arrancar_hilo()` / `detener_hilo()` devuelven bool y **esos retornos no se
+  ignoran**: `iniciar()` y `continuar()` revierten a PAUSED si el hilo no
+  arrancó (nada de RUNNING sin hilo) y `detener()` se queda en RUNNING si el
+  join expiró (nada de PAUSED con un hilo vivo escribiendo `motor.modelos`).
+  `detener()` drena la cola antes de transicionar, para procesar un
+  `('terminado',)` pendiente mientras todavía estamos en RUNNING.
+
+- **D31 (nueva) — el hilo nunca toca la UI.** `_bucle_entrenamiento` no
+  escribe en `estados.app` ni llama a `dpg` jamás: lee `estados.app` tres
+  veces *antes* del `while` (época, tope de épocas y dispositivo, copiados a
+  locales) y a partir de ahí solo escribe en `motor.modelos` y publica en
+  `cola_eventos`. Toda transición de estado y todo `dpg` ocurren en
+  `procesar_eventos()`, que corre en el hilo principal desde el render loop.
+  Verificado: `grep -n "dpg\." app.py` → **0 coincidencias en todo el
+  archivo**; las únicas líneas `estados.` dentro del cuerpo del hilo
+  (140–142) son las tres lecturas previas al bucle.
+  *Justificación*: es la misma frontera que D20 impone al hilo visual, pero
+  por el otro lado — Dear PyGui no es thread-safe, y una transición de estado
+  disparada desde el hilo dejaría la etiqueta del botón desincronizada del
+  estado real sin que ningún callback lo note.
+
+- **D30 (nueva) — rollback de la época abortada.** `avanzar_enjambre` entrena
+  los modelos EN SERIE, así que al parar a media época unos modelos ya la
+  completaron y otros no: sin revertir, los historiales quedarían de
+  longitudes desiguales y el enjambre dejaría de ser comparable.
+  `_capturar_estado_modelos()` fotografía **cinco** campos por modelo antes de
+  cada época y `_revertir_epoca_abortada()` los restaura. No basta
+  `len(historial)`: los criterios de §3.4 escriben también `contador_conv`,
+  `estado`, `motivo` y `epoca_final` — un modelo que cruzó a terminal durante
+  la época abortada quedaría muerto por una época inexistente, y un
+  `contador_conv` inflado adelantaría la convergencia después.
+  *Coste aceptado*: se tira una medición ya calculada y los pesos quedan un
+  paso adelantados respecto al historial — la misma clase de coste que D19 ya
+  acepta. A cambio se conserva la comparación controlada de §5.2/D23.
+
+- **Comprobación de `enjambre_terminado` AL INICIO del `while`**, no al final:
+  un enjambre ya terminal (p.ej. "Continuar" tras la carrera fin/parada de
+  más abajo) emitiría `('epoca_fin', n)` sin que ningún historial creciera,
+  rompiendo el invariante `epoca == len(historial)` por la otra punta.
+
+- **`try/except Exception` alrededor del bucle** → evento `('error', repr)`,
+  `MSG_ERROR_HILO` y vuelta a PAUSED. Sin él, un `MemoryError` en CPU (que el
+  `except RuntimeError` de `avanzar_enjambre` NO atrapa — ver la nota ⚠️ de
+  portabilidad) mataría el hilo daemon dejando la app en RUNNING para siempre.
+
+- **`_imprimir_epoca` indexa por número de época**, no por `historial[-1]`.
+  Detectado en la verificación de esta subtarea: con más de un `epoca_fin`
+  drenado de golpe, `historial[-1]` ya es la última época entrenada y las
+  cabeceras "época 2/3/4" salían con **los mismos números a cuatro decimales**.
+  Se usa `historial[epoca-1]`, con caída a `historial[-1]` marcada `†` para un
+  modelo muerto antes de esa época (historial más corto). Sigue leyendo del
+  historial, así que el corolario de D25 se respeta igual.
+
+- **`main.py`**: `app.arrancar()` tras `show_viewport()` (el motor no se
+  arrancaba desde ningún sitio — `motor.modelos` era `None` y el primer clic
+  habría reventado el hilo), `dpg.set_exit_callback(lambda: app.cerrar())`, y
+  `app.procesar_eventos()` en cada frame. Se reescribió además la prosa del
+  render loop y del docstring del módulo: ambos anunciaban "ejecutar épocas de
+  entrenamiento dentro del loop", que es exactamente el diseño que **D19
+  descartó**.
+
+**Verificación** (evidencia en la sesión, no afirmaciones):
+- `grep -n "dpg\." app.py` → 0. Las tres lecturas de `estados.app` del hilo
+  están en 140–142, antes del `while` de 145. `enjambre_terminado` (150)
+  aparece antes de `_capturar_estado_modelos` (154).
+- `benchmark.py` sin tocar (`git diff --name-only` vacío): su propia
+  `medir_modelo` (que llama `paso_modelo` con 4 posicionales, línea 147) y
+  `avanzar_enjambre` con los 6 posicionales de 393/490 corren sin error.
+- **D30, la prueba que justifica la subtarea**: harness headless con tres
+  paradas en momentos distintos de la época (1.5 s, 4 s, 7 s) →
+  `longitudes=[0,0,0] epoca=0`, `[0,0,0] epoca=0`, `[1,1,1] epoca=1`; todas
+  iguales entre sí E iguales a `estados.app.epoca` en las tres. Reanudar tras
+  la última parada: `antes=[1,1,1] despues=[4,4,4] epoca=4`, sin duplicar
+  entradas. 0 fallos, y 0 snapshots huérfanos.
+- GUI: la ventana responde a resize, hover y arrastre del slider mientras
+  entrena; consola con métricas época a época. Corrida ininterrumpida de 10
+  épocas → `RUNNING → CONVERGED` con los tres modelos en `no_convergido`
+  (`MSG_EPOCAS_MAX`), épocas estrictamente 1→10 sin repeticiones. Cierre de
+  ventana entrenando: proceso termina limpio, sin traceback.
+
+**Tiempo de parada medido en este hardware (RTX 3060, kernel/Fashion-MNIST,
+n_train=10000)**: 10 paradas → mín. 28 ms, máx. 674 ms, mediana ~46 ms.
+Se parte en dos grupos limpios: **28–47 ms** cuando la parada llega durante
+los batches de entrenamiento (consistente con los ~112 ms de D19, aquí más
+rápido por GPU) y **518–674 ms** cuando llega durante la **fase test**
+(`enjambre.py` 306–325), que recorre las 10000 imágenes de test **sin ningún
+check de `evento_parada`**. 3 de 10 paradas quedaron por encima del medio
+segundo del criterio de aceptación del Plan por esta razón. No es una carrera
+ni un fallo del rollback: es estructural y está anotado abajo como pendiente.
+La primera parada de cada proceso añade además ~0.8 s de warm-up de CUDA y
+arranque de workers del DataLoader.
+
+**D22 sigue pendiente**: se movió a §4.0.d y NO se implementó aquí —
+`SNAPSHOT_CADA_N` sigue en 5, no hay snapshot de época 0 ni purga posterior a
+`epoca_final`.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -827,8 +946,28 @@ candidato a mover al hilo de entrenamiento, no un defecto de D16.
   hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
   Victus con 16 GB.
 - ⚠️ **D22 (`SNAPSHOT_CADA_N=1`, snapshot de época 0, purga de snapshots
-  posteriores a `epoca_final`) queda asignada a §4.0.c**, que ya toca el
-  bucle de entrenamiento. No implementada todavía.
+  posteriores a `epoca_final`) queda asignada a §4.0.d.** Se sacó de
+  §4.0.c para no mezclarla con el hilo. No implementada todavía:
+  `SNAPSHOT_CADA_N` sigue en 5.
+- ⚠️ **"Detener" no tiene check durante la fase test.** `paso_modelo`
+  consulta `evento_parada` solo en el `for` de batches de entrenamiento
+  (276); la fase test (306–325) recorre las 10000 imágenes de test sin
+  ninguna comprobación. Medido en §4.0.c: las paradas que caen en
+  entrenamiento se sirven en 28–47 ms, las que caen en test tardan
+  518–674 ms — 3 de 10 por encima del medio segundo que pide el criterio
+  de aceptación de §4.0 del Plan. No es una carrera ni un fallo de D30:
+  es estructural. El arreglo (mismo check dentro del `with torch.no_grad()`
+  de la fase test) es de una línea, pero amplía el alcance de D19 sobre
+  código cerrado en M3 y no se hizo sin decidirlo. Revisar en §4.0.d.
+- ⚠️ **Carrera fin/parada: `('terminado',)` drenado ya en PAUSED.** Si el
+  usuario pulsa "Detener" en el instante entre el `put` de `terminado` y
+  el drenaje, `estados.converger()` guarda por RUNNING y es un no-op: la
+  app queda en PAUSED con el enjambre acabado. `app.detener()` cierra la
+  ventana normal drenando la cola ANTES de transicionar, así que solo
+  queda el caso del render loop drenando justo en medio. No degenera:
+  la comprobación de `enjambre_terminado` al INICIO del `while` hace que
+  un "Continuar" posterior emita `terminado` otra vez en vez de entrenar
+  una época fantasma. Revisar en Etapa 5.
 - ⚠️ **Lista de módulos válidos duplicada**: `('kernel','filtros',
   'profundidad','pooling','variantes')` aparece como literal en
   `benchmark.py:MODULOS` y como claves de `enjambre.py:_DESPACHO`, sin una

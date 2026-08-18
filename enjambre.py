@@ -246,7 +246,7 @@ def generar_enjambre(modulo_activo: str, dataset_nombre: str, semilla: int,
 # ── Entrenamiento (§3.3) ─────────────────────────────────────────────────────
 
 def paso_modelo(modelo_dict: dict, loader_train, loader_test,
-                dispositivo: str) -> dict:
+                dispositivo: str, evento_parada=None) -> dict | None:
     """
     Avanza UN modelo exactamente una época: recorre todo loader_train con Adam,
     luego evalúa J_test y accuracy_test sobre loader_test completo (sin
@@ -255,6 +255,12 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     del state_dict (en CPU) cada SNAPSHOT_CADA_N épocas. Devuelve el dict de
     métricas (el mismo objeto que se anexó al historial). No aplica criterios de
     terminación: eso es §3.4.
+
+    Si se pasa `evento_parada` (threading.Event) y está activo al inicio de un
+    batch, la época se ABORTA y se devuelve None (D19). El aborto ocurre antes
+    del append al historial y antes del snapshot: una época abortada no deja
+    rastro en el modelo. Los pesos quedan a medio camino y al continuar esa
+    época se reinicia — coste documentado y aceptado.
     """
     red = modelo_dict["red"]               # ya en dispositivo
     optimizador = modelo_dict["optimizador"]
@@ -274,6 +280,12 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     ultimas_etiquetas = None
 
     for imgs, etiquetas in loader_train:
+        # D19: parada cooperativa entre batches. El return queda antes del
+        # append al historial y antes del snapshot, así que una época
+        # abortada no deja rastro en el modelo.
+        if evento_parada is not None and evento_parada.is_set():
+            return None
+
         imgs = imgs.to(dispositivo)
         etiquetas = etiquetas.to(dispositivo)
 
@@ -465,7 +477,7 @@ def enjambre_terminado(modelos: list) -> bool:
 
 def avanzar_enjambre(modelos: list, loader_train, loader_test,
                      loader_train_aug, dispositivo: str,
-                     max_epocas: int) -> list:
+                     max_epocas: int, evento_parada=None) -> list:
     """
     Avanza todos los modelos ACTIVOS del enjambre exactamente una época
     (entrenamiento secuencial; la estrategia de paralelismo se decide en §3.5) y
@@ -485,6 +497,10 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
     """
     metricas_epoca = []
     for modelo_dict in modelos:
+        # No arrancar un modelo nuevo si ya hay parada pedida (D19).
+        if evento_parada is not None and evento_parada.is_set():
+            break
+
         if modelo_dict["estado"] != "activo":
             continue
 
@@ -494,7 +510,8 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
 
         try:
             metricas = paso_modelo(modelo_dict, loader, loader_test,
-                                   dispositivo)
+                                   dispositivo,
+                                   evento_parada=evento_parada)
         except RuntimeError as e:
             if "out of memory" in str(e).lower():
                 modelo_dict["estado"] = "divergente"
@@ -505,6 +522,14 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
                     torch.cuda.empty_cache()
                 continue
             raise
+
+        # Época abortada (D19): ni se anexa ni pasa por los criterios de
+        # §3.4. break y no continue: con parada pedida no tiene sentido
+        # arrancar los modelos restantes, y verificar_convergencia tiene
+        # efecto secundario sobre contador_conv, que evaluaría contra la
+        # época ANTERIOR.
+        if metricas is None:
+            break
 
         metricas_epoca.append(metricas)
 
