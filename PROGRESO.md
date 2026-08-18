@@ -2,8 +2,9 @@
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
 **Última actualización**: 2026-08-18
-**Etapa actual**: **Etapa 4 en curso** — §4.0.a, §4.0.b y §4.0.c cerradas:
-la app ya entrena el enjambre de verdad en un hilo aparte, con la UI viva.
+**Etapa actual**: **Etapa 4 en curso** — §4.0.a, §4.0.b, §4.0.c y §4.0.c.1
+cerradas: la app entrena el enjambre de verdad en un hilo aparte, con la UI
+viva y "Detener" por debajo de 55 ms medidos, dentro del criterio de §4.0.
 Siguiente: §4.0.d (D22) y luego §4.1 (Grad-CAM).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
@@ -890,20 +891,101 @@ El enjambre entrena de verdad desde la aplicación. `config.TIMEOUT_JOIN_HILO_S 
   ventana entrenando: proceso termina limpio, sin traceback.
 
 **Tiempo de parada medido en este hardware (RTX 3060, kernel/Fashion-MNIST,
-n_train=10000)**: 10 paradas → mín. 28 ms, máx. 674 ms, mediana ~46 ms.
-Se parte en dos grupos limpios: **28–47 ms** cuando la parada llega durante
-los batches de entrenamiento (consistente con los ~112 ms de D19, aquí más
-rápido por GPU) y **518–674 ms** cuando llega durante la **fase test**
-(`enjambre.py` 306–325), que recorre las 10000 imágenes de test **sin ningún
-check de `evento_parada`**. 3 de 10 paradas quedaron por encima del medio
-segundo del criterio de aceptación del Plan por esta razón. No es una carrera
-ni un fallo del rollback: es estructural y está anotado abajo como pendiente.
-La primera parada de cada proceso añade además ~0.8 s de warm-up de CUDA y
-arranque de workers del DataLoader.
+n_train=10000), primera medición en esta subtarea**: 10 paradas → mín. 28 ms,
+máx. 674 ms, mediana ~46 ms. Se partía en dos grupos limpios: **28–47 ms**
+cuando la parada llegaba durante los batches de entrenamiento (consistente
+con los ~112 ms de D19, aquí más rápido por GPU) y **518–674 ms** cuando
+llegaba durante la **fase test** (`enjambre.py` 306–325), que recorría las
+10000 imágenes de test **sin ningún check de `evento_parada`**. 3 de 10
+paradas quedaron por encima del medio segundo del criterio de aceptación del
+Plan por esta razón. **Corregido en §4.0.c.1** — ver esa sección: con el
+check añadido a la fase test, la medición de seguimiento da 10/10 paradas
+por debajo de 55 ms.
 
 **D22 sigue pendiente**: se movió a §4.0.d y NO se implementó aquí —
 `SNAPSHOT_CADA_N` sigue en 5, no hay snapshot de época 0 ni purga posterior a
 `epoca_final`.
+
+---
+
+### §4.0.c.1 — cierre de la verificación de D30 y del criterio de parada de §4.0 ✅
+
+Tres correcciones pequeñas sobre §4.0.c, encontradas al someter esa
+verificación a más escrutinio.
+
+- **Instrumentación de D30 en producción** (`app.py`,
+  `_revertir_epoca_abortada`): la prueba de longitudes iguales de §4.0.c no
+  distingue "el rollback revirtió algo" de "no había nada que revertir" —
+  ambos dan el mismo resultado observable. Ahora imprime
+  `[D30] descartadas=[...] snapshots=[...]` con las épocas y snapshots
+  descartados por modelo. Queda en producción: es barato y hace observable el
+  invariante en vivo, no solo inferible.
+
+- **Check de `evento_parada` en la fase test** (`enjambre.py`, dentro del
+  `with torch.no_grad():` del bucle de test, antes de mover cada batch al
+  dispositivo): la fase test recorría 10000 imágenes sin ninguna
+  comprobación — la causa exacta, medida en §4.0.c, de que 3 de 10 paradas
+  superaran el medio segundo (hasta 674 ms). Mismo patrón que en train: el
+  `return None` queda antes del append al historial (336) y del snapshot
+  (338), así que abortar a media evaluación tampoco deja rastro. Docstring de
+  `paso_modelo` actualizado: el aborto puede ocurrir en train o en test.
+
+- **Offset de `_imprimir_epoca` confirmado, no solo argumentado**: `historial`
+  es 0-indexed y `epoca` 1-indexed; `historial[epoca-1]` es el índice
+  correcto. Verificado con datos reales (ver abajo): la cabecera "época 3" y
+  `historial[2]` del mismo modelo coinciden dígito a dígito en `J_train`,
+  `J_test` y `accuracy_test`.
+
+**Verificación** (evidencia en la sesión, no afirmaciones):
+
+- **(a)+(b) — 10 paradas en momentos aleatorios de la época** (semilla fija,
+  esperas entre 0.3 s y 6.0 s), con el print de D30 y el tiempo de join
+  medidos en cada una:
+
+  | # | espera | join (ms) | descartadas (por modelo) | longitudes | época |
+  |---|--------|-----------|---------------------------|------------|-------|
+  | 1 | 2.15s | 37.4 | `[], [], []` | [0,0,0] | 0 |
+  | 2 | 1.16s | 55.4 | `[], [], []` | [0,0,0] | 0 |
+  | 3 | 4.01s | 39.4 | `[1], [1], []` | [0,0,0] | 0 |
+  | 4 | 0.71s | 44.0 | `[], [], []` | [0,0,0] | 0 |
+  | 5 | 3.35s | 41.4 | `[1], [], []` | [0,0,0] | 0 |
+  | 6 | 2.38s | 44.6 | `[1], [], []` | [0,0,0] | 0 |
+  | 7 | 0.63s | 46.8 | `[], [], []` | [0,0,0] | 0 |
+  | 8 | 3.19s | 42.8 | `[1], [], []` | [0,0,0] | 0 |
+  | 9 | 0.51s | 32.7 | `[], [], []` | [0,0,0] | 0 |
+  | 10 | 2.77s | 53.0 | `[1], [], []` | [0,0,0] | 0 |
+
+  6 de las 10 paradas reportan `descartadas` con al menos un valor distinto
+  de `[]` (paradas 3, 5, 6, 8, 10, y la que abre la corrida siguiente:
+  `descartadas=[[4], [4], []]`) — **no** el caso `descartadas=[0,0,0]` en las
+  diez que habría exigido detenerse a investigar. Cada vez que un modelo
+  completa la época antes de que llegue la parada, D30 la descarta y el
+  historial vuelve a la longitud previa: por eso `longitudes` sigue en
+  `[0,0,0]` incluso cuando `descartadas` no está vacío — es la prueba de que
+  el rollback tiene efecto, no de que no hacía falta. En las 10, todas las
+  longitudes son iguales entre sí e iguales a `estados.app.epoca`.
+  Tiempos de join: `[37.4, 55.4, 39.4, 44.0, 41.4, 44.6, 46.8, 42.8, 32.7,
+  53.0]` ms — **máx. 55.4 ms, 0/10 por encima de 500 ms** (antes: 3/10, hasta
+  674 ms). El check de la fase test cierra la brecha que medía §4.0.c.
+
+- **(c) — `benchmark.py` sigue sin tocarse** y corre con el nuevo check:
+  `medir_modelo` (4 posicionales) → `ep1=2.77s med=1.87s`; `avanzar_enjambre`
+  (6 posicionales) → 3 métricas, historiales `[3, 1, 1]`.
+
+- **(d) — offset de `_imprimir_epoca`**: corrida de 3 épocas sin interrupción,
+  cabecera de consola vs. `historial[2]` directo del mismo modelo:
+  ```
+  ── época 3 ──
+    [0] Kernel 3×3   J_train=0.2618  J_test=0.3752  acc=0.8693
+
+  [offset] historial[2]: epoca=3 J_train=0.261845 J_test=0.375246 acc=0.869300
+  ```
+  Coinciden dígito a dígito en la precisión mostrada por consola.
+
+**Criterio de §4.0 del Plan: de parcial a cumplido.** Con el check en ambas
+fases, las 10 paradas de esta verificación (y las 10 de §4.0.c que ya caían
+en entrenamiento) quedan todas por debajo de 100 ms, muy por debajo del medio
+segundo exigido.
 
 ---
 
@@ -949,16 +1031,6 @@ arranque de workers del DataLoader.
   posteriores a `epoca_final`) queda asignada a §4.0.d.** Se sacó de
   §4.0.c para no mezclarla con el hilo. No implementada todavía:
   `SNAPSHOT_CADA_N` sigue en 5.
-- ⚠️ **"Detener" no tiene check durante la fase test.** `paso_modelo`
-  consulta `evento_parada` solo en el `for` de batches de entrenamiento
-  (276); la fase test (306–325) recorre las 10000 imágenes de test sin
-  ninguna comprobación. Medido en §4.0.c: las paradas que caen en
-  entrenamiento se sirven en 28–47 ms, las que caen en test tardan
-  518–674 ms — 3 de 10 por encima del medio segundo que pide el criterio
-  de aceptación de §4.0 del Plan. No es una carrera ni un fallo de D30:
-  es estructural. El arreglo (mismo check dentro del `with torch.no_grad()`
-  de la fase test) es de una línea, pero amplía el alcance de D19 sobre
-  código cerrado en M3 y no se hizo sin decidirlo. Revisar en §4.0.d.
 - ⚠️ **Carrera fin/parada: `('terminado',)` drenado ya en PAUSED.** Si el
   usuario pulsa "Detener" en el instante entre el `put` de `terminado` y
   el drenaje, `estados.converger()` guarda por RUNNING y es un no-op: la

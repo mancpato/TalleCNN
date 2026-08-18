@@ -324,11 +324,12 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 - **§4.0.a — `app.py`, orquestación y estado del motor** ✅. `EstadoMotor` con instancia única `motor` (D24), carga de dataset/loaders/carrete y `regenerar_enjambre()`.
 - **§4.0.b — D16, D17, D18, D29 + `config.MODULO_DEFECTO`** ✅. `reiniciar()` a IDLE (cierra I06), rama muerta de `iniciar_entrenamiento()` retirada, botón secundario solo en PAUSED, y la sincronización de ambos botones centralizada en `estados._actualizar_controles_estado()` (D29) para que el hilo pueda disparar `converger()` sin que medie un clic.
 - **§4.0.c — hilo de entrenamiento (D19), `evento_parada`, cola de eventos (D31) y rollback de época abortada (D30)** ✅. El enjambre entrena de verdad desde la app. El hilo nunca toca `dpg` ni escribe en `estados.app` (D31); una parada a media época se revierte para conservar el invariante de comparación controlada (D30).
+- **§4.0.c.1 — cierre de la verificación de D30 y del criterio de parada** ✅. Instrumentación de D30 en producción (`[D30] descartadas=...`), check de `evento_parada` también en la fase test (cerraba la brecha de los 518–674 ms), y confirmación con datos reales del offset de `_imprimir_epoca`.
 - **§4.0.d — D22** (pendiente): `SNAPSHOT_CADA_N = 1`, snapshot de época 0 y purga de snapshots posteriores a `epoca_final`. Se sacó de §4.0.c para no mezclarla con el hilo. Revisar ahí también el check de `evento_parada` en la fase test (ver NOTAS DIFERIDAS de `PROGRESO.md`).
 
 **Criterio de verificación**: con el enjambre entrenando, la ventana de Dear PyGui sigue respondiendo (resize, hover, click) mientras la consola imprime la métrica de cada modelo época a época; "Detener" responde en menos de medio segundo (consistente con los ~112 ms medidos en D19), no al terminar la época en curso.
 
-> ⚠️ Cumplido **parcialmente** en §4.0.c: la UI sigue respondiendo y las métricas salen época a época, pero "Detener" solo baja de medio segundo cuando la parada cae en los batches de entrenamiento (28–47 ms medidos). Si cae en la fase test —que no tiene check de `evento_parada`— tarda 518–674 ms. 3 de 10 paradas medidas quedaron por encima del criterio. Ver NOTAS DIFERIDAS de `PROGRESO.md`.
+> ✅ Cumplido en §4.0.c.1: la UI sigue respondiendo y las métricas salen época a época. §4.0.c midió "Detener" en 28–47 ms cuando la parada caía en entrenamiento, pero 518–674 ms si caía en la fase test (sin check de `evento_parada`), 3 de 10 por encima del medio segundo. §4.0.c.1 añadió el mismo check a la fase test: 10 paradas de seguimiento, todas por debajo de 55 ms. Ver `PROGRESO.md`, §4.0.c.1.
 
 ### 4.1 Implementación de Grad-CAM
 

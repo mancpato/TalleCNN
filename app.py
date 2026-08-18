@@ -194,15 +194,26 @@ def _revertir_epoca_abortada(previo):
     Coste aceptado: se tira una medición ya calculada y los pesos quedan un
     paso adelantados respecto al historial, misma clase de coste que D19. A
     cambio se conserva la comparación controlada de §5.2/D23."""
+    descartadas_por_modelo = []
     for modelo_dict, p in zip(motor.modelos, previo):
+        descartadas = [h["epoca"] for h in modelo_dict["historial"][p["n"]:]]
         del modelo_dict["historial"][p["n"]:]
         # snapshots es un dict indexado por época 1-indexed (enjambre.py:340)
-        for e in [k for k in modelo_dict["snapshots"] if k > p["n"]]:
+        snapshots_borrados = [k for k in modelo_dict["snapshots"] if k > p["n"]]
+        for e in snapshots_borrados:
             del modelo_dict["snapshots"][e]
         modelo_dict["contador_conv"] = p["contador_conv"]
         modelo_dict["estado"]        = p["estado"]
         modelo_dict["motivo"]        = p["motivo"]
         modelo_dict["epoca_final"]   = p["epoca_final"]
+        descartadas_por_modelo.append((modelo_dict["id"], descartadas,
+                                       snapshots_borrados))
+
+    # Instrumentación en producción (§4.0.c.1): barata y hace observable el
+    # invariante de D30 en vivo, no solo inferible por longitudes iguales —
+    # una parada que no revierte nada también da longitudes iguales.
+    print(f"[D30] descartadas={[d for _, d, _ in descartadas_por_modelo]} "
+          f"snapshots={[s for _, _, s in descartadas_por_modelo]}")
 
 
 def arrancar_hilo() -> bool:

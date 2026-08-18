@@ -257,10 +257,12 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     terminación: eso es §3.4.
 
     Si se pasa `evento_parada` (threading.Event) y está activo al inicio de un
-    batch, la época se ABORTA y se devuelve None (D19). El aborto ocurre antes
-    del append al historial y antes del snapshot: una época abortada no deja
-    rastro en el modelo. Los pesos quedan a medio camino y al continuar esa
-    época se reinicia — coste documentado y aceptado.
+    batch de TRAIN o de TEST, la época se ABORTA y se devuelve None (D19,
+    ampliado en §4.0.c.1: el check original solo cubría train). El aborto
+    ocurre antes del append al historial y antes del snapshot en ambos casos:
+    una época abortada no deja rastro en el modelo. Los pesos quedan a medio
+    camino y al continuar esa época se reinicia — coste documentado y
+    aceptado.
     """
     red = modelo_dict["red"]               # ya en dispositivo
     optimizador = modelo_dict["optimizador"]
@@ -323,6 +325,12 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
 
     with torch.no_grad():
         for imgs_t, etiquetas_t in loader_test:
+            # D19/§4.0.c.1: mismo check que en train. El append al historial
+            # (336) y el snapshot (338) van después, así que abortar a media
+            # evaluación tampoco deja rastro.
+            if evento_parada is not None and evento_parada.is_set():
+                return None
+
             imgs_t = imgs_t.to(dispositivo)
             etiquetas_t = etiquetas_t.to(dispositivo)
             logits_t, _ = red(imgs_t)      # _ descarta reconstruccion en test
