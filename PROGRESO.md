@@ -1,11 +1,12 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-08-18
-**Etapa actual**: **Etapa 4 en curso** — §4.0.a, §4.0.b, §4.0.c y §4.0.c.1
-cerradas: la app entrena el enjambre de verdad en un hilo aparte, con la UI
-viva y "Detener" por debajo de 55 ms medidos, dentro del criterio de §4.0.
-Siguiente: §4.0.d (D22) y luego §4.1 (Grad-CAM).
+**Última actualización**: 2026-08-20
+**Etapa actual**: **§4.0 completa** — §4.0.a, §4.0.b, §4.0.c, §4.0.c.1 y
+§4.0.d cerradas: la app entrena el enjambre de verdad en un hilo aparte, con
+la UI viva, "Detener" por debajo de 55 ms medidos, y snapshot navegable de
+toda época (incluida la 0) con purga correcta al terminar cada modelo.
+Siguiente: §4.1 (Grad-CAM).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
 funcionales, con el costo real medido (`benchmark_reporte.md`), la
@@ -14,8 +15,8 @@ intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
 y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
 (`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
 OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
-Pendiente: §4.0.d (D22) y §4.1–§4.6 (Grad-CAM, feature maps, Panel 1).
-Ninguna visualización todavía: §4.0.c termina con métricas por consola.
+Pendiente: §4.1–§4.6 (Grad-CAM, feature maps, Panel 1).
+Ninguna visualización todavía: §4.0 termina con métricas por consola.
 
 ---
 
@@ -902,9 +903,8 @@ Plan por esta razón. **Corregido en §4.0.c.1** — ver esa sección: con el
 check añadido a la fase test, la medición de seguimiento da 10/10 paradas
 por debajo de 55 ms.
 
-**D22 sigue pendiente**: se movió a §4.0.d y NO se implementó aquí —
-`SNAPSHOT_CADA_N` sigue en 5, no hay snapshot de época 0 ni purga posterior a
-`epoca_final`.
+**D22 se implementó en §4.0.d** (ver esa sección): `SNAPSHOT_CADA_N = 1`,
+snapshot de época 0 y purga posterior a `epoca_final`.
 
 ---
 
@@ -989,6 +989,84 @@ segundo exigido.
 
 ---
 
+### §4.0.d — D22 (`SNAPSHOT_CADA_N=1`, snapshot de época 0, purga posterior a `epoca_final`) y D32 (purga del snapshot NaN del divergente) ✅
+
+Última subtarea de §4.0. Sin UI, sin visualización, sin slider — eso es §4.5.
+
+- **`config.py`**: `SNAPSHOT_CADA_N` 5 → 1. Se guarda snapshot en todas las
+  épocas, incluida la 0.
+
+- **`enjambre.py` — snapshot de época 0 en `_crear_modelo`**, no en
+  `app.regenerar_enjambre()`: la red ya está construida e inicializada justo
+  después de `red = TalleCNN(arquitectura).to(dispositivo)`, antes de
+  cualquier paso de optimización. Va ahí para que sea cierto por **todos**
+  los caminos, incluido `benchmark.py` — D16 exige que tras "Reiniciar" los
+  Grad-CAM de época 0 se puedan mostrar sin haber entrenado nada.
+
+- **D32 (nueva) — la purga distingue divergencia real de OOM.**
+  `paso_modelo` guarda el snapshot de la época **antes** de que
+  `avanzar_enjambre` evalúe la divergencia de esa misma época (§7.5 de la
+  spec ya lo documentaba). Un modelo que diverge por `nan`/`explosion` en la
+  época `t` deja `snapshots[t]` con pesos `NaN`: la purga corta en
+  `epoca_final` **inclusive** para esos dos motivos. Para convergencia,
+  límite de épocas y `sin_memoria` (OOM), `epoca_final` es una época sana y
+  se conserva: corte en `epoca_final + 1`.
+  El caso `sin_memoria` es la razón de que la distinción sea por *motivo* y
+  no por `estado == "divergente"`: el OOM aborta `paso_modelo` a media
+  época, ANTES del append al historial y del snapshot — la época que falló
+  nunca se anexó ni se snapshoteó, así que `epoca_final = len(historial)`
+  apunta a la última época sana, ya snapshoteada en una pasada anterior.
+  Tratarla como las otras dos purgaría el único snapshot navegable que le
+  queda a ese modelo, dejándolo sin ninguna época inspeccionable — un caso
+  límite (OOM en la primera época, `epoca_final=0`) que además habría
+  intentado purgar el snapshot de época 0, violando D16.
+  Implementado como `_purgar_snapshots_posteriores(modelo_dict)`, llamado en
+  los 4 puntos de `avanzar_enjambre` donde un modelo pasa a estado terminal
+  (OOM, divergencia, convergencia, límite), justo después de asignar
+  `epoca_final`.
+  El snapshot de época 0 nunca se purga: con claves ≥ 1 en toda terminación
+  real (incluida `sin_memoria` en la primera época, donde `epoca_final=0` y
+  el corte es `0+1=1`), `k >= corte` no lo alcanza.
+
+**Verificación** (evidencia en la sesión, no afirmaciones):
+- Modelo entrenado 8 épocas sin terminar: `sorted(snapshots.keys()) ==
+  [0,1,2,3,4,5,6,7,8]`, 9 claves.
+- Época 0 no es un alias: forward de `snapshots[0]` vs. `snapshots[3]` sobre
+  la misma imagen → `max|diff| = 4.14` (difieren).
+- Convergencia forzada en la época `t`: `estado=convergido epoca_final=t`,
+  `max(snapshots.keys()) == t`, `t` presente.
+- **Divergencia NaN forzada en la época `t` (D32)**, con corrupción real de
+  los pesos replicando el orden exacto de `paso_modelo` (snapshot antes de
+  detectar): `estado=divergente motivo=nan`, `t` purgado —
+  `max(snapshots.keys()) == t-1`, `0` sigue presente, y
+  `torch.isfinite(...).all()` es `True` sobre **todos** los tensores
+  supervivientes.
+- **OOM en la primera época** (caso límite señalado en revisión, no
+  contemplado por la primera redacción de esta subtarea): `epoca_final=0`,
+  `snapshots == {0: ...}` — el snapshot de época 0 sobrevive porque
+  `motivo="sin_memoria"` queda fuera del corte agresivo. Sin la exclusión
+  por motivo, este caso habría dejado al modelo sin ningún snapshot
+  navegable, un fallo silencioso del mismo tipo que la nota de OOM-solo-en-CUDA
+  de NOTAS DIFERIDAS.
+- **Compatibilidad con D30**: hilo real vía `app.py`, parada forzada tras
+  completar 1 de 3 modelos en la época 4 → `[D30] descartadas=[[4], [], []]
+  snapshots=[[4], [], []]` — exactamente un snapshot descartado por modelo
+  que completó la época abortada. Longitudes iguales entre sí e iguales a
+  `estados.app.epoca` tras el rollback; snapshot de época 0 intacto en los
+  tres modelos.
+- **Memoria real** (no solo estimación): 3 modelos del módulo Kernel × 10
+  épocas → **6.803 MB**. Contraste con la estimación de la spec (§7.5: 8
+  modelos × 30 épocas × A5/1.03 MB ≈ 247 MB) — consistente, Kernel usa
+  arquitecturas más chicas que A5.
+- `benchmark.py --fases 6` corre sin tocarlo: `[6.2] snapshot=1.03 MB total
+  4mod×50snap=0.202 GB`, con `n_snap = 50 // SNAPSHOT_CADA_N = 50` (antes 10)
+  — confirma que la aritmética de §6.2 sigue la constante sin cambios de
+  código en `benchmark.py`.
+
+Con esto, §4.0 (a, b, c, c.1, d) queda completo. Sigue §4.1 (Grad-CAM).
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -1012,11 +1090,6 @@ segundo exigido.
   slider real es 10–1000 con default único. A 1000 épocas el peor caso de
   EMNIST/filtros en CPU son ~954 min. El "default según dataset" es una
   decisión de diseño no tomada. Resolver en Etapa 5, no ahora.
-- ⚠️ **Snapshots posteriores a la divergencia**: si un modelo diverge en
-  una época múltiplo de `SNAPSHOT_CADA_N`, `paso_modelo` ya guardó el
-  `state_dict` con pesos NaN antes de que §3.4 lo marque divergente. El
-  slider temporal de Etapa 4 no debe ofrecer épocas posteriores a
-  `epoca_final`.
 - ⚠️ **[Etapa 6, portabilidad] El manejo de OOM está verificado SOLO en
   CUDA.** La guarda de `avanzar_enjambre` busca la cadena "out of memory"
   en `str(e)`, y en CPU el asignador de PyTorch (`DefaultCPUAllocator`)
@@ -1027,10 +1100,6 @@ segundo exigido.
   criterio de aceptación del proyecto (§3.5). **NO MEDIDO**: es una
   hipótesis, barata de comprobar forzando un OOM en CPU. Objetivo real:
   Victus con 16 GB.
-- ⚠️ **D22 (`SNAPSHOT_CADA_N=1`, snapshot de época 0, purga de snapshots
-  posteriores a `epoca_final`) queda asignada a §4.0.d.** Se sacó de
-  §4.0.c para no mezclarla con el hilo. No implementada todavía:
-  `SNAPSHOT_CADA_N` sigue en 5.
 - ⚠️ **Carrera fin/parada: `('terminado',)` drenado ya en PAUSED.** Si el
   usuario pulsa "Detener" en el instante entre el `put` de `terminado` y
   el drenaje, `estados.converger()` guarda por RUNNING y es un no-op: la

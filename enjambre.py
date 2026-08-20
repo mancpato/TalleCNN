@@ -40,6 +40,10 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
     red = TalleCNN(arquitectura).to(dispositivo)
     optimizador = optim.Adam(red.parameters(), lr=LR, betas=BETAS, eps=EPS,
                              weight_decay=WEIGHT_DECAY)
+    # D16/D22: snapshot de época 0 aquí (no en app.py) para que sea cierto por
+    # todos los caminos, incluido benchmark.py — tras "Reiniciar" los Grad-CAM
+    # de época 0 deben poder mostrarse sin haber entrenado nada.
+    snapshot_epoca_0 = {k: v.cpu().clone() for k, v in red.state_dict().items()}
     return {
         "id": id_modelo,
         "etiqueta": etiqueta,
@@ -54,7 +58,7 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
         "motivo": None,
         "contador_conv": 0,
         "n_params": contar_parametros(red),
-        "snapshots": {},
+        "snapshots": {0: snapshot_epoca_0},
         "grad_cam_actual": None,
         "grad_cam_epoca": 0,
         "feature_maps_conv1": None,
@@ -483,6 +487,24 @@ def enjambre_terminado(modelos: list) -> bool:
     return all(m["estado"] != "activo" for m in modelos)
 
 
+def _purgar_snapshots_posteriores(modelo_dict):
+    """D22 + D32: al terminar un modelo, purga los snapshots que el slider
+    temporal no debe ofrecer. Para convergencia y límite, epoca_final es una
+    época sana y se conserva (corte = epoca_final + 1). Para divergencia por
+    NaN/explosión, paso_modelo ya guardó snapshots[epoca_final] con pesos NaN
+    ANTES de que se evaluara la divergencia de esa misma época (corte =
+    epoca_final, lo purga también a él). sin_memoria queda fuera de este
+    último caso: el OOM aborta paso_modelo antes del append y del snapshot,
+    así que epoca_final apunta a la última época sana ya snapshotada en una
+    pasada anterior — purgarla borraría el único snapshot navegable restante.
+    """
+    corte = modelo_dict["epoca_final"]
+    if modelo_dict["motivo"] not in ("nan", "explosion"):
+        corte += 1
+    for k in [k for k in modelo_dict["snapshots"] if k >= corte]:
+        del modelo_dict["snapshots"][k]
+
+
 def avanzar_enjambre(modelos: list, loader_train, loader_test,
                      loader_train_aug, dispositivo: str,
                      max_epocas: int, evento_parada=None) -> list:
@@ -526,6 +548,7 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
                 modelo_dict["motivo"] = "sin_memoria"
                 # La época no llegó a anexarse: epoca_final es la anterior.
                 modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+                _purgar_snapshots_posteriores(modelo_dict)
                 if dispositivo == "cuda":
                     torch.cuda.empty_cache()
                 continue
@@ -548,16 +571,19 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
             modelo_dict["estado"] = "divergente"
             modelo_dict["motivo"] = motivo_div
             modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            _purgar_snapshots_posteriores(modelo_dict)
             continue
 
         if verificar_convergencia(modelo_dict):
             modelo_dict["estado"] = "convergido"
             modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            _purgar_snapshots_posteriores(modelo_dict)
             continue
 
         if verificar_limite(modelo_dict, max_epocas):
             modelo_dict["estado"] = "no_convergido"
             modelo_dict["epoca_final"] = len(modelo_dict["historial"])
+            _purgar_snapshots_posteriores(modelo_dict)
             continue
 
     return metricas_epoca

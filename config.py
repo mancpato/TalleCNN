@@ -162,7 +162,10 @@ BATCH_SIZE_DEFECTO = 64
 # batches por época es lo que sube J0, justo donde vive el criterio de
 # divergencia absoluto.
 LAMBDA_AE          = 0.5    # peso de L_rec en L_total = L_clf + λ·L_rec
-SNAPSHOT_CADA_N    = 5      # guardar state_dict cada N épocas (rango §3.6: 1–10)
+SNAPSHOT_CADA_N    = 1      # guardar state_dict cada N épocas (rango §3.6: 1–10)
+# D22: snapshot en TODAS las épocas (incluida la 0). Con purga posterior a
+# epoca_final, peor caso 8 modelos × 31 snapshots (0..30) × 1.03 MB ≈ 255 MB —
+# holgado en la 3060 de 12 GB; a vigilar en el Victus (16 GB de RAM).
 
 # RATIFICADO como decisión de operación de cierre de Milestone 3: la
 # convergencia necesita ≥10 épocas por construcción y el Test 1b (§3.4)
