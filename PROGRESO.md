@@ -10,13 +10,13 @@ pruebas discriminantes, sin UI todavía. Cerrado eso, se hizo una
 **auditoría general de conjunto** de la cadena completa (ver su entrada más
 abajo): D21, D26, D30 y D33 verificados sin hallazgos contra disco; D35
 anotada en spec §7.2 y numeración D33→D34 corregida.
-**Siguiente NO es §4.1.b directamente**: la auditoría identificó trabajo de
-código bloqueante antes — **propagar `mu`/`sigma` al motor y crear
-`datos.desnormalizar`** (`preparar_loaders` recibe mu/sigma, los usa solo
-para el transform de aug y no los devuelve; `EstadoMotor` no los guarda).
-El carrete conserva tensores ya normalizados y el fondo del PNG de §4.1.b
-necesita píxeles crudos en [0,1]. Con eso desbloqueado, §4.1.b (inspección
-visual de heatmaps a PNG).
+**Desbloqueo mu/sigma: HECHO y verificado.** La auditoría lo identificó
+como trabajo de código bloqueante previo a §4.1.b, y ya está aplicado:
+`mu`/`sigma` viven en `EstadoMotor` y existe `datos.desnormalizar`. El
+porqué, en una línea: el carrete guarda tensores ya normalizados y el fondo
+del PNG de §4.1.b necesita píxeles crudos en [0,1].
+**Siguiente**: §4.1.b (inspección visual de heatmaps a PNG, sin Dear PyGui
+todavía).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
 funcionales, con el costo real medido (`benchmark_reporte.md`), la
@@ -25,8 +25,7 @@ intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
 y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
 (`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
 OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
-Pendiente: desbloqueo mu/sigma, luego §4.1.b–§4.6 (inspección visual, hilo
-asíncrono, Panel 1).
+Pendiente: §4.1.b–§4.6 (inspección visual, hilo asíncrono, Panel 1).
 Ninguna UI de visualización todavía: `gradcam.py` corre por consola.
 
 ---
@@ -1288,6 +1287,12 @@ completo tiene el detalle y la evidencia de cada uno):
   disponible sin recalcular: `datos.obtener_normalizacion`, que para los
   cuatro datasets resuelve por `NORM_HARDCODED` o por el caché sin tocar
   `dataset_train`.
+  **→ ✅ RESUELTO en el commit siguiente** (el hallazgo se conserva tal como
+  la auditoría lo encontró). La solución no fue la vía que este bullet
+  proponía: en vez de llamar a `obtener_normalizacion`, se capturan mu/sigma
+  del retorno de `obtener_dataset` que `cargar_dataset` **ya llamaba y
+  descartaba** (`app.py:65`), sin añadir ninguna llamada. La firma de la
+  función nueva es `desnormalizar(tensor, mu, sigma)`.
 - **Bloquean §4.2**: `feature_maps_conv1`/`conv2` fijos en
   `enjambre.py:64-65`, que además contradicen D26 **también en spec §14**
   (los dos campos del bloque de estructura de datos — el informe de auditoría
@@ -1314,6 +1319,89 @@ completo tiene el detalle y la evidencia de cada uno):
   default en `:226` y `:293`, superado por D22; y el `.clone()` del carrete
   pedido en `datos.py` (`:432`) cuando se hizo en `app.py:89-90`, por razón
   documentada.
+
+---
+
+### Desbloqueo previo a §4.1.b — mu/sigma en el motor y `datos.desnormalizar` ✅
+
+Trabajo de código que la auditoría identificó como bloqueante de §4.1.b: el
+carrete guarda tensores **ya normalizados** (`obtener_dataset` los construye
+con `T.Normalize`) y el fondo del PNG de inspección necesita los píxeles
+crudos en [0,1]. Alcance cerrado a `app.py`, `datos.py` y un arnés nuevo; no
+se tocó `preparar_loaders` (ni su firma ni su retorno) ni ninguno de los
+otros ocho módulos de producción.
+
+- **`app.py` — `EstadoMotor.mu` y `EstadoMotor.sigma`.** Junto a los campos
+  de dataset/loaders, con el comentario de por qué existen.
+- **`app.py` — `cargar_dataset` captura los valores.** La llamada a
+  `datos.obtener_dataset` de `app.py:65` **ya existía** y descartaba su
+  retorno entero; ahora se le toman `mu`/`sigma`. **No se añadió ninguna
+  llamada nueva** y no se usó `obtener_normalizacion` (la vía que proponía
+  el bullet de la auditoría): los valores ya venían en el camino existente.
+  De paso se corrigió la cuenta de construcciones del Dataset del comentario
+  de esa llamada — ver la nota ampliada en NOTAS DIFERIDAS.
+- **`datos.py` — `desnormalizar(tensor, mu, sigma)`.** Deshace `T.Normalize`
+  por canal. Decisiones que quedan en el docstring, no solo aquí:
+  - **Firma con los valores, no con el nombre del dataset.** La nota
+    diferida anticipaba `desnormalizar(tensor, dataset_nombre)`; se
+    descartó para que la función quede pura — sin `config`, sin conocer
+    nombres de datasets y sin depender del caché de normalización.
+  - **`mu`/`sigma` son tuplas de `float`, no tensores** (verificado en el
+    Paso 0: `(0.286,)` para Fashion-MNIST, tres valores para SVHN). El
+    tensor de escalas se construye dentro con el `dtype` y el `device` del
+    tensor de entrada, para no promover a float64 ni cruzar CPU/GPU en
+    silencio.
+  - **Broadcasting por canal con reshape explícito** a `(C,1,1)` o
+    `(1,C,1,1)`, nunca escalar.
+  - **Guarda de longitud, `RuntimeError` y no `assert`** (misma razón que
+    D36: los `assert` desaparecen con `python -O`). Con `C=3` y `mu` de
+    longitud 1, el reshape a `(1,1,1)` broadcastea **sin error** y devuelve
+    una imagen plausible mal normalizada — el fallo silencioso exacto que
+    esta función podía introducir.
+  - **No recorta a [0,1], deliberadamente.** Un clamp enmascararía ese mismo
+    fallo: con un mu/sigma equivocado el resultado se sale del rango, y esa
+    salida *es* la señal. Recortar es del escritor de PNG.
+
+**Arnés**: `experimentos/verificar_desnormalizar.py`, desechable, todo por
+consola. Se ejecuta desde la raíz con
+`PYTHONPATH=. python experimentos/verificar_desnormalizar.py` — sin
+`PYTHONPATH=.` falla con `ModuleNotFoundError: No module named 'config'`, y
+esta vez la invocación está en el docstring del propio arnés en vez de
+descubrirse de nuevo (hallazgo de la auditoría sobre `verificar_gradcam.py`).
+Trabaja sobre tensores **reales** del carrete, tomando el primer elemento
+no-`None` (`generar_carrete` puede dejar `None` en una clase sin
+candidatos), y sobre **dos** datasets: Fashion-MNIST (C=1) y SVHN (C=3).
+Cargas medidas: Fashion-MNIST 0.37 s, SVHN 11.65 s con caché presente.
+
+**Verificación** (números de la corrida, no afirmaciones):
+
+| Prueba | Resultado |
+|---|---|
+| **V1** ida y vuelta (desnormalizar → renormalizar = original) | Fashion-MNIST `1.192e-07`; SVHN `0.000e+00`. Tolerancia `1e-05` |
+| **V2a** mu/sigma equivocado, longitud CORRECTA (la guarda no puede atraparlo) | FM: correcto `1.192e-07` vs roto `6.972e-01` (valores de MNIST). SVHN: correcto `0.000e+00` vs roto `1.831e-01` (canales invertidos) |
+| **V2b** longitud INCORRECTA | `RuntimeError: desnormalizar: el tensor tiene 3 canal(es) pero len(mu)=1 y len(sigma)=1 — deben coincidir con el número de canales, uno por canal.` |
+| **V3** broadcasting por canal vs. escalar (SVHN) | canal 0 `0.0000000000e+00` coincide; canal 1 `8.3496570587e-03` DIFIERE; canal 2 `3.5687386990e-02` DIFIERE — la firma exacta del bug |
+| **V4** rango | FM: normalizado `[-0.810198, +2.022663]` → desnormalizado `[0.000000, 1.000000]`. SVHN: `[-1.140822, +1.003794]` → `[0.211765, 0.670588]` |
+| **V5** formas | `(C,H,W)` y `(1,C,H,W)` preservadas en ambos datasets; 3D y 4D dan contenido idéntico (`max\|diff\|=0.0`) |
+
+Sobre el `0.000e+00` **exacto** de V1 en SVHN: un cero exacto es el tipo de
+resultado que puede significar "la prueba no mide nada". No es el caso —
+V2a, sobre el mismo tensor y la misma ruta de código, da `1.831e-01`, así
+que la comparación sí tiene resolución. El cero es el redondeo de float32
+cayendo justo en la vuelta.
+
+**Observación para §4.1.b — no es deuda, es un diagnóstico hecho por
+adelantado**: la imagen de SVHN del carrete desnormaliza a
+`[0.211765, 0.670588]`, un rango estrecho. La causa está identificada y no
+tiene nada que ver con la normalización: el carrete elige por cercanía al
+centroide de la clase, así que su representante es de **bajo contraste por
+construcción**. El fondo del PNG de SVHN saldrá apagado. Si al inspeccionar
+§4.1.b se ve así, no hay que ir a buscar un bug en `desnormalizar`.
+
+**No-regresión**: `app.arrancar()` completo fuera del arnés →
+`dataset=Fashion-MNIST mu=(0.286,) sigma=(0.353,)`, `train=10000
+test=10000 carrete=10 modelos=3`, y `carrete[0]` normalizado
+`[-0.8102, +2.0227]` → crudo `[0.0000, 1.0000]` por la ruta real de la app.
 
 ---
 
@@ -1480,6 +1568,21 @@ explícito al respecto. Tres elementos:
   por sesión, no por época; irrelevante frente al costo del enjambre.
   No se abre subtarea; limpieza legítima si se toca esa función por
   otra razón.
+  **Ampliación — el total por carga, contado de verdad** (tarea de
+  desbloqueo mu/sigma): lo de arriba describe las **dos** llamadas internas
+  de `obtener_dataset` (`datos.py:111` y `:121`) y es correcto tal cual. El
+  total por carga del motor es mayor, porque `obtener_dataset` se invoca
+  **dos veces**: una en `app.cargar_dataset` (`app.py:65`) y otra dentro de
+  `preparar_loaders` (`datos.py:314`). Son, por tanto, **4 llamadas a
+  `_cargar_torchvision` por carga**, y **5 con el módulo Variantes**, que
+  añade UNA más en la rama de aug (`datos.py:333`) — una, no dos: esa rama
+  construye solo el train aumentado.
+  ⚠️ **El informe de la auditoría posterior a §4.1.a citó "6 en
+  Variantes"**, cifra producida de vista y no contada. Son 5. El conteo
+  quedó verificado por grep al reescribir el comentario de
+  `app.cargar_dataset` en esta tarea, y ese comentario lleva el mismo
+  número que esta nota, a propósito: si vuelven a divergir, uno de los dos
+  se contó mal otra vez.
 - El benchmark de §3.5 proyectó todo el peor caso sobre 50 épocas, pero
   el motor corría con `epocas_max=200` por defecto (`estados.py`). El
   costo real de la app era ~4× el proyectado y el desajuste no se
@@ -1511,11 +1614,23 @@ explícito al respecto. Tres elementos:
   reconstrucción NO está medido. La conclusión de margen holgado (§4.1.a,
   ~4159× en CPU) se apoya en el número fácil de obtener, no en el costo
   real del hilo visual; medirlo en §4.2 antes de darlo por bueno.
-- ⚠️ **§4.1.b necesita `datos.desnormalizar(tensor, dataset_nombre) ->
-  tensor en [0,1]`, que NO existe todavía.** Arranca importando las LUTs
-  viridis/inferno de `visual.py` (ya existe) para el heatmap, pero el
-  carrete guarda tensores ya normalizados (`T.Normalize`, `datos.py:116-121`)
-  y el fondo del PNG de inspección necesita los píxeles crudos en [0,1].
+- ✅ **RESUELTO** — *era*: "§4.1.b necesita `datos.desnormalizar(tensor,
+  dataset_nombre) -> tensor en [0,1]`, que NO existe todavía. Arranca
+  importando las LUTs viridis/inferno de `visual.py` (ya existe) para el
+  heatmap, pero el carrete guarda tensores ya normalizados (`T.Normalize`,
+  `datos.py:116-121`) y el fondo del PNG de inspección necesita los píxeles
+  crudos en [0,1]."
+  **Resuelto en la tarea de desbloqueo mu/sigma** (ver su entrada más
+  arriba). Dos precisiones sobre lo que esta nota anticipaba:
+  - **La firma real es `desnormalizar(tensor, mu, sigma)`**, no
+    `desnormalizar(tensor, dataset_nombre)`. Recibe los valores en vez del
+    nombre del dataset para quedarse pura: sin importar `config`, sin
+    conocer nombres de datasets y sin depender del caché de normalización.
+    Quien llama ya tiene los valores a mano.
+  - **`mu`/`sigma` viven ahora en `EstadoMotor`** (`app.py`), y salen del
+    retorno de `datos.obtener_dataset` que `cargar_dataset` **ya llamaba y
+    descartaba**. No se añadió ninguna llamada nueva, ni se usó
+    `obtener_normalizacion`: los valores ya venían en el camino existente.
 
 ---
 

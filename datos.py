@@ -280,6 +280,73 @@ def generar_carrete(dataset_test, n_clases: int, red_base=None,
     return carrete
 
 
+# ── Desnormalización (§4.1.b) ───────────────────────────────────────────────
+
+def desnormalizar(tensor, mu, sigma):
+    """Deshace T.Normalize: devuelve tensor * sigma + mu, por canal.
+
+    Papel en §4.1.b: el carrete guarda los tensores tal como salen del
+    dataset, es decir YA normalizados (obtener_dataset los construye con
+    T.Normalize, líneas 116-119), así que sus valores no están en [0,1] y
+    tienen negativos. El fondo del PNG de inspección de heatmaps necesita
+    los píxeles crudos; esta función es la vuelta atrás.
+
+    Acepta tensores (C,H,W) y (1,C,H,W), y devuelve la misma forma que
+    recibió. `mu` y `sigma` son secuencias de longitud C — tuplas de float
+    tal como las devuelve obtener_dataset, no tensores. El tensor de escalas
+    se construye aquí con el dtype y el device del tensor de entrada, para
+    no promover a float64 ni cruzar CPU/GPU de forma silenciosa.
+
+    El broadcasting es POR CANAL, con reshape explícito a (C,1,1) o
+    (1,C,1,1). Un escalar aplicado a los tres canales de SVHN produce una
+    imagen plausible con la normalización equivocada — el fallo silencioso
+    que esta función existe para no cometer.
+
+    NO recorta a [0,1] deliberadamente. Un clamp enmascararía exactamente el
+    fallo que esta función puede introducir: con un mu/sigma equivocado el
+    resultado se sale del rango, y esa salida es la señal de que algo está
+    mal. Recortar, si hace falta para escribir un PNG, es responsabilidad
+    del escritor de PNG, que sabe que su destino son enteros de 8 bits.
+
+    La firma difiere de la que anticipaba la nota diferida de PROGRESO
+    (`desnormalizar(tensor, dataset_nombre)`): recibe los valores en vez del
+    nombre del dataset, para quedarse pura — sin tocar config, sin conocer
+    nombres de datasets y sin depender del caché de normalización. Quien
+    llama ya tiene los valores en `motor.mu`/`motor.sigma` (app.py).
+    """
+    if tensor.dim() == 3:
+        canales, forma = tensor.shape[0], (-1, 1, 1)
+    elif tensor.dim() == 4:
+        if tensor.shape[0] != 1:
+            raise RuntimeError(
+                f"desnormalizar: se esperaba batch=1 en un tensor 4D, "
+                f"recibido {tensor.shape[0]}."
+            )
+        canales, forma = tensor.shape[1], (1, -1, 1, 1)
+    else:
+        raise RuntimeError(
+            f"desnormalizar: tensor debe ser (C,H,W) o (1,C,H,W), forma "
+            f"recibida {tuple(tensor.shape)}."
+        )
+
+    # Guarda explícita, no assert: los assert desaparecen con `python -O` y
+    # esta existe justo contra un fallo silencioso (misma razón que D36).
+    # Con C=3 y mu de longitud 1, el reshape a (1,1,1) broadcastea sin error
+    # y devuelve una imagen plausible con la normalización equivocada.
+    if len(mu) != canales or len(sigma) != canales:
+        raise RuntimeError(
+            f"desnormalizar: el tensor tiene {canales} canal(es) pero "
+            f"len(mu)={len(mu)} y len(sigma)={len(sigma)} — deben coincidir "
+            f"con el número de canales, uno por canal."
+        )
+
+    t_mu = torch.as_tensor(mu, dtype=tensor.dtype,
+                           device=tensor.device).reshape(forma)
+    t_sigma = torch.as_tensor(sigma, dtype=tensor.dtype,
+                              device=tensor.device).reshape(forma)
+    return tensor * t_sigma + t_mu
+
+
 # ── Información de datasets (para barra global / notificación §2.4) ────────
 
 def info_dataset(dataset_train, dataset_test) -> str:

@@ -31,6 +31,13 @@ class EstadoMotor:
         self.loader_test = None
         self.loader_train_aug = None
 
+        # Normalización del dataset activo, tal como la devuelve
+        # datos.obtener_dataset (tuplas de float, una entrada por canal).
+        # Necesarias para deshacerla al mostrar imágenes del carrete, que se
+        # guardan ya normalizadas (§4.1.b, datos.desnormalizar).
+        self.mu = None
+        self.sigma = None
+
         self.imagenes_carrete = None
         self.etiquetas_carrete = None
         self.imagen_activa_idx = 0
@@ -53,16 +60,26 @@ cola_eventos = queue.Queue()
 
 
 def cargar_dataset():
-    """Obtiene el dataset activo (estados.app.dataset), prepara los tres
-    loaders y genera el carrete a partir de loader_test.dataset."""
+    """Obtiene el dataset activo (estados.app.dataset), guarda su mu/sigma,
+    prepara los tres loaders y genera el carrete a partir de
+    loader_test.dataset."""
     nombre = estados.app.dataset
     dispositivo = estados.app.dispositivo
 
-    # Único propósito: notificar la descarga (si falta caché) y calentarla
-    # antes de que preparar_loaders la reconstruya. No se guarda el retorno
-    # — la doble construcción del Dataset (~0.056 s, PROGRESO.md) es
-    # conocida y aceptada.
-    datos.obtener_dataset(nombre, notificar_descarga=estados.notificar)
+    # Doble propósito: notificar la descarga (si falta caché) y calentarla
+    # antes de que preparar_loaders la reconstruya, Y capturar mu/sigma —
+    # preparar_loaders los recibe pero no los devuelve, y el carrete guarda
+    # tensores ya normalizados que §4.1.b necesita deshacer.
+    # Los datasets del retorno sí se descartan: los que se usan son los que
+    # construye preparar_loaders. Coste conocido y aceptado: obtener_dataset
+    # llama a _cargar_torchvision dos veces (datos.py:111 y :121) y se la
+    # invoca dos veces por carga (aquí y en datos.py:314), así que son 4
+    # construcciones del Dataset por carga — 5 con el módulo Variantes, que
+    # añade la del loader aumentado (datos.py:333). ~0.056 s cada una.
+    _, _, mu, sigma = datos.obtener_dataset(
+        nombre, notificar_descarga=estados.notificar)
+    motor.mu = mu
+    motor.sigma = sigma
 
     necesita_aug = motor.modulo_activo == "variantes"
     loader_train, loader_train_aug, loader_test = datos.preparar_loaders(
