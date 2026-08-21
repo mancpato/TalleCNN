@@ -2,11 +2,20 @@
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
 **Última actualización**: 2026-08-21
-**Etapa actual**: **§4.0 y §4.1.a completas** — el enjambre entrena de
-verdad en un hilo aparte, con la UI viva, "Detener" por debajo de 55 ms
-medidos, snapshot navegable de toda época con purga correcta, y
+**Etapa actual**: **§4.0 y §4.1.a completas, auditadas** — el enjambre
+entrena de verdad en un hilo aparte, con la UI viva, "Detener" por debajo
+de 55 ms medidos, snapshot navegable de toda época con purga correcta, y
 `gradcam.py` (Grad-CAM D21 + feature maps) verificado en consola con 7
-pruebas discriminantes, sin UI todavía. Siguiente: §4.1.b (inspección
+pruebas discriminantes, sin UI todavía. Cerrado eso, se hizo una
+**auditoría general de conjunto** de la cadena completa (ver su entrada más
+abajo): D21, D26, D30 y D33 verificados sin hallazgos contra disco; D35
+anotada en spec §7.2 y numeración D33→D34 corregida.
+**Siguiente NO es §4.1.b directamente**: la auditoría identificó trabajo de
+código bloqueante antes — **propagar `mu`/`sigma` al motor y crear
+`datos.desnormalizar`** (`preparar_loaders` recibe mu/sigma, los usa solo
+para el transform de aug y no los devuelve; `EstadoMotor` no los guarda).
+El carrete conserva tensores ya normalizados y el fondo del PNG de §4.1.b
+necesita píxeles crudos en [0,1]. Con eso desbloqueado, §4.1.b (inspección
 visual de heatmaps a PNG).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
@@ -16,7 +25,8 @@ intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
 y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
 (`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
 OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
-Pendiente: §4.1.b–§4.6 (inspección visual, hilo asíncrono, Panel 1).
+Pendiente: desbloqueo mu/sigma, luego §4.1.b–§4.6 (inspección visual, hilo
+asíncrono, Panel 1).
 Ninguna UI de visualización todavía: `gradcam.py` corre por consola.
 
 ---
@@ -1215,6 +1225,98 @@ heatmaps a PNG, sin Dear PyGui todavía).
 
 ---
 
+### Auditoría general de conjunto tras el cierre de §4.1.a ✅ (documentación)
+
+Primera auditoría de la cadena completa dataset → enjambre → entrenamiento en
+hilo → snapshots → Grad-CAM/feature maps, hecha antes de abrir §4.1.b. Fue de
+lectura y reporte: las correcciones se aplican una a una después. Esta entrada
+registra las dos que ya aterrizaron en `TalleCNNspec.md`. **Ningún `.py` se
+tocó**, ni en la auditoría ni en esta sesión de documentación.
+
+**Verificado sin hallazgos** (grep contra disco, no prosa — el método que
+cerró I06):
+
+- **D21** — un solo `.backward()` en todo el código de producción
+  (`enjambre.py:308`, dentro de `paso_modelo`, entrenamiento legítimo); cero
+  `register_full_backward_hook` / `register_backward_hook`; `autograd.grad`
+  solo en `gradcam.py:223`.
+- **D26** — cero accesos por índice literal `encoder[...]` en producción.
+- **D30** — `gradcam.py` no toca `historial` ni `snapshots`: cero
+  referencias en código, las 5 apariciones de "snapshot" son prosa de
+  docstring.
+- **D33** — las cuatro correcciones de la pseudocódigo están en el cuerpo de
+  la función, no solo en el comentario: `gradcam.py:228` (broadcasting),
+  `:230-231` (`mode="bilinear"` y `size=x.shape[-2:]`), `:240`
+  (normalización con el mínimo en el denominador), `:223` (`logits[0, c]`
+  escalar).
+- **Texto base intacto** en las 14 secciones anotadas con ⚠️: nadie lo
+  reescribió al insertar la corrección posterior.
+
+**Corrección 1 — D35 anotada en spec §7.2.** Era el hallazgo que bloqueaba
+§4.1.b. El bullet del heatmap (`TalleCNNspec.md:391`) decía "para la clase
+predicha por ese modelo" — argmax por modelo, exactamente lo que D35
+descartó — y **no tenía ninguna anotación**: quien implementara §7.2 leyendo
+la spec habría implementado el argmax. La ⚠️ va **inmediatamente después de
+ese bullet**, no al final de la lista, aunque eso parta la enumeración en
+dos. El criterio es el modo de fallo, no la estética: la regla del patrón no
+es "el bloque `>` va tras un párrafo" sino "va pegado a lo que corrige", y
+una anotación tres bullets más abajo deja un camino real en que el lector se
+detiene antes de llegar — el mismo patrón de I06, información correcta en un
+sitio que nadie miró. El texto base se conserva verbatim bajo la ⚠️
+(verificado: `grep -n "clase predicha por ese modelo"` sigue dando su línea
+original, intacta). La anotación añade además el **contrato para los
+consumidores** de §4.1.b/§4.2/§4.3: la clase objetivo se lee de
+`motor.etiquetas_carrete[motor.imagen_activa_idx]`, nunca de
+`imagen_activa_idx` directamente ni del argmax del modelo — hoy coinciden,
+pero solo por accidente del carrete actual (una imagen por clase, en orden de
+clase) y §4.6 puede romperlo.
+
+**Corrección 2 — D34 estaba anotada con el número de D33.** El bloque de
+anotación pre-pool de §7.3 (entonces `spec:468`, hoy `spec:490` tras la
+Edición 1) abría con "Corregido — D33 (§4.1.a…)" pero su contenido
+—punto de captura pre-pool y dimensiones reales, 28×28 y 14×14 para A3— es
+**D34**. D33 son los cuatro errores de la pseudocódigo, correctamente
+anotados unas líneas antes. Corregido únicamente el número; ni una palabra
+más de ese bloque se tocó.
+
+**Pendiente de la auditoría, fuera del alcance de esta sesión** (el informe
+completo tiene el detalle y la evidencia de cada uno):
+
+- **Bloquean §4.1.b**: `datos.desnormalizar` no existe y `mu`/`sigma` no se
+  propagan al motor — `preparar_loaders` los recibe (`datos.py:314`), los usa
+  solo para el transform de aug (`:331`) y no los devuelve. Vía limpia
+  disponible sin recalcular: `datos.obtener_normalizacion`, que para los
+  cuatro datasets resuelve por `NORM_HARDCODED` o por el caché sin tocar
+  `dataset_train`.
+- **Bloquean §4.2**: `feature_maps_conv1`/`conv2` fijos en
+  `enjambre.py:64-65`, que además contradicen D26 **también en spec §14**
+  (los dos campos del bloque de estructura de datos — el informe de auditoría
+  los citó como `spec:1035-1037`, **cita equivocada**: la ubicación real
+  era `:1062-1063`, hoy `:1084-1085`), donde no hay anotación — corregir el
+  código sin anotar §14 dejaría la spec contradiciéndose a sí misma; el assert de
+  coherencia de D26 ausente de producción; y el costo de reconstruir
+  `TalleCNN` + `load_state_dict` por modelo por época, nunca medido (V6 midió
+  solo `calcular_grad_cam`/`extraer_feature_maps`).
+- **Del arnés de §4.1.a**: V7(c) es **vacua** — medido, `logits[0,c].backward()`
+  deja el decoder con **0 de 4** parámetros con `.grad`, porque `logits` no
+  depende del decoder; la sub-prueba pasaría igual con la implementación que
+  D21 prohíbe. V7(a), (b) y (d) no están afectadas, y V4 ya cubre lo que
+  V7(c) pretendía probar (0/12 vs 12/12). Además, el determinismo del arnés
+  es **posicional**: reproducible entre procesos (dos corridas dieron
+  `cam_max_bruto=0.0004953566240146756` idéntico) pero no intra-proceso
+  (dos `_enjambre_kernel` seguidos tras una sola siembra dan valores
+  distintos), porque V1/V5/V7 llaman a los generadores internos saltándose
+  `generar_enjambre`, la única que siembra. Y el arnés necesita
+  `PYTHONPATH=.` para correr desde la raíz, cosa que no está documentada.
+- **`TalleCNN_Plan.md` quedó explícitamente fuera de alcance** y arrastra tres
+  desajustes: el slider de épocas máximas (`:459`, "10–100, paso 5, default
+  según dataset") sin la ⚠️ que la spec sí tiene; `SNAPSHOT_CADA_N = 5` como
+  default en `:226` y `:293`, superado por D22; y el `.clone()` del carrete
+  pedido en `datos.py` (`:432`) cuando se hizo en `app.py:89-90`, por razón
+  documentada.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -1264,6 +1366,19 @@ heatmaps a PNG, sin Dear PyGui todavía).
   (verificado contra la lista existente); unificar en una
   `MODULOS_VALIDOS` queda pendiente para cuando se toque alguno de esos
   dos archivos.
+- ⚠️ **Nombres de clase inexistentes en el código**: la spec los tabula para
+  los cuatro datasets en la tabla de §7.4 (entonces `spec:503`, hoy `:525`)
+  — Fashion-MNIST: Camiseta, Pantalón, Jersey, Vestido, Abrigo, Sandalia,
+  Camisa, Zapatilla, Bolso, Botín — y §7.2 los exige en pantalla
+  ("Zapatilla 94.2%"), pero
+  `grep -rn "Camiseta\|Zapatilla\|NOMBRES_CLASES" --include=*.py .` → **0
+  líneas**: no existen en ninguna parte del código. `app.py:91` pone
+  `etiquetas_carrete = list(range(n_clases))` — índices, no nombres.
+  **Decisión tomada**: van a `config.py` como dict por dataset, con la misma
+  forma que `ARQUITECTURA_BASE_POR_DATASET` (clave = nombre del dataset,
+  valor = lista de `n_clases` nombres en orden de índice). **Se crean en
+  §4.3, no antes**: §4.1.b vuelca el PNG sin rótulo de clase, así que no los
+  necesita. Bloquea §4.3, no §4.1.b.
 
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 

@@ -389,6 +389,28 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 
 - **Imagen de muestra** (la seleccionada en el carrete), escalada a tamaño de celda.
 - **Mapa Grad-CAM superpuesto**: heatmap semitransparente calculado sobre la última capa Conv del **encoder** del modelo, para la clase predicha por ese modelo. Colormap: `inferno` (oscuro=baja activación, amarillo=alta activación). En modelos con AE activo, la "última capa Conv" es la última del encoder (inmediatamente antes del espacio latente), no la última capa transpuesta del decoder — el gradiente de CrossEntropyLoss solo fluye por la rama de clasificación, no por la rama de reconstrucción.
+
+> ⚠️ **Corregido — D35 (auditoría posterior al cierre de §4.1.a).** "Para
+> la clase predicha por ese modelo" (argmax por modelo) queda descartado.
+> La clase objetivo del Grad-CAM es la **etiqueta verdadera de la imagen
+> del carrete**, la misma para todos los modelos del enjambre. Razón: en
+> época 0 los pesos son aleatorios y cada modelo predice una clase
+> distinta, de modo que las celdas responderían preguntas diferentes
+> sobre la misma imagen — justo donde la comparación controlada tiene que
+> ser exacta.
+>
+> **Contrato para los consumidores (§4.1.b, §4.2, §4.3)**: la clase
+> objetivo se lee de `motor.etiquetas_carrete[motor.imagen_activa_idx]`,
+> nunca de `imagen_activa_idx` directamente ni del argmax del modelo. Hoy
+> `etiquetas_carrete = list(range(n_clases))` (`app.py:91`) hace que ambos
+> coincidan, pero esa identidad es un accidente del carrete actual (una
+> imagen por clase, en orden de clase) y §4.6 puede romperla.
+>
+> Esto **NO** afecta al bullet siguiente: la predicción del modelo
+> (`clase_predicha`, `prob`, ambas devueltas por `ResultadoGradCAM`) se
+> sigue mostrando en la celda. Son dos cosas distintas — la clase que el
+> mapa explica y la clase que el modelo cree — y conviven.
+
 - **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
 - **Borde de color** alrededor de la celda: color propio del modelo en el esquema del módulo (§11). Grosor 3px. Si el modelo está seleccionado: grosor 5px. Si divergente o no-convergido: borde rojo `#E24B4A`.
@@ -465,7 +487,7 @@ Muestra los feature maps de todas las capas Conv del modelo seleccionado, organi
 
 **Sub-paneles "Conv1".."ConvN"** (N = número de bloques Conv del modelo seleccionado, 1 a 3): galería de los feature maps de esa capa Conv después de ReLU. Cada feature map mostrado como miniatura con colormap `viridis`. Dimensiones originales según profundidad y dataset (p. ej. 14×14 → 7×7 para Fashion-MNIST/MNIST/EMNIST con dos niveles de pooling; 16×16 → 8×8 para SVHN). Escalados a ~48×48px para visualización.
 
-> ⚠️ **Corregido — D33 (§4.1.a, auditoría previa a Etapa 4).** Las
+> ⚠️ **Corregido — D34 (§4.1.a, auditoría previa a Etapa 4).** Las
 > dimensiones que cita el párrafo de arriba son POST-pool; las reales son
 > un nivel de pooling MAYORES, porque el punto de captura elegido para
 > `gradcam.py` es la salida del ReLU de cada bloque — que ocurre ANTES
