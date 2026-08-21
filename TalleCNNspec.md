@@ -420,6 +420,29 @@ cam          = F.interpolate(cam, tamaño_entrada)       # upsampling bilinear
 cam          = (cam − cam.min()) / (cam.max() + 1e-8)  # normalización [0,1]
 ```
 
+> ⚠️ **Corregido — D33 (§4.1.a, auditoría previa a Etapa 4).** La
+> pseudocódigo de arriba tiene cuatro errores, verificados e
+> implementados en `gradcam.py` (comentario in situ señalándolos, con
+> arnés de verificación en `experimentos/verificar_gradcam.py`):
+>
+> 1. `cam = (pesos_canal * activaciones).sum(dim=1)` revienta por
+>    broadcasting: `pesos_canal` es `[B,K]` y `activaciones` es
+>    `[B,K,H,W]`, formas incompatibles. Correcto:
+>    `pesos_canal[:, :, None, None] * activaciones`, con
+>    `.sum(dim=1, keepdim=True)` para conservar la entrada 4D que exige
+>    `F.interpolate`.
+> 2. `F.interpolate(cam, tamaño_entrada)` sin `mode` usa el default
+>    `"nearest"`, no bilinear como dice la prosa ("upsampling bilinear").
+>    Correcto: `mode="bilinear", align_corners=False`. Además
+>    `tamaño_entrada` nunca debe ser una constante (28 o 32): sale de
+>    `imagen.shape[-2:]`, porque depende del dataset activo.
+> 3. `(cam − cam.min()) / (cam.max() + 1e-8)` omite restar el mínimo en
+>    el denominador. Correcto:
+>    `(cam − cam.min()) / (cam.max() − cam.min() + EPS_NORM)`.
+> 4. `logit_c = logits[:, c]` es un tensor `[B]`; `torch.autograd.grad`
+>    exige un escalar. Correcto: `logits[0, c]` — el contrato de
+>    `calcular_grad_cam` es una imagen (batch=1) por llamada.
+
 **Interacción**: click en cualquier celda del enjambre → ese modelo pasa a ser el modelo seleccionado → el nivel inferior muestra su galería de feature maps.
 
 **Tooltip de normalización**: cada heatmap se normaliza independientemente a [0,1]. Un tooltip sobre cualquier celda advierte: "El Grad-CAM de cada modelo está normalizado de forma independiente. Los colores indican la distribución relativa de atención dentro de ese modelo, no la magnitud absoluta de sus gradientes. No se puede comparar la intensidad entre modelos."
@@ -441,6 +464,22 @@ Muestra los feature maps de todas las capas Conv del modelo seleccionado, organi
 > posición de cada Conv dentro del `Sequential`.
 
 **Sub-paneles "Conv1".."ConvN"** (N = número de bloques Conv del modelo seleccionado, 1 a 3): galería de los feature maps de esa capa Conv después de ReLU. Cada feature map mostrado como miniatura con colormap `viridis`. Dimensiones originales según profundidad y dataset (p. ej. 14×14 → 7×7 para Fashion-MNIST/MNIST/EMNIST con dos niveles de pooling; 16×16 → 8×8 para SVHN). Escalados a ~48×48px para visualización.
+
+> ⚠️ **Corregido — D33 (§4.1.a, auditoría previa a Etapa 4).** Las
+> dimensiones que cita el párrafo de arriba son POST-pool; las reales son
+> un nivel de pooling MAYORES, porque el punto de captura elegido para
+> `gradcam.py` es la salida del ReLU de cada bloque — que ocurre ANTES
+> del pooling, no después. Medido en V1 (`experimentos/verificar_gradcam.py`),
+> no argumentado: para Fashion-MNIST, A0/A1 capturan a `28×28`, A2/A3 a
+> `14×14`, A4/A5 a `7×7`. Para el modelo Base (A3, dos bloques Conv con
+> pool), la galería real son **28×28 y 14×14**, no 14×14 y 7×7. Es
+> deliberado, no un bug: duplica la resolución de origen de las
+> miniaturas, que de todos modos se muestran a ~48×48px. Efecto
+> colateral a revisar visualmente en §4.1.b antes de que §4.4 se
+> comprometa con una política de normalización: en el módulo Pooling,
+> "Max" y "Avg" capturan a 14×14 pero "sin pool" (stride 2 en la Conv)
+> captura a 7×7 — todas se interpolan a 28×28 para mostrarse, pero la
+> granularidad real de origen difiere entre celdas del mismo enjambre.
 
 **Sub-panel "Latente"** (solo visible si toggle AE activo para el modelo seleccionado):
 - Imagen original (escala de grises o RGB, según dataset)
@@ -1097,7 +1136,7 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 ## 16. NOTAS TÉCNICAS
 
 - **Grad-CAM vs. GradCAM++**: se implementa Grad-CAM estándar (Selvaraju et al., 2017). GradCAM++ es marginalmente mejor para objetos múltiples; no justifica la complejidad adicional en el contexto pedagógico.
-- **Hooks de PyTorch**: ⚠️ **corregido — D21 (auditoría previa a Etapa 4)**. `register_forward_hook` para capturar activaciones de la última capa Conv del encoder, sin modificar el forward del modelo. Los gradientes **no** se capturan con `register_full_backward_hook` + `.backward()` como decía la versión original de esta nota: se usan con `torch.autograd.grad(logit_c, activaciones)`, dirigido, que no escribe en `.grad` de ningún parámetro de la red — imprescindible porque el hilo visual puede correr mientras el hilo de entrenamiento está en medio de `zero_grad → step` sobre esa misma red (§13.4, D19/D20). En modelos con AE activo, el hook se registra sobre la última Conv del encoder, no sobre ninguna capa del decoder.
+- **Hooks de PyTorch**: ⚠️ **corregido — D21 (auditoría previa a Etapa 4)**. `register_forward_hook` para capturar activaciones de la última capa Conv del encoder, sin modificar el forward del modelo. Los gradientes **no** se capturan con `register_full_backward_hook` + `.backward()` como decía la versión original de esta nota: se usan con `torch.autograd.grad(logit_c, activaciones)`, dirigido, que no escribe en `.grad` de ningún parámetro de la red — imprescindible porque el hilo visual puede correr mientras el hilo de entrenamiento está en medio de `zero_grad → step` sobre esa misma red (§13.4, D19/D20). En modelos con AE activo, el hook se registra sobre la última Conv del encoder, no sobre ninguna capa del decoder. ⚠️ Ver también D33 (§7.2, §4.1.a): la pseudocódigo del cálculo del CAM que sigue al hook tiene cuatro errores adicionales (broadcasting, `mode` de `F.interpolate`, normalización, forma de `logit_c`), corregidos en `gradcam.py`.
 - **Grad-CAM en A0 (sin MaxPool)**: la arquitectura A0 tiene Conv(8) sin pooling; la salida de la capa Conv es 28×28 (no 14×14). El upsampling bilinear de 28×28 a 28×28 es una operación identidad (`F.interpolate` con `align_corners=False`). El resultado es correcto; verificar en implementación que no se introduce artefacto de interpolación.
 - **Normalización del heatmap por modelo**: cada Grad-CAM se normaliza independientemente a [0,1]. Esto permite comparar la estructura del mapa entre modelos, aunque no la magnitud absoluta de los gradientes. Advertido al alumno mediante tooltip (§7.2).
 - **Feature maps en inferencia**: calculados con `torch.no_grad()` para no contaminar los gradientes del entrenamiento.

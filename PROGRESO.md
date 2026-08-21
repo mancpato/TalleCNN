@@ -1,12 +1,13 @@
 # PROGRESO: TalleCNN
 ## Visualizador de Enjambre de Redes Neuronales Convolucionales
 
-**Última actualización**: 2026-08-20
-**Etapa actual**: **§4.0 completa** — §4.0.a, §4.0.b, §4.0.c, §4.0.c.1 y
-§4.0.d cerradas: la app entrena el enjambre de verdad en un hilo aparte, con
-la UI viva, "Detener" por debajo de 55 ms medidos, y snapshot navegable de
-toda época (incluida la 0) con purga correcta al terminar cada modelo.
-Siguiente: §4.1 (Grad-CAM).
+**Última actualización**: 2026-08-21
+**Etapa actual**: **§4.0 y §4.1.a completas** — el enjambre entrena de
+verdad en un hilo aparte, con la UI viva, "Detener" por debajo de 55 ms
+medidos, snapshot navegable de toda época con purga correcta, y
+`gradcam.py` (Grad-CAM D21 + feature maps) verificado en consola con 7
+pruebas discriminantes, sin UI todavía. Siguiente: §4.1.b (inspección
+visual de heatmaps a PNG).
 **Estado general**: Etapas 0, 1, 2 y 3 (§3.1–§3.7) completas, M3 cerrado.
 Motor de datos (datos.py) y motor PyTorch (modelo.py, enjambre.py)
 funcionales, con el costo real medido (`benchmark_reporte.md`), la
@@ -15,8 +16,8 @@ intacto, `num_workers` condicional por dispositivo, `MAX_EPOCAS_DEFECTO=30`)
 y `CONV_J_UMBRAL=0.015` calibrado en §3.7. I08 (EMNIST), I09
 (`num_workers`) e I10 (carrete de EMNIST-Letters, antes B03) resueltos.
 OOM real verificado en CUDA (no medido en CPU, ver NOTAS DIFERIDAS).
-Pendiente: §4.1–§4.6 (Grad-CAM, feature maps, Panel 1).
-Ninguna visualización todavía: §4.0 termina con métricas por consola.
+Pendiente: §4.1.b–§4.6 (inspección visual, hilo asíncrono, Panel 1).
+Ninguna UI de visualización todavía: `gradcam.py` corre por consola.
 
 ---
 
@@ -1067,6 +1068,153 @@ Con esto, §4.0 (a, b, c, c.1, d) queda completo. Sigue §4.1 (Grad-CAM).
 
 ---
 
+### §4.1.a — gradcam.py verificado en consola, sin UI (D33–D38) ✅
+
+Dos archivos nuevos: `gradcam.py` (producción, raíz) con
+`localizar_convs`, `_localizar_puntos_captura`, `ResultadoGradCAM`,
+`calcular_grad_cam` y `extraer_feature_maps`; `experimentos/verificar_gradcam.py`
+(arnés desechable, re-ejecutable) con V1–V7. Imports de `gradcam.py`
+limitados a `numpy`, `torch`, `torch.nn`, `torch.nn.functional` y
+`typing` — nunca `config`/`app`/`estados`/`ui`/`dearpygui`/`enjambre`/
+`datos`/`modelo`, para no romper la frontera de capas. Sin hilos, sin
+snapshots: recibe la red ya construida y en `.eval()`; la reconstrucción
+del clon desde snapshot (D20) es responsabilidad de quien llama, en §4.2.
+
+`TalleCNN` (`modelo.py`) NO guarda `self.arquitectura` como atributo —
+solo `self.canales_entrada` y `self.usar_ae`. El assert de coherencia de
+D26 (`len(convs) == len(arquitectura["filtros"])`) no se pudo instalar
+dentro de `localizar_convs` por esa razón; vive solo en el arnés, donde
+`modelo_dict["arquitectura"]` sí está disponible por separado (detalle en
+NOTAS DIFERIDAS, deuda de §4.2).
+
+**Verificación** (evidencia de la corrida V1–V7 en esta sesión, no
+afirmaciones):
+
+- **V1 — formas en A0–A5** (los seis modelos, no el cap de 4 de CPU):
+  conteo de bloques Conv coincidente con `len(arquitectura["filtros"])`
+  en los seis (A0=1, A1=1, A2=2, A3=2, A4=3, A5=3). `cam.shape==(28,28)`
+  y rango en `[0,1]` en los seis. Formas nativas de captura (pre-pool):
+  A0/A1 en `(28,28)`, A2/A3 en `(14,14)`, A4/A5 en `(7,7)`.
+  `extraer_feature_maps`: A0 → `[(8,28,28)]`; A3 → `[(8,28,28), (16,14,14)]`
+  — no `[(8,14,14), (16,7,7)]` como sugiere la prosa de §7.3 (ver D34).
+
+- **V2 — identidad de `F.interpolate` a tamaño igual, diferencia real al
+  cambiar tamaño**: A0 (captura nativa 28×28) da `max|diff|=0.0` exacto
+  contra sí mismo interpolado a 28×28, tanto en `mode="bilinear"` como en
+  `mode="nearest"`. A3 (captura nativa 14×14), al subir a 28×28,
+  `max|diff|` entre `bilinear` y `nearest` = **1.0394117271061987e-04**
+  — > 0, confirma que la interpolación bilineal sí actúa y que el 0.0 de
+  A0 no es un artefacto de una comparación trivial.
+
+- **V3 — D20 y BatchNorm** (modelo `V2 BN`, `usar_bn=True usar_ae=False`,
+  confirmado por arquitectura, no por posición): clon en `.eval()`, 5
+  llamadas a `calcular_grad_cam` → `max|diff running_mean|=0.0`,
+  `max|diff running_var|=0.0`. Contraejemplo — clon en `.train()`, un
+  forward directo (sin pasar por `calcular_grad_cam`) →
+  `max|diff running_mean|=0.08484140038490295`,
+  `max|diff running_var|=0.08651202917098999` (discrimina: si (a) diera
+  0.0 con este contraejemplo también, no probaría nada). La guarda de
+  D20 dispara `RuntimeError` sobre el clon en `.train()`, mensaje
+  capturado y citando D20 explícitamente.
+
+- **V4 — D21, sin contaminación de `.grad`**: tras `calcular_grad_cam`,
+  **0 de 12** parámetros con `.grad != None`. Contraejemplo — mismo
+  modelo, `logits[0,c].backward()` directo → **12 de 12** parámetros con
+  `.grad != None`.
+
+- **V5 — caso degenerado forzado** (modelo `Kernel 3×3`, `usar_bn=False`
+  confirmado antes de forzar nada — con BN entre Conv y ReLU la prueba no
+  mediría lo mismo): pesos de la última Conv a cero y bias a `-1e6` →
+  `degenerada=True`, `cam_max_bruto=0.0` exacto. Contraejemplo — mismo
+  modelo sin tocar → `degenerada=False`,
+  `cam_max_bruto=0.0004953566240146756` (discrimina).
+
+- **V6 — costo** (CPU y CUDA, 20 repeticiones tras 3 de calentamiento):
+  en CPU, `calcular_grad_cam` media 0.945 ms (A5) / 1.101 ms (kernel[0]);
+  `extraer_feature_maps` media 0.450 ms (A5) / 0.302 ms (kernel[0]).
+  Proyección de una actualización completa del enjambre (A5 × 4 modelos
+  + 1 `feature_maps`, peor caso CPU) ≈ **4.2 ms**, frente a ~17 600 ms de
+  una época medidos en §3.5 (A3/Fashion-MNIST) — margen ≈ **4159×**. En
+  CUDA, `calcular_grad_cam` media 1.665 ms (A5) / 1.615 ms (kernel[0]);
+  proyección (A5 × 8 modelos + 1 `feature_maps`) ≈ **14.0 ms**. Esto
+  mide solo `calcular_grad_cam`/`extraer_feature_maps`, NO el costo real
+  del hilo visual por época — ver deuda en NOTAS DIFERIDAS.
+
+- **V7 — `usar_ae=True`, el decoder queda excluido** (modelo `V1 AE`,
+  `usar_ae=True usar_bn=False`, confirmado por arquitectura): (a)
+  `localizar_convs` devuelve exactamente **2** capas (`N` esperado = 2),
+  tipos `['Conv2d', 'Conv2d']` — ninguna `ConvTranspose2d`. (b)
+  `calcular_grad_cam` corre sin excepción, `cam.shape=(28,28)`, igual a
+  la forma de la imagen de entrada. (c) `red.decoder` tiene **4**
+  parámetros; tras la llamada, **0** de esos 4 tienen `.grad != None`.
+  (d) `extraer_feature_maps` devuelve exactamente **2** arrays
+  (`[(8,28,28), (16,14,14)]`), no 2+2 — nada del decoder aparece en el
+  resultado.
+
+**Decisiones de diseño cerradas en esta sesión** (siguiendo la numeración
+de D16–D32; D33 es la corrección de la pseudocódigo de §7.2, ver también
+`TalleCNNspec.md`):
+
+**D33** — La pseudocódigo de §7.2 tiene cuatro errores, corregidos en
+`gradcam.py` (comentario in situ) y anotados en la spec:
+`pesos_canal * activaciones` revienta por broadcasting (`[B,K]` contra
+`[B,K,H,W]`) — correcto: `pesos_canal[:, :, None, None] * activaciones`
+con `.sum(dim=1, keepdim=True)`; `F.interpolate` sin `mode` usa
+`"nearest"`, no bilinear — correcto: `mode="bilinear",
+align_corners=False`, con `size=imagen.shape[-2:]`, nunca una constante
+28/32; la normalización `(cam-min)/(max+eps)` no resta el mínimo en el
+denominador — correcto: `(cam-min)/(max-min+EPS_NORM)`; `logits[:,c]` es
+`[B]` y `torch.autograd.grad` exige escalar — correcto: `logits[0,c]`
+(contrato de una imagen por llamada).
+
+**D34** — Punto de captura = salida del ReLU de cada bloque Conv
+(pre-pool), la misma para Grad-CAM y feature maps. Alternativa
+descartada: post-pool, que igualaría resoluciones en el módulo Pooling
+pero dejaría las miniaturas de A3 en 7×7 en vez de 14×14 — la resolución
+de origen se prefiere el doble de grande para una miniatura mostrada a
+~48 px. Efecto colateral anotado: en el módulo Pooling, Max y Avg
+capturan a 14×14 y "sin pool" (stride 2) a 7×7 — todas se interpolan a
+28×28 para mostrarse, pero la granularidad real difiere entre celdas del
+mismo enjambre; a revisar visualmente en §4.1.b antes de que §4.4 se
+comprometa con una política de normalización.
+
+**D35** — Clase objetivo = etiqueta verdadera de la imagen del carrete,
+igual para todos los modelos del enjambre. Se descarta el argmax por
+modelo (lectura literal de §7.2) porque en época 0 cada modelo predice
+una clase arbitraria y las celdas responderían preguntas distintas justo
+donde la comparación tiene que ser controlada. Como el carrete tiene una
+imagen por clase y `etiquetas_carrete = list(range(n_clases))`
+(`app.py:91`), la etiqueta verdadera es exactamente `imagen_activa_idx`.
+
+**D36** — La guarda de D20 dentro de `gradcam.py` es `raise RuntimeError`,
+no `assert` (los `assert` desaparecen con `python -O`, y esta guarda
+existe precisamente contra un fallo silencioso). Es PARCIAL: detecta la
+red en modo entrenamiento durante la fase de train, pero no durante la
+fase de test, donde `paso_modelo` ya la dejó en `.eval()` — contra eso no
+hay defensa posible desde este archivo sin romper la frontera de capas.
+La protección real sigue siendo D20 en el llamador (reconstruir siempre
+desde snapshot, nunca pasar la red viva).
+
+**D37** — `gradcam.py` deriva el dispositivo de
+`next(red.parameters()).device` y mueve la IMAGEN ahí; no lleva
+parámetro de dispositivo y nunca llama `red.to(...)`, que es in-place
+sobre los módulos y mutaría la red del llamador como efecto secundario.
+La política CPU-por-defecto/CUDA-si-disponible es de §4.2.
+
+**D38** — `calcular_grad_cam` devuelve `ResultadoGradCAM(cam,
+clase_predicha, prob, cam_max_bruto, degenerada)`, no un array crudo.
+`cam_max_bruto` existe porque la normalización min-max estira a `[0,1]`
+incluso un mapa casi plano: sin la amplitud bruta no se distingue
+estructura real de ruido reescalado, justo lo que hay que juzgar en
+época 0. El caso degenerado se reporta en el campo `degenerada`, NO se
+imprime desde `gradcam.py` — correría 8 veces por época en el hilo
+visual y sería ruido; avisar al usuario es responsabilidad de §4.3.
+
+Con esto, §4.1.a queda cerrada. Sigue §4.1.b (inspección visual de
+heatmaps a PNG, sin Dear PyGui todavía).
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -1223,6 +1371,36 @@ explícito al respecto. Tres elementos:
   detectó porque benchmark y motor nunca se compararon en ese
   parámetro. Detectado al aplicar la decisión de operación 2 en el
   cierre de M3.
+
+### Deuda de §4.2 (de §4.1.a)
+
+- ⚠️ **Assert de coherencia D26 fuera de producción**: `len(convs) ==
+  len(arquitectura["filtros"])` vive SOLO en `experimentos/verificar_gradcam.py`
+  porque `TalleCNN` no guarda `self.arquitectura` como atributo y
+  `gradcam.py` no debe recibirla (rompería la frontera de capas — ver
+  imports permitidos de §4.1.a). Producción queda sin esa guarda. El
+  llamador de §4.2 sí tiene `modelo_dict["arquitectura"]` a mano: ahí es
+  donde toca reinstalarla.
+- ⚠️ **`feature_maps_conv1`/`feature_maps_conv2` de `enjambre._crear_modelo`
+  contradicen D26** (N va de 1 a 3, no siempre 2): convertir a lista en
+  §4.2 cuando se empiece a escribir en esos campos. No se toca en
+  §4.1.a — fuera de su alcance (solo `gradcam.py` y el arnés).
+- ⚠️ **`EPS_NORM` y `TOL_DEGENERADA`** son constantes de módulo en
+  `gradcam.py`. Mover a `config.py` cuando §4.3 (o quien primero
+  necesite tocarlas desde la UI) lo justifique.
+- ⚠️ **V6 (§4.1.a) mide solo `calcular_grad_cam`/`extraer_feature_maps`,
+  NO el costo real por época del hilo visual.** D20 obliga, antes de
+  cualquiera de las dos, a construir `TalleCNN(arquitectura)` nuevo (con
+  inicialización Xavier completa) y cargarle el `state_dict` del
+  snapshot correspondiente — por modelo y por época. Ese costo de
+  reconstrucción NO está medido. La conclusión de margen holgado (§4.1.a,
+  ~4159× en CPU) se apoya en el número fácil de obtener, no en el costo
+  real del hilo visual; medirlo en §4.2 antes de darlo por bueno.
+- ⚠️ **§4.1.b necesita `datos.desnormalizar(tensor, dataset_nombre) ->
+  tensor en [0,1]`, que NO existe todavía.** Arranca importando las LUTs
+  viridis/inferno de `visual.py` (ya existe) para el heatmap, pero el
+  carrete guarda tensores ya normalizados (`T.Normalize`, `datos.py:116-121`)
+  y el fondo del PNG de inspección necesita los píxeles crudos en [0,1].
 
 ---
 

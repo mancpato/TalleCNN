@@ -20,9 +20,10 @@ Lee estos archivos antes de cualquier tarea:
 
 ## Estado actual
 
-Milestones 1, 2 y 3 cerrados. En curso Etapa 4 — Hilo asíncrono y Panel 1
-(empieza por §4.0 Orquestación: nada conecta hoy el motor con la
-aplicación — ver `PROGRESO.md`, "Decisiones de Etapa 4 (D16–D28)").
+Milestones 1, 2 y 3 cerrados. En curso Etapa 4 — Hilo asíncrono y Panel 1.
+§4.0 (Orquestación) y §4.1.a (`gradcam.py`, verificado en consola sin UI)
+cerradas — ver `PROGRESO.md`, "Decisiones de Etapa 4 (D16–D28)" y D33–D38.
+Siguiente: §4.1.b (inspección visual de heatmaps a PNG).
 Directorio de experimentos desechables: `experimentos/`
 
 ## Estructura de archivos del proyecto

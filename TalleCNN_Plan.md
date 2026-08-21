@@ -340,6 +340,22 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 - En A0 (Conv sin pool, salida 28×28): el upsampling es identidad — verificar que no introduce artefacto
 - `extraer_feature_maps(red, imagen, nombre_capa) → np.ndarray (N_filtros, H, W)`: forward con hook, sin gradientes
 
+> ⚠️ **Corregido — D33 (§4.1.a, auditoría previa a Etapa 4).** Dos puntos
+> de este párrafo quedaron obsoletos, resueltos en la implementación real
+> (`gradcam.py`, verificada en `experimentos/verificar_gradcam.py`):
+> - **Gradientes**: `register_full_backward_hook` es la vía que D21 ya
+>   había descartado (escribe en `.grad` de todos los parámetros —
+>   inaceptable con el hilo de entrenamiento corriendo en paralelo, ver
+>   §13.4). La implementación real usa `torch.autograd.grad(logit_c,
+>   activaciones)` dirigido; el `register_forward_hook` de activaciones sí
+>   se mantiene tal cual dice este párrafo.
+> - **Firma de `extraer_feature_maps`**: `nombre_capa` no existe como
+>   concepto — `TalleCNN.encoder` es un `nn.Sequential` anónimo (D26), no
+>   named layers. Firma real: `extraer_feature_maps(red, imagen) ->
+>   list[np.ndarray]`, una entrada por bloque Conv del encoder (N = 1 a
+>   3, D26), obtenida con un SOLO forward bajo `torch.no_grad()` (hooks en
+>   todos los puntos de captura a la vez, no N forwards).
+
 ### 4.2 Hilo asíncrono de visualización
 
 - `gradcam.py`: clase `HiloVisual(threading.Thread)` con `cola_ui: queue.Queue` y `señal_epoca: threading.Event`
