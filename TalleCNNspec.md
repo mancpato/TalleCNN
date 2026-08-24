@@ -411,6 +411,21 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > sigue mostrando en la celda. Son dos cosas distintas — la clase que el
 > mapa explica y la clase que el modelo cree — y conviven.
 
+> ⚠️ **Ampliado — D39 (§4.1.b, inspección visual a PNG).** El bullet dice
+> "semitransparente" sin fijar cuánto. El valor es **`alpha = 0.85 · cam`**,
+> modulado por la intensidad del propio mapa, **no** una constante. Sustituye
+> al `alpha≈0.5` constante que proponía `TalleCNN_Plan.md` (bullet
+> "Superposición Grad-CAM", anotado allí con la misma decisión). Dos razones
+> medidas, no estéticas: a tamaño de celda real (≈112 px) un alfa constante
+> oscurece la prenda y **aplana las diferencias entre celdas**, que es lo que
+> el enjambre existe para mostrar; y ante un CAM degenerado —todo cero, caso
+> real observado en SVHN época 0— un alfa constante pinta un **velo uniforme
+> donde no hay nada**, mientras que `0.85 · 0 = 0` deja ver la imagen limpia.
+> `0.85` es un punto de partida didáctico, **no un óptimo medido**: se eligió
+> sobre cuatro variantes en una corrida y el barrido fino queda abierto.
+> Evidencia y criterio: `PROGRESO.md`, entrada "§4.1.b — inspección visual de
+> heatmaps a PNG (D39–D40)".
+
 - **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
 - **Borde de color** alrededor de la celda: color propio del modelo en el esquema del módulo (§11). Grosor 3px. Si el modelo está seleccionado: grosor 5px. Si divergente o no-convergido: borde rojo `#E24B4A`.
@@ -502,6 +517,21 @@ Muestra los feature maps de todas las capas Conv del modelo seleccionado, organi
 > "Max" y "Avg" capturan a 14×14 pero "sin pool" (stride 2 en la Conv)
 > captura a 7×7 — todas se interpolan a 28×28 para mostrarse, pero la
 > granularidad real de origen difiere entre celdas del mismo enjambre.
+
+> ⚠️ **Cerrado — D40 (§4.1.b, inspección visual a PNG).** La revisión visual
+> que el bloque de arriba dejaba pendiente **ya se hizo**. La diferencia de
+> granularidad **se ve**, en `experimentos/salida_41b/hoja_pooling_cam_x8.png`,
+> y donde mejor se distingue es en la **fila de época 0**: el ruido revela la
+> resolución intrínseca mejor que la estructura entrenada.
+>
+> **Conclusión para §4.4**: es una diferencia de **resolución espacial, no de
+> intensidad**. Ninguna política de normalización la toca, y **ninguna debe
+> intentar compensarla** — normalizar por mapa, por capa o global cambia la
+> escala de los valores, no el tamaño del origen del que se interpolaron. Se
+> **declara** al alumno (la celda de "sin pool" parte de 7×7 y se ve más
+> gruesa), **no se corrige**: mismo principio que la casa aplica a los
+> requisitos de hardware. Detalle en `PROGRESO.md`, entrada "§4.1.b —
+> inspección visual de heatmaps a PNG (D39–D40)".
 
 **Sub-panel "Latente"** (solo visible si toggle AE activo para el modelo seleccionado):
 - Imagen original (escala de grises o RGB, según dataset)

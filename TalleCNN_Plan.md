@@ -608,6 +608,19 @@ Registradas aquí para referencia al escribir prompts de Claude Code:
 - **Texturas de Dear PyGui**: siempre registrar con `add_raw_texture` y actualizar con `set_value(tag, datos_flat)`. Los datos deben ser un array numpy aplanado en formato RGBA float32 [0,1]. Nunca recrear la textura en cada frame — solo actualizar el valor.
 - **LUTs como arrays numpy (256, 4) RGBA**: aplicar con indexación vectorizada `lut[indices]` sobre el array 2D del feature map convertido a uint8. Más rápido que aplicar colormap píxel a píxel.
 - **Superposición Grad-CAM**: combinar imagen original y heatmap con `alpha_blend = imagen * (1−alpha) + heatmap * alpha`, alpha≈0.5, antes de subir a textura. No usar dos texturas superpuestas.
+
+  > ⚠️ **Corregido — D39 (§4.1.b, inspección visual a PNG).** La fórmula de
+  > composición sigue siendo válida; el **`alpha≈0.5` constante no**. Queda
+  > sustituido por **`alpha = 0.85 · cam`**, modulado por la intensidad del
+  > propio CAM. Razón corta: a tamaño de celda real (×4, ≈112 px) cualquier
+  > alfa constante oscurece la prenda y aplana las diferencias entre celdas
+  > del enjambre, que es justo lo que la comparación controlada necesita
+  > preservar; y ante un CAM degenerado (todo cero, caso real medido en V9)
+  > un alfa constante pinta un velo uniforme donde no hay nada, mientras que
+  > `0.85 · 0 = 0` deja la imagen limpia. **`0.85` es un punto de partida
+  > didáctico, no un óptimo medido.** Evidencia, criterio de elección y
+  > barrido pendiente: `PROGRESO.md`, entrada "§4.1.b — inspección visual de
+  > heatmaps a PNG (D39–D40)".
 - **`queue.Queue(maxsize=N_modelos)`**: limitar el tamaño de la cola previene que el hilo de visualización se adelante demasiado al entrenamiento. Si la cola está llena, el hilo espera — comportamiento correcto.
 - **`model.state_dict()` para snapshots**: llamar `{k: v.cpu().clone() for k, v in model.state_dict().items()}` para garantizar que el snapshot está en CPU y no comparte memoria con el modelo activo en GPU.
 - **`torch.no_grad()` para Grad-CAM**: el Grad-CAM requiere gradientes respecto a las activaciones, no respecto a los parámetros. Usar `torch.enable_grad()` dentro del hilo de visualización aunque el contexto exterior esté en `no_grad`.

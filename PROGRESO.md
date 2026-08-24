@@ -1405,6 +1405,164 @@ test=10000 carrete=10 modelos=3`, y `carrete[0]` normalizado
 
 ---
 
+### §4.1.b — inspección visual de heatmaps a PNG (D39–D40) ✅
+
+Primer consumidor real de la cadena **snapshot → reconstrucción → Grad-CAM →
+composición → PNG**. Cierra las dos deudas que §4.1.a dejó condicionadas a
+evidencia visual: el alfa de composición que §4.3 hereda (D39) y la revisión
+de granularidad pre-pool que D34 comprometió (D40).
+
+**Arnés**: `experimentos/inspeccionar_gradcam.py`, **versionado** (a
+diferencia de los arneses anteriores: es re-ejecutable y respalda una
+decisión de diseño). Sus PNG van a `experimentos/salida_41b/`, ignorado por
+`experimentos/.gitignore`. Se ejecuta desde la raíz con
+`PYTHONPATH=. python experimentos/inspeccionar_gradcam.py`, invocación
+documentada en el docstring del propio arnés.
+
+**Configuración**: Fashion-MNIST, CPU, módulos `kernel` y `pooling`, 3
+épocas. `max_epocas = config.MAX_EPOCAS_DEFECTO` (30) **deliberadamente, no
+3**: con 3 los modelos morirían por límite, `epoca_final` pasaría a 3 y
+coincidiría con `max(snapshots)`, con lo que V7 dejaría de discriminar entre
+las dos reglas de "última época". Más SVHN en época 0 sin entrenar, solo
+para ejercitar la rama `C==3` del escritor de PNG.
+
+**Verificación** (números literales de `experimentos/salida_41b/consola.txt`,
+no afirmaciones):
+
+| Prueba | Resultado |
+|---|---|
+| **V1** fondo Fashion (C==1), los tres canales | `max(\|c0−c1\|, \|c0−c2\|) = 0.0` exacto |
+| **V2** SVHN, discriminante de canales | medias por canal `[0.43235677, 0.467199, 0.52812886]` idénticas entre el tensor `(C,H,W)` y la salida `(H,W,3)` del escritor; la variante rota `.reshape(H,W,3)` da `[0.47582683, 0.47591132, 0.47594568]` — **difiere, la prueba discrimina**. Cero píxeles fuera de `[0,1]` antes del recorte, así que la comparación no mezcla recortado con crudo |
+| **V3** `max\|snap0 − viva\|` | entre `1.70e−01` y `3.33e−01` en los seis modelos: **difieren** |
+| **V4** `max\|snap3 − viva\|` | `0.0000000000e+00` **exacto** en los seis: coinciden |
+| **V5** red viva antes/después del Grad-CAM sobre el clon | `0.0` en los seis, **con copia profunda** |
+| **V6** `max\|cam0 − cam3\|` | entre `7.48e−01` y `1.00e+00`; el argmax migra del borde al interior |
+| **V7** estado tras 3 épocas | los seis `estado=activo`, `epoca_final=None`, `max(snapshots)=3` |
+| **V8** coste (régimen) | reconstrucción + `load_state_dict` media `1.358 ms`, peor `2.494 ms`, n=13; `calcular_grad_cam` media `0.923 ms`, peor `1.184 ms`, n=13 |
+| **V9** SVHN época 0 | `degenerada=True`, `cam_max_bruto = 0.000000e+00`, `cam.min = cam.max = 0.0` |
+
+**V3 y V4 juntas son la prueba; ninguna por separado prueba nada.** V4 sola
+(el snapshot de la última época coincide con la red viva) la pasaría también
+una reconstrucción que ignorara el snapshot y devolviera la propia red viva;
+V3 sola (el snapshot de época 0 difiere) la pasaría una reconstrucción que
+cargara cualquier cosa. Solo el par acota: carga *ese* snapshot y no *otro*.
+
+**V5 no podía fallar nunca en su primera redacción.** `red.state_dict()`
+devuelve **referencias** a los tensores vivos: capturar antes y después y
+compararlos era comparar el mismo objeto consigo mismo, que da `0.0` incluso
+si el Grad-CAM mutara los pesos in-place. La prueba pasaba con la
+implementación correcta y con la que D20 prohíbe, indistintamente. Corregido
+con copia profunda (`.detach().cpu().clone()`) en la captura previa.
+
+**Nota sobre V8 — frío contra régimen.** Las cifras de la tabla son de
+**régimen**. Una corrida en frío da tiempos de `calcular_grad_cam` **un orden
+de magnitud mayores**, por la inicialización de los kernels de PyTorch en la
+primera llamada; observado en la primera ejecución, cuyas cifras **no quedaron
+archivadas** (ver la nota de determinismo más abajo). Deliberadamente no se
+anotan aquí de memoria: quien necesite el número lo mide en dos minutos, y una
+cifra sin respaldo envejece peor que su ausencia. Para §4.2 la cifra de
+planificación es la de régimen: ~1 ms por Grad-CAM y ~1.4 ms por
+reconstrucción, ≈20 ms por época con ocho modelos. **Esto cierra el
+bloqueante de la deuda de §4.2** "coste real de reconstrucción por snapshot
+nunca medido"; los otros tres siguen abiertos.
+
+**Determinismo entre procesos: verificado.** Dos corridas completas dieron
+Fases A y B **idénticas dígito a dígito**, incluidos los `cam_max_bruto` de
+época 0, comparadas directamente entre sí. La primera **no quedó archivada**:
+el `tee` de la segunda escribió al mismo `consola.txt` y la sobrescribió.
+**Pendiente menor registrado aquí**: el arnés debería escribir a un nombre con
+marca de tiempo (o el `tee` apuntar a uno distinto por corrida) para que una
+segunda ejecución no destruya la evidencia de la primera. Ésa es la lección
+del episodio y vale más que la afirmación que costó.
+
+---
+
+**D39** — **Alfa de composición: `alfa = 0.85 · cam`, modulado por la
+intensidad del propio CAM.** Sustituye al `alpha≈0.5` **constante** del Plan
+(`TalleCNN_Plan.md:610`), que nunca se había re-verificado. Elegido por
+evidencia visual con el criterio fijado **antes** de mirar las hojas: (1)
+silueta identificable, (2) máximo localizable, (3) las celdas del enjambre
+siguen distinguiéndose entre sí — siendo **(3) dominante**, porque un alfa
+que aplana las diferencias entre celdas destruye la comparación controlada
+que es la firma pedagógica de la suite.
+
+A tamaño de celda real (×4, ≈112 px, derivado de `TalleCNN_Plan.md:616`) las
+tres filas de alfa constante oscurecen la prenda — el extremo frío de
+`inferno` es casi negro — y a `0.65` el cuerpo es una mancha. El modulado
+conserva la silueta y localiza mejor el foco.
+
+**El argumento que cerró la decisión** es el caso degenerado: con α constante
+un CAM idénticamente cero produce un **velo oscuro uniforme** y el alumno ve
+algo donde no hay nada; con `α = 0.85 · 0 = 0` la celda muestra la imagen
+limpia. V9 lo documenta con un caso **real**, no hipotético.
+
+**`0.85` es un punto de partida didáctico, no un óptimo medido.** Se eligió
+sobre cuatro variantes en una sola corrida; un barrido más fino queda
+abierto. Esta calificación es deliberada: un valor anotado como óptimo se
+hereda sin revisar, que es exactamente lo que le pasó al `alpha≈0.5`
+original.
+
+**D40** — **D34 cerrada.** La diferencia de granularidad de captura (14×14 en
+Max/Avg contra 7×7 en "sin pool", ambas interpoladas a 28×28) **se ve** en
+`hoja_pooling_cam_x8.png`, y donde mejor se distingue es en la **fila de
+época 0**: el ruido revela la resolución intrínseca mejor que la estructura.
+**Conclusión para §4.4**: es una diferencia de **resolución espacial, no de
+intensidad**, así que ninguna política de normalización la toca y ninguna
+debe intentar compensarla. **Se declara, no se corrige** — coherente con el
+principio de la casa sobre requisitos de hardware.
+
+---
+
+**Observaciones de la corrida** (las tres de riesgo pedagógico van en su
+sección propia, más abajo):
+
+1. **Primer caso degenerado observado en el proyecto.** La rama `degenerada`
+   de `ResultadoGradCAM` existía desde §4.1.a **sin cobertura de ejecución**.
+   SVHN en época 0 la ejercita: la suma ponderada por gradientes sale
+   negativa en todo el mapa y `F.relu` la aplana. La cadena se comporta bien
+   — no lanza, lo reporta en el valor de retorno y produce un PNG coherente
+   con lo que hay.
+2. **`degenerada` no detecta el ruido de época 0; `cam_max_bruto` sí.** En
+   los doce casos de Fashion `degenerada=False`, porque el rango nunca es
+   literalmente cero, pero `cam_max_bruto` pasa de ~`1e−4` en época 0 a entre
+   `1.3e−2` y `6.1e−2` en época 3 (**×47 a ×854** según el modelo). La
+   bandera booleana no es el instrumento. **Condiciona §4.3**: el tooltip de
+   normalización que la spec ya contempla advierte de no comparar
+   intensidades entre modelos, pero **no** de que el mapa de época 0 sea
+   ruido reescalado, y la amplitud bruta tiene que llegar a la celda de
+   alguna forma.
+3. **Citas de línea derivadas tras `d0d9317`.** La inserción de
+   `desnormalizar` en `datos.py` (~63 líneas) y de `mu`/`sigma` en `app.py`
+   (~17) movió toda cita **posterior al punto de inserción**: `app.py:91`→
+   `:108` (citada en spec §7.2 dentro del bloque ⚠️ de D35, en PROGRESO y en
+   `verificar_gradcam.py:34`), `app.py:65`→`:79`, `app.py:89-90`→`:106-107`,
+   `datos.py:314`→`:358` (citada en `app.py:76`, comentario de producción),
+   `datos.py:333`→`:400` (en `app.py:78`), `datos.py:316-319`→`:385-386`,
+   `enjambre.py:340`→`:364` (en `app.py:218`). Las **anteriores** al punto de
+   inserción siguen exactas (`datos.py:111`, `:121`, `:274`, y las cuatro de
+   `gradcam.py`), lo que confirma la causa. **Convención nueva**: anclar por
+   **símbolo** (`app.cargar_dataset`, `datos.preparar_loaders`) y reservar
+   `archivo:línea` para citas de **evidencia fechadas contra un commit**. La
+   corrección de las citas ya escritas **queda pendiente, registrada aquí**.
+   Es la familia de **I06**: información correcta en un sitio que ya no dice
+   lo que decía.
+4. **Transporte de identificadores.** Los nombres de archivo con guiones
+   bajos alrededor de un marcador (`hoja_{modulo}_cam_x8.png`) se **degradan**
+   al pasar por renderizado markdown, que interpreta `_{modulo}_` como
+   cursiva. Ocurrió en varias vueltas y llevó a CC a redactar una
+   justificación de una **asimetría inexistente**. **Regla**: todo
+   identificador, ruta o nombre de archivo va en backticks o bloque de
+   código, **en ambas direcciones**. Y los nombres se generan por plantilla
+   con `.format()`, nunca se transcriben a mano.
+5. **`cargar_dataset` cablea un callback de UI en una función del motor.**
+   Pasa `estados.notificar` como `notificar_descarga`, y ese callback llama a
+   `dpg.does_item_exist`. Sin contexto de Dear PyGui creado, **cualquier
+   consumidor sin ventana entra ahí** si falta la caché del dataset. En la app
+   está bien; para arneses y para cualquier uso headless es una **dependencia
+   oculta**. Material de §4.2, no se corrige ahora.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -1631,6 +1789,49 @@ explícito al respecto. Tres elementos:
     retorno de `datos.obtener_dataset` que `cargar_dataset` **ya llamaba y
     descartaba**. No se añadió ninguna llamada nueva, ni se usó
     `obtener_normalizacion`: los valores ya venían en el camino existente.
+
+---
+
+## OBSERVACIONES DE RIESGO PEDAGÓGICO
+
+**Qué distingue esta sección de NOTAS DIFERIDAS.** Ahí se registra deuda
+técnica: cosas que fallan, o que fallarán, y hay que arreglar. Aquí se
+registra un género distinto: **configuraciones que corren limpio y pueden
+enseñar algo falso**. No hay bug que corregir, no hay excepción que capturar,
+la salida es la correcta — y aun así un alumno puede extraer de ella una
+conclusión que la evidencia no sostiene. El riesgo no está en el código sino
+en la lectura, así que la mitigación tampoco es un fix: es un rótulo, un
+tooltip, una advertencia en clase, o más muestras antes de afirmar nada.
+
+**RP01 — Orden de lotes entre módulos: ruido del mismo orden que la señal.**
+`kernel/Kernel 3×3` y `pooling/Max 2×2` son **la misma arquitectura**
+(filtros `(8,16)`, kernel 3×3, pool max, stride 1). En época 0 son
+**bit-idénticos** — `prob=0.1103`, `cam_max_bruto=0.000082`, `argmax=(27,6)`
+— lo que confirma que `generar_enjambre` siembra correctamente. En época 3
+**divergen**: `accuracy_test` `0.8256` contra `0.8376`, **1.2 pp** de
+diferencia debidos **solo** a que `kernel` entrenó primero y dejó avanzado el
+generador del `DataLoader`. `TalleCNNspec.md:114` documenta que las
+diferencias que los cinco módulos existen para mostrar son de **1–3 pp**: el
+ruido por orden de datos es **del mismo orden que la señal**. No afecta a la
+app — solo hay un módulo activo a la vez y todos sus modelos comparten el
+barajado — pero cualquier comparación *entre* módulos, o cualquier corrida de
+arnés que los encadene, arrastra este sesgo.
+
+**RP02 — Max contra Avg: material de primera y riesgo, con n=1.** Sobre la
+misma imagen, misma inicialización y mismo entrenamiento, Max y Avg producen
+mapas **casi opuestos**: Max deja la prenda fría y el contorno caliente, Avg
+la enciende entera (`frac(cam>0.5)` = `0.2207` contra `0.6250`), y "sin pool"
+da bandas verticales. Es material pedagógico excelente para el módulo Pooling
+**y** un riesgo: con **n=1 imagen y 3 épocas**, un alumno concluiría que el
+tipo de pooling determina qué mira la red. **Puede ser cierto; con esta
+evidencia no está demostrado.** Se anota como observación — nunca se
+proclama.
+
+**RP03 — La atención entrenada vive en el contorno, no en el interior de la
+prenda.** Consistente en los seis modelos. Tiene explicación razonable — la
+silueta es lo que distingue una camiseta de un pantalón — pero es **lo
+primero que preguntará un alumno** al ver la celda, y §4.3 debería tener la
+respuesta preparada en vez de improvisarla.
 
 ---
 

@@ -21,10 +21,14 @@ Lee estos archivos antes de cualquier tarea:
 ## Estado actual
 
 Milestones 1, 2 y 3 cerrados. En curso Etapa 4 — Hilo asíncrono y Panel 1.
-§4.0 (Orquestación) y §4.1.a (`gradcam.py`, verificado en consola sin UI)
-cerradas — ver `PROGRESO.md`, "Decisiones de Etapa 4 (D16–D28)" y D33–D38.
-Siguiente: §4.1.b (inspección visual de heatmaps a PNG).
+§4.0 (Orquestación), §4.1.a (`gradcam.py`, verificado en consola sin UI) y
+§4.1.b (inspección visual de heatmaps a PNG) cerradas — ver `PROGRESO.md`,
+"Decisiones de Etapa 4 (D16–D28)", D33–D38 y D39–D40.
+Siguiente: §4.2 (hilo asíncrono de visualización).
 Directorio de experimentos desechables: `experimentos/`
+`PROGRESO.md` tiene además una sección `OBSERVACIONES DE RIESGO PEDAGÓGICO`
+(RP01–RP03): configuraciones que corren limpio pero pueden enseñar algo
+falso — género distinto del de la deuda técnica de `NOTAS DIFERIDAS`.
 
 ## Estructura de archivos del proyecto
 TalleCNN/
