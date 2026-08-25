@@ -9,8 +9,14 @@ Invocación:
     PYTHONPATH=. python experimentos/verificar_visualizador.py
 
 NO entrena. Todos los modelos tienen snapshots[0] por construcción (D22:
-_crear_modelo toma el snapshot de época 0), y con eso bastan las seis
-verificaciones. Corre en segundos.
+_crear_modelo toma el snapshot de época 0), y con eso bastan las cinco
+verificaciones y la medición. Corre en segundos.
+
+V1–V4 y V6 son VERIFICACIONES: pasan o fallan. V5 es una MEDICIÓN: reporta el
+coste por época y no emite veredicto — comparaba contra una banda elegida aquí
+mismo, lo bastante ancha para que pasara casi cualquier cosa, y encima su
+resultado nunca llegaba al veredicto. Una prueba que no puede fallar no es una
+prueba.
 
 Imprime números concretos — donde hay un caso correcto y uno roto, imprime
 LOS DOS, para que la comparación sea evidencia y no afirmación.
@@ -33,6 +39,11 @@ import visualizador
 torch.manual_seed(config.SEMILLA_DEFECTO)
 
 VEREDICTOS = {}
+
+# Mediciones sin veredicto: informan una cifra, no pasan ni fallan. Separadas
+# de VEREDICTOS a propósito, para que el recuento global cuente solo lo que de
+# verdad puede fallar.
+MEDICIONES = {}
 
 
 def anotar(clave, ok, detalle=""):
@@ -250,38 +261,70 @@ m_bn = con_bn[0]
 print(f"  elegido: {m_bn['etiqueta']} (id={m_bn['id']}, "
       f"usar_bn={m_bn['arquitectura']['usar_bn']})")
 
+def diff_por_grupo(antes_sd, despues_sd):
+    """
+    max|diff| separando ESTADÍSTICAS de CONTADOR, y no en bloque.
+
+    num_batches_tracked es un contador entero que pasa de 0 a 1 con un solo
+    forward en modo entrenamiento, así que domina cualquier max|diff| global
+    con un 1 exacto. Sin la separación, un contraejemplo que SOLO moviera ese
+    contador pasaría la prueba sin demostrar nada sobre running_mean y
+    running_var — y son las estadísticas de normalización, no el contador, lo
+    que D20 afirma que no debe contaminarse (la V3 de §4.1.a midió esa
+    contaminación real en ~0.085, no en 1).
+    """
+    grupos = {"estadisticas": [0.0, 0], "contador": [0.0, 0]}
+    for k in antes_sd:
+        g = "contador" if "num_batches_tracked" in k else "estadisticas"
+        d = (antes_sd[k].float() - despues_sd[k].float()).abs().max().item()
+        grupos[g][0] = max(grupos[g][0], d)
+        grupos[g][1] += 1
+    return grupos
+
+
 antes = copy.deepcopy(m_bn["red"].state_dict())
 visualizador.calcular_paquete(peticion_de([m_bn], m_bn["id"]))
-despues = m_bn["red"].state_dict()
+g_paq = diff_por_grupo(antes, m_bn["red"].state_dict())
 
-peor = 0.0
-peor_clave = None
-for k in antes:
-    d = (antes[k].float() - despues[k].float()).abs().max().item()
-    if d > peor:
-        peor, peor_clave = d, k
 n_bn_buffers = sum(1 for k in antes
                    if "running_mean" in k or "running_var" in k)
 print(f"  claves comparadas={len(antes)}  buffers BN "
       f"(running_mean/var)={n_bn_buffers}")
-print(f"  max|diff| tras calcular_paquete = {peor:.6g}"
-      f"{'' if peor_clave is None else '  (peor clave: ' + peor_clave + ')'}")
+print(f"  tras calcular_paquete — estadísticas: max|diff|="
+      f"{g_paq['estadisticas'][0]:.6g} ({g_paq['estadisticas'][1]} claves)  "
+      f"contador: max|diff|={g_paq['contador'][0]:.6g} "
+      f"({g_paq['contador'][1]} claves)")
 
 # Contraejemplo: un forward en .train() sobre la MISMA red viva SÍ la muta.
-# Sin esto, un 0.0 no prueba nada — podría ser que nada mute nunca.
+# Sin esto, un 0.0 no prueba nada — podría ser que nada mute nunca. Va bajo
+# torch.no_grad() a propósito: BatchNorm actualiza running_mean/running_var
+# en el forward por estar el módulo en .train(), haya grafo o no, porque son
+# buffers y no parámetros.
 antes_ce = copy.deepcopy(m_bn["red"].state_dict())
 m_bn["red"].train()
 with torch.no_grad():
     m_bn["red"](imagen.unsqueeze(0))
-despues_ce = m_bn["red"].state_dict()
-peor_ce = max((antes_ce[k].float() - despues_ce[k].float()).abs().max().item()
-              for k in antes_ce)
-print(f"  CONTRAEJEMPLO — forward directo en .train(): "
-      f"max|diff| = {peor_ce:.6g}")
+g_ce = diff_por_grupo(antes_ce, m_bn["red"].state_dict())
+print(f"  CONTRAEJEMPLO (.train()) — estadísticas: max|diff|="
+      f"{g_ce['estadisticas'][0]:.6g}  "
+      f"contador: max|diff|={g_ce['contador'][0]:.6g}")
 
-ok_v4 = (peor == 0.0) and (peor_ce > 0.0) and (n_bn_buffers > 0)
-anotar("V4 red viva intacta (0.0) y contraejemplo discrimina (>0)", ok_v4,
-       f"paquete={peor:.6g} vs train={peor_ce:.6g}")
+# (c) es la que sostiene D20: sin estadísticas > 0 en el contraejemplo, el
+# 0.0 del lado del paquete sería compatible con "aquí nada muta nunca".
+cond_a = g_paq["estadisticas"][0] == 0.0
+cond_b = g_paq["contador"][0] == 0.0
+cond_c = g_ce["estadisticas"][0] > 0.0
+cond_d = g_ce["contador"][0] > 0.0
+print(f"  (a) paquete/estadísticas==0: {cond_a}   "
+      f"(b) paquete/contador==0: {cond_b}")
+print(f"  (c) train/estadísticas>0:   {cond_c}   "
+      f"(d) train/contador>0:   {cond_d}")
+
+ok_v4 = cond_a and cond_b and cond_c and cond_d and n_bn_buffers > 0
+anotar("V4 red viva intacta; contraejemplo mueve las ESTADÍSTICAS, no solo "
+       "el contador", ok_v4,
+       f"paquete_est={g_paq['estadisticas'][0]:.6g} vs "
+       f"train_est={g_ce['estadisticas'][0]:.6g}")
 
 
 # ── V5 — COSTO REAL POR ÉPOCA (cierra la deuda de §4.1.a) ───────────────────
@@ -307,7 +350,12 @@ print("        aunque el enjambre entrene en CUDA.")
 
 pet_real = peticion_de(enjambre_real, enjambre_real[0]["id"])
 
-for _ in range(3):                       # calentamiento
+# Calentamiento PROPORCIONAL al número de modelos, no 3 fijas: cada modelo del
+# enjambre es una arquitectura distinta y paga su propio arranque en frío
+# (asignador, cachés). Con 3 pasadas para 8 arquitecturas, parte del arranque
+# se colaba dentro de la ventana de medición y engordaba la cola derecha.
+n_calent = max(3, len(enjambre_real))
+for _ in range(n_calent):
     visualizador.calcular_paquete(pet_real)
 
 tiempos = []
@@ -316,28 +364,35 @@ for _ in range(20):                      # medición
     visualizador.calcular_paquete(pet_real)
     tiempos.append((time.perf_counter() - t0) * 1000.0)
 
-media = sum(tiempos) / len(tiempos)
-peor_caso = max(tiempos)
-mejor = min(tiempos)
-print(f"  n=20 tras 3 de calentamiento — media={media:.3f} ms  "
-      f"peor={peor_caso:.3f} ms  mejor={mejor:.3f} ms")
-print(f"  por modelo: {media / len(enjambre_real):.3f} ms de media")
+# MEDIANA y p90, no media. Esta distribución tiene cola derecha larga y su
+# media varía entre corridas SIN QUE CAMBIE EL CÓDIGO: dos corridas del mismo
+# commit dieron 24.213 ms y 33.053 ms. La mediana es estable y es la que
+# describe el coste típico por época; la cola se reporta aparte con p90 y max,
+# que es donde vive el peor caso real.
+orden = sorted(tiempos)
+mediana = ((orden[len(orden) // 2 - 1] + orden[len(orden) // 2]) / 2
+           if len(orden) % 2 == 0 else orden[len(orden) // 2])
+p90 = orden[min(len(orden) - 1, int(round(0.90 * (len(orden) - 1))))]
+print(f"  n={len(tiempos)} tras {n_calent} de calentamiento "
+      f"(max(3, n_modelos)) —")
+print(f"    mediana={mediana:.3f} ms   p90={p90:.3f} ms   "
+      f"min={orden[0]:.3f} ms   max={orden[-1]:.3f} ms")
+print(f"    media={sum(tiempos) / len(tiempos):.3f} ms "
+      f"(informativa; NO describe esta distribución)")
+print(f"  por modelo (mediana): "
+      f"{mediana / len(enjambre_real):.3f} ms")
 
-# V8 (§4.1.b) proyectó ~18–20 ms por época con ocho modelos.
-proyeccion_v8 = (18.0, 20.0)
-equivalente_8 = media / len(enjambre_real) * 8
-print(f"  proyección V8 (§4.1.b): {proyeccion_v8[0]:.0f}–"
-      f"{proyeccion_v8[1]:.0f} "
-      f"ms/época con 8 modelos")
-print(f"  medido aquí, escalado a 8 modelos: {equivalente_8:.3f} ms")
-cuadra = proyeccion_v8[0] * 0.5 <= equivalente_8 <= proyeccion_v8[1] * 2.0
-print(f"  ¿cuadra con V8 (dentro de 0.5×–2×)? {cuadra}")
-
-# El veredicto de V5 es que la medición se hizo y que el costo es viable
-# frente a una época de entrenamiento (segundos). No se ajusta nada aquí.
-anotar("V5 costo por época medido", True,
-       f"media={media:.3f} ms, {len(enjambre_real)} modelos, "
-       f"enjambre en {disp_modelos!r}; ¿cuadra con V8? {cuadra}")
+# V5 es una MEDICIÓN, no una verificación: reporta cifras y no emite veredicto.
+# Antes comparaba contra una banda 0.5×–2× en torno a la proyección de V8, pero
+# (i) la banda era lo bastante ancha para que pasara casi cualquier cosa y
+# (ii) su resultado NUNCA llegaba al veredicto — anotar() recibía True cableado
+# y la comparación solo se imprimía. Una prueba que no puede fallar no es una
+# prueba, así que se retira entera en vez de estrecharla.
+print(f"  [MEDICIÓN — sin veredicto: V5 informa, no verifica]")
+MEDICIONES["V5 costo por época"] = (
+    f"mediana={mediana:.3f} ms, p90={p90:.3f} ms, max={orden[-1]:.3f} ms; "
+    f"{len(enjambre_real)} modelos, enjambre en {disp_modelos!r}, "
+    f"clones en CPU")
 
 
 # ── V6 — Los snapshots no se mutan (sostiene el PUSH de D41) ────────────────
@@ -379,9 +434,12 @@ print("=" * 78)
 for clave, (ok, detalle) in VEREDICTOS.items():
     print(f"  [{'PASA' if ok else 'FALLA':5}] {clave}"
           f"{'  — ' + detalle if detalle else ''}")
+for clave, detalle in MEDICIONES.items():
+    print(f"  [MIDE ] {clave}  — {detalle}")
 total_ok = all(ok for ok, _ in VEREDICTOS.values())
 print()
 print(f"  VEREDICTO GLOBAL: {'TODAS PASAN' if total_ok else 'HAY FALLOS'}"
       f"  ({sum(1 for ok, _ in VEREDICTOS.values() if ok)}/"
-      f"{len(VEREDICTOS)})")
+      f"{len(VEREDICTOS)} verificaciones)"
+      f" + {len(MEDICIONES)} medición sin veredicto")
 print("=" * 78)
