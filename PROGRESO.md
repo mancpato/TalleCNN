@@ -1302,6 +1302,22 @@ completo tiene el detalle y la evidencia de cada uno):
   coherencia de D26 ausente de producción; y el costo de reconstruir
   `TalleCNN` + `load_state_dict` por modelo por época, nunca medido (V6 midió
   solo `calcular_grad_cam`/`extraer_feature_maps`).
+  **→ ✅ RESUELTO / DECIDIDO en §4.1.b y §4.2.a** (el hallazgo se conserva tal
+  como la auditoría lo encontró). Los tres elementos, por separado: (1) los
+  campos fijos `feature_maps_conv1`/`conv2` — resueltos en §4.2.a, D43, tanto
+  en `enjambre._crear_modelo` como en la spec §14, que queda anotada; (2) el
+  assert de coherencia de D26 — decidido en D42 (excepción explícita
+  `RuntimeError`, capturada por modelo, alojada donde se reconstruye el clon
+  desde snapshot), pendiente de implementar en §4.2.b; (3) el costo de
+  reconstruir `TalleCNN` + `load_state_dict` por modelo por época — MEDIDO en
+  §4.1.b, V8: ~1.358 ms de reconstrucción y ~0.923 ms de Grad-CAM por modelo
+  (n=13, segunda corrida, sin coste de inicialización en frío), ~18–20 ms por
+  época con ocho modelos.
+  **Cita corregida**: este bullet situaba los dos campos de la spec en
+  `:1084-1085`; la ubicación real hoy es `:1114-1115` (verificado en §4.2.a).
+  El archivo volvió a crecer por encima del punto citado — mismo modo de fallo
+  que el commit `d0d9317`. Se ancla por símbolo: spec §14, bloque
+  `modelos: list[{...}]`.
 - **Del arnés de §4.1.a**: V7(c) es **vacua** — medido, `logits[0,c].backward()`
   deja el decoder con **0 de 4** parámetros con `.grad`, porque `logits` no
   depende del decoder; la sub-prueba pasaría igual con la implementación que
@@ -1510,6 +1526,50 @@ Max/Avg contra 7×7 en "sin pool", ambas interpoladas a 28×28) **se ve** en
 intensidad**, así que ninguna política de normalización la toca y ninguna
 debe intentar compensarla. **Se declara, no se corrige** — coherente con el
 principio de la casa sobre requisitos de hardware.
+
+**D41** — El hilo visual vive en `visualizador.py` (archivo nuevo), no en
+`gradcam.py` como decía `TalleCNN_Plan.md` §4.2. Alojarlo ahí obligaría a
+importar `threading`, `queue` y `modelo.TalleCNN`, y a conocer la forma de
+`modelo_dict`, que es concepto de enjambre; se perdería el invariante auditable
+por grep de §4.1.a. Modelo de lectura PUSH, no pull: `visualizador.py` NO importa
+`app`. El hilo principal ensambla una petición autocontenida (arquitectura,
+referencia al `state_dict` del snapshot, tensor de imagen, clase objetivo, id de
+modelo, época) y la publica. Esto elimina de una vez el ciclo de imports
+`app ↔ visualizador` y la carrera entre `_purgar_snapshots_posteriores` (hilo de
+entrenamiento, `del snapshots[k]`) y una iteración del hilo visual sobre ese
+mismo dict. Es seguro porque los `state_dict` de snapshot son clones en CPU
+creados una vez y nunca mutados. Tres subdecisiones: (a) el clon se reconstruye
+SIEMPRE en CPU, sea cual sea el dispositivo de entrenamiento — los snapshots ya
+están en CPU, V6 midió estas redes más lentas en CUDA que en CPU para una sola
+imagen (1.665 ms contra 0.945 ms, dominadas por el arranque del núcleo) y así la
+tarjeta queda entera para entrenar; (b) la unidad de trabajo es el ENJAMBRE
+COMPLETO, no el modelo suelto: publicar celda a celda dejaría durante unos
+milisegundos unas celdas en la época nueva y otras en la vieja, que es la
+comparación descontrolada que D23 y §5.2 existen para impedir; el costo es la
+latencia de los ~18–20 ms que midió V8, irrelevante; (c) la cola de peticiones
+conserva solo la más reciente y descarta la anterior sin procesarla — una
+petición describe "el estado que hay que mostrar ahora", así que una vieja no
+vale nada. Con épocas de segundos casi nunca se dispara; al arrastrar el slider
+de §4.5 se disparará continuamente.
+
+**D42** — La comprobación de coherencia de D26 (`len(convs) ==
+len(arquitectura["filtros"])`) entra en producción como excepción explícita
+(`RuntimeError`), no como `assert`: un `assert` desaparece con `python -O`, y la
+forma explícita es además la que ya usa todo `gradcam.py`. Vive donde se
+reconstruye el clon desde snapshot, único punto del programa con la arquitectura
+declarada y la red construida a la vez — `visualizador.py`, en §4.2.b. El hilo la
+captura POR MODELO: la celda afectada queda vacía con aviso en consola y el resto
+del enjambre se sigue dibujando. Tumbar la aplicación entera por una celda es
+desproporcionado en una herramienta de aula; silenciar el fallo sería peor.
+
+**D43** — Los campos `feature_maps_conv1`/`feature_maps_conv2` del dict de
+modelo (`enjambre._crear_modelo`) se sustituyen por una única lista
+`feature_maps` de longitud variable, más `feature_maps_epoca` como hermano de
+`grad_cam_epoca`. Se descartó la alternativa de sacar los cinco campos de
+visualización del dict a un contenedor aparte del lado de la interfaz: es
+defendible, pero el dict ya trae `grad_cam_epoca`, o sea que la estructura ya
+preveía la distinción entre "época del modelo" y "época de lo dibujado", y ningún
+módulo lee todavía esos campos, así que migrar más adelante sería mecánico.
 
 ---
 
@@ -1757,10 +1817,17 @@ explícito al respecto. Tres elementos:
   imports permitidos de §4.1.a). Producción queda sin esa guarda. El
   llamador de §4.2 sí tiene `modelo_dict["arquitectura"]` a mano: ahí es
   donde toca reinstalarla.
-- ⚠️ **`feature_maps_conv1`/`feature_maps_conv2` de `enjambre._crear_modelo`
-  contradicen D26** (N va de 1 a 3, no siempre 2): convertir a lista en
-  §4.2 cuando se empiece a escribir en esos campos. No se toca en
-  §4.1.a — fuera de su alcance (solo `gradcam.py` y el arnés).
+  **Decisión tomada — D42 (§4.2.a)**: excepción explícita `RuntimeError`, no
+  `assert`, capturada por modelo, alojada donde se reconstruye el clon desde
+  snapshot. Se implementa en §4.2.b — todavía no está en producción.
+- ✅ **RESUELTO** — *era*: "`feature_maps_conv1`/`feature_maps_conv2` de
+  `enjambre._crear_modelo` contradicen D26 (N va de 1 a 3, no siempre 2):
+  convertir a lista en §4.2 cuando se empiece a escribir en esos campos. No
+  se toca en §4.1.a — fuera de su alcance (solo `gradcam.py` y el arnés)."
+  **Resuelto en §4.2.a, D43**: sustituidos por una única lista `feature_maps`
+  de longitud variable, más `feature_maps_epoca` como hermano de
+  `grad_cam_epoca`, tanto en `enjambre._crear_modelo` como en la spec §14,
+  que queda anotada.
 - ⚠️ **`EPS_NORM` y `TOL_DEGENERADA`** son constantes de módulo en
   `gradcam.py`. Mover a `config.py` cuando §4.3 (o quien primero
   necesite tocarlas desde la UI) lo justifique.

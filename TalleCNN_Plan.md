@@ -358,6 +358,15 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 
 ### 4.2 Hilo asíncrono de visualización
 
+> ⚠️ **Corregido — D41 (§4.2.a).** La primera viñeta de esta sección pone
+> `HiloVisual` en `gradcam.py`. Es incorrecto: ese archivo declara autocontención
+> en su docstring (solo `numpy`, `torch` y `typing`), propiedad verificada por
+> grep de imports en §4.1.a, y su propio docstring ya asigna a §4.2 tanto la
+> reconstrucción del clon desde snapshot (D20) como el hilo llamador. El hilo
+> vive en `visualizador.py`, archivo nuevo. Además, el hilo NO lee el estado del
+> motor: recibe peticiones autocontenidas desde el hilo principal (ver D41 en
+> `PROGRESO.md`).
+
 - `gradcam.py`: clase `HiloVisual(threading.Thread)` con `cola_ui: queue.Queue` y `señal_epoca: threading.Event`
 - El hilo espera `señal_epoca.wait()`, calcula Grad-CAMs y feature maps de todos los modelos activos, mete resultados en `cola_ui` como tuplas `('grad_cam', modelo_id, array)` y `('feature_maps', modelo_id, arrays)`
 - El render loop de Dear PyGui consume `cola_ui` en el frame callback y actualiza las texturas correspondientes

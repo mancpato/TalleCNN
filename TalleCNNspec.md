@@ -1111,8 +1111,8 @@ modelos: list[{
     # Visualización (actualizados por hilo asíncrono)
     grad_cam_actual:    np.ndarray|None,  # shape (H, W), valores [0,1]
     grad_cam_epoca:     int,              # época del último Grad-CAM calculado
-    feature_maps_conv1: np.ndarray|None, # shape (N_filtros, H, W)
-    feature_maps_conv2: np.ndarray|None,
+    feature_maps:       list[np.ndarray]|None,  # uno por bloque Conv (1 a 3)
+    feature_maps_epoca: int,              # época de los mapas dibujados
     imagen_rec:         np.ndarray|None, # solo si AE activo
 }]
 
@@ -1127,6 +1127,20 @@ cola_ui:        queue.Queue
 hilo_visual:    threading.Thread
 señal_epoca:    threading.Event
 ```
+
+> ⚠️ **Corregido — D43 (§4.2.a).** Los campos `feature_maps_conv1` y
+> `feature_maps_conv2` de este bloque asumían dos bloques Conv fijos, lo que
+> contradice D26: `len(arquitectura["filtros"])` va de 1 (A0/A1) a 3 (A4/A5).
+> Sustituidos por una única lista `feature_maps` de longitud variable. Se añade
+> `feature_maps_epoca`, hermano de `grad_cam_epoca`: al rebobinar con el slider
+> temporal (§4.5) hay que poder saber de qué época son los mapas dibujados, no
+> solo el mapa de calor.
+>
+> ⚠️ **Pendiente — D41 (§4.2.a).** El bloque `# Hilo asíncrono` de esta misma
+> sección (`cola_ui`, `hilo_visual`, `señal_epoca`) tampoco describe ya el
+> diseño vigente: D41 sustituye la señal por una cola de peticiones
+> autocontenidas con descarte de la petición anterior. Se corregirá en §4.2.c,
+> cuando el hilo exista y su forma real esté fijada.
 
 ---
 
