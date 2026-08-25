@@ -61,8 +61,12 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
         "snapshots": {0: snapshot_epoca_0},
         "grad_cam_actual": None,
         "grad_cam_epoca": 0,
-        "feature_maps_conv1": None,
-        "feature_maps_conv2": None,
+        # D43: lista de longitud variable — el número de bloques Conv va de 1 a
+        # 3 según la arquitectura (D26), no siempre 2. feature_maps_epoca es el
+        # hermano de grad_cam_epoca: sin él, al rebobinar con el slider temporal
+        # (§4.5) no habría forma de saber de qué época son los mapas dibujados.
+        "feature_maps": None,        # list[np.ndarray]|None, uno por bloque Conv
+        "feature_maps_epoca": 0,
         "imagen_rec": None,
     }
 
