@@ -1623,6 +1623,99 @@ sección propia, más abajo):
 
 ---
 
+### §4.2.b — visualizador.py, paquete visual verificado sin hilos (D41, D42) ✅
+
+La función PURA que convierte una **petición autocontenida** en el paquete
+visual de una época completa del enjambre. Sin hilos, sin colas y sin descarte
+de peticiones: eso es §4.2.c. El orden es deliberado — verificar la corrección
+de la función antes de meterle concurrencia de por medio, para que un fallo
+posterior no sea ambiguo entre "el cálculo está mal" y "la sincronización está
+mal".
+
+**Archivos** (dos, ambos nuevos; ningún archivo de código existente se tocó):
+
+- **`visualizador.py`** (raíz, producción). Cuatro `NamedTuple`
+  (`EntradaModelo`, `PeticionVisual`, `ResultadoModelo`, `PaqueteVisual`) y dos
+  funciones: `reconstruir_desde_snapshot(arquitectura, state_dict)` y
+  `calcular_paquete(peticion)`.
+- **`experimentos/verificar_visualizador.py`**, **versionado** (re-ejecutable y
+  respalda decisiones de diseño, como `inspeccionar_gradcam.py`). Invocación
+  `PYTHONPATH=. python experimentos/verificar_visualizador.py`, documentada en
+  su docstring. **No entrena**: `snapshots[0]` existe por construcción (D22) y
+  basta para las seis verificaciones.
+
+**Frontera de capas declarada y verificada por grep** — el núcleo de D41, que
+es lo que elimina el ciclo de imports `app ↔ visualizador` y obliga al modelo
+PUSH:
+
+```
+24:from typing import NamedTuple, Optional
+26:import torch
+27:import torch.nn as nn
+29:import gradcam
+30:from modelo import TalleCNN
+```
+
+Ni `config`, ni `app`, ni `estados`, ni `ui`, ni `dearpygui`, ni `enjambre`, ni
+`datos`. Ningún dato de esos módulos hizo falta: todo lo que el cálculo
+necesita viaja dentro de la petición, que es justo lo que D41 predecía.
+`numpy` cabe dentro de la frontera pero hoy no se importa — los arrays los
+produce `gradcam.py` y aquí solo se transportan.
+
+**`DISPOSITIVO_VISUAL = "cpu"` es portante, no decorativa.** Se definió primero
+como constante muerta (leída solo por un docstring) y se corrigió antes de
+commitear: `reconstruir_desde_snapshot` comprueba
+`next(red.parameters()).device.type` contra ella y lanza si no coinciden. Sin
+esa comprobación, un `.to(dispositivo)` añadido más adelante "por rendimiento"
+pasaría inadvertido y la constante quedaría mintiendo — la invariante de D41(a)
+se cumplía por **ausencia** de una llamada, que es la clase de garantía que un
+refactor rompe sin avisar. La comprobación cae dentro de la captura por modelo
+(D42): sería una celda vacía con aviso, no una caída.
+
+**Verificación** (números literales de la salida del arnés, no afirmaciones):
+
+| Prueba | Resultado |
+|---|---|
+| **V1** forma del paquete y asimetría de §13.2 | 3 resultados en el orden de la petición (`ids=[0, 3, 5]`), `cam.shape=(28, 28)` = `imagen.shape[-2:]` en los tres. Con **A3 seleccionado**: `feature_maps=2` en A3, `None` en A0 y A5. Con **A5 seleccionado**: `feature_maps=3` en A5, `None` en A3 — la asimetría **sigue al seleccionado, no a una posición fija**. `len(feature_maps) == len(arquitectura["filtros"])` en ambos casos |
+| **V2** guarda D42 discrimina | **(a) sano**: no lanza — `training=False`, `dispositivo='cpu'`, `convs=3`, `declarados=3`. **(b) roto** (parche temporal de `localizar_convs` a `[:-1]`): lanza `RuntimeError` citando D26/D42 y con **los dos números** (`tiene 2 … declara 3`). Restaurado en `finally` y comprobado: `localizar_convs restaurado: True` |
+| **V3** captura por modelo (D42) | Celda saboteada (arquitectura de A3 con snapshot de A0, rechazado por `strict=True`): el paquete sigue trayendo **3** resultados; el saboteado con `cam=None` y `error` poblado; los otros dos con `cam` no `None` y `error=None` |
+| **V4** D20 sobre la red viva (modelo con BN) | `V2 BN` elegido **leyendo `arquitectura["usar_bn"]`**, no por posición. 18 claves comparadas, 4 buffers BN (`running_mean`/`running_var`): `max\|diff\| = 0` **exacto** tras `calcular_paquete`. **Contraejemplo**: forward directo en `.train()` sobre la misma red viva da `max\|diff\| = 1` — la prueba discrimina |
+| **V5** costo real por época | Enjambre real de la máquina: **`cuda`, 8 modelos** (cap GPU). `calcular_paquete` entero, reconstrucción incluida, n=20 tras 3 de calentamiento: **media `33.053 ms`, peor `75.874 ms`, mejor `23.004 ms`**, `4.132 ms` por modelo. Segunda corrida: media `30.603 ms` |
+| **V6** los snapshots no se mutan | 3 entradas, 22 claves comparadas, `max\|diff\| = 0` |
+
+**V5 mide 33 ms, no los 18–20 ms que proyectó V8 — ~1.65× por encima del
+techo de la proyección**, y el peor caso (`75.874 ms`) es ~3.8×. El arnés
+imprime "cuadra: True" porque compara contra una banda 0.5×–2× **elegida al
+escribir el arnés, no heredada de ninguna decisión**; esa banda es lo bastante
+ancha como para tragarse el desfase y **no debe leerse como validación de la
+proyección**. La cifra que vale es 33 ms. Hipótesis no verificada del desfase:
+V8 midió sobre el trío de *profundidad* y extrapoló desde un modelo, mientras
+V5 mide el módulo *variantes* completo (con AE y BN, más pesados) y con el
+enjambre entrenando en CUDA. **No se ajustó nada** para hacer coincidir los
+números. La conclusión operativa no cambia: 33 ms contra épocas de segundos
+deja margen de sobra, que es lo que la deuda preguntaba.
+
+**V4 sin el contraejemplo no probaría nada.** Un `max|diff| = 0` es compatible
+con "el paquete no muta la red viva" y con "en este arnés nada muta nunca". El
+forward en `.train()` que sí produce `max|diff| = 1` es lo que separa las dos
+lecturas.
+
+**El parche de V2(b) es necesario porque la incoherencia de D26 no se puede
+provocar por datos**: la arquitectura declarada y la red construida salen del
+mismo dict, así que `TalleCNN` siempre construye tantas `Conv2d` como filtros
+declara. El modo de fallo que D42 teme es un cambio futuro en `modelo.py` o en
+el escaneo, y simularlo exige parchear. Por eso el restaurado va en `finally`
+y no al final del bloque feliz: una excepción que dejara `gradcam` parcheado
+haría que V3–V6 corrieran contra un módulo corrupto y sus veredictos no
+significarían nada.
+
+**Único caso que aborta el paquete entero**: que `modelo_seleccionado` no esté
+entre los ids de la petición. No es una celda rota sino una petición mal
+ensamblada por el llamador (§4.2.c), y silenciarlo dejaría al usuario sin
+galería y sin explicación.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
@@ -1831,14 +1924,24 @@ explícito al respecto. Tres elementos:
 - ⚠️ **`EPS_NORM` y `TOL_DEGENERADA`** son constantes de módulo en
   `gradcam.py`. Mover a `config.py` cuando §4.3 (o quien primero
   necesite tocarlas desde la UI) lo justifique.
-- ⚠️ **V6 (§4.1.a) mide solo `calcular_grad_cam`/`extraer_feature_maps`,
-  NO el costo real por época del hilo visual.** D20 obliga, antes de
-  cualquiera de las dos, a construir `TalleCNN(arquitectura)` nuevo (con
-  inicialización Xavier completa) y cargarle el `state_dict` del
-  snapshot correspondiente — por modelo y por época. Ese costo de
-  reconstrucción NO está medido. La conclusión de margen holgado (§4.1.a,
-  ~4159× en CPU) se apoya en el número fácil de obtener, no en el costo
-  real del hilo visual; medirlo en §4.2 antes de darlo por bueno.
+- ✅ **RESUELTO** — *era*: "V6 (§4.1.a) mide solo
+  `calcular_grad_cam`/`extraer_feature_maps`, NO el costo real por época del
+  hilo visual. D20 obliga, antes de cualquiera de las dos, a construir
+  `TalleCNN(arquitectura)` nuevo (con inicialización Xavier completa) y
+  cargarle el `state_dict` del snapshot correspondiente — por modelo y por
+  época. Ese costo de reconstrucción NO está medido. La conclusión de margen
+  holgado (§4.1.a, ~4159× en CPU) se apoya en el número fácil de obtener, no
+  en el costo real del hilo visual; medirlo en §4.2 antes de darlo por bueno."
+  **Medido en §4.2.b, V5**: `calcular_paquete` ENTERO — reconstrucción
+  incluida — sobre el enjambre real de la máquina (`cuda`, 8 modelos), n=20
+  tras 3 de calentamiento: **media `33.053 ms`, peor `75.874 ms`, mejor
+  `23.004 ms`**, `4.132 ms` por modelo; segunda corrida, media `30.603 ms`.
+  Margen holgado confirmado contra épocas de segundos, ahora sí sobre el
+  costo real y no sobre el número fácil. **Con una salvedad que la entrada de
+  §4.2.b desarrolla**: 33 ms es ~1.65× el techo de los 18–20 ms que proyectó
+  V8 (§4.1.b), y el "cuadra: True" que imprime el arnés sale de una banda
+  0.5×–2× elegida al escribirlo, no de ninguna decisión previa. No se ajustó
+  nada para hacer coincidir los números.
 - ✅ **RESUELTO** — *era*: "§4.1.b necesita `datos.desnormalizar(tensor,
   dataset_nombre) -> tensor en [0,1]`, que NO existe todavía. Arranca
   importando las LUTs viridis/inferno de `visual.py` (ya existe) para el
