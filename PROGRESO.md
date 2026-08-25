@@ -1642,7 +1642,8 @@ mal".
   respalda decisiones de diseño, como `inspeccionar_gradcam.py`). Invocación
   `PYTHONPATH=. python experimentos/verificar_visualizador.py`, documentada en
   su docstring. **No entrena**: `snapshots[0]` existe por construcción (D22) y
-  basta para las seis verificaciones.
+  basta para las **cinco verificaciones y la medición** (V1–V4 y V6 pasan o
+  fallan; V5 informa, ver más abajo).
 
 **Frontera de capas declarada y verificada por grep** — el núcleo de D41, que
 es lo que elimina el ciclo de imports `app ↔ visualizador` y obliga al modelo
@@ -1679,25 +1680,77 @@ refactor rompe sin avisar. La comprobación cae dentro de la captura por modelo
 | **V1** forma del paquete y asimetría de §13.2 | 3 resultados en el orden de la petición (`ids=[0, 3, 5]`), `cam.shape=(28, 28)` = `imagen.shape[-2:]` en los tres. Con **A3 seleccionado**: `feature_maps=2` en A3, `None` en A0 y A5. Con **A5 seleccionado**: `feature_maps=3` en A5, `None` en A3 — la asimetría **sigue al seleccionado, no a una posición fija**. `len(feature_maps) == len(arquitectura["filtros"])` en ambos casos |
 | **V2** guarda D42 discrimina | **(a) sano**: no lanza — `training=False`, `dispositivo='cpu'`, `convs=3`, `declarados=3`. **(b) roto** (parche temporal de `localizar_convs` a `[:-1]`): lanza `RuntimeError` citando D26/D42 y con **los dos números** (`tiene 2 … declara 3`). Restaurado en `finally` y comprobado: `localizar_convs restaurado: True` |
 | **V3** captura por modelo (D42) | Celda saboteada (arquitectura de A3 con snapshot de A0, rechazado por `strict=True`): el paquete sigue trayendo **3** resultados; el saboteado con `cam=None` y `error` poblado; los otros dos con `cam` no `None` y `error=None` |
-| **V4** D20 sobre la red viva (modelo con BN) | `V2 BN` elegido **leyendo `arquitectura["usar_bn"]`**, no por posición. 18 claves comparadas, 4 buffers BN (`running_mean`/`running_var`): `max\|diff\| = 0` **exacto** tras `calcular_paquete`. **Contraejemplo**: forward directo en `.train()` sobre la misma red viva da `max\|diff\| = 1` — la prueba discrimina |
-| **V5** costo real por época | Enjambre real de la máquina: **`cuda`, 8 modelos** (cap GPU). `calcular_paquete` entero, reconstrucción incluida, n=20 tras 3 de calentamiento: **media `33.053 ms`, peor `75.874 ms`, mejor `23.004 ms`**, `4.132 ms` por modelo. Segunda corrida: media `30.603 ms` |
+| **V4** D20 sobre la red viva (modelo con BN) | `V2 BN` elegido **leyendo `arquitectura["usar_bn"]`**, no por posición. 18 claves comparadas, 4 buffers BN. Comparación **separada en dos grupos** (§4.2.b.1): tras `calcular_paquete`, **estadísticas `max\|diff\| = 0`** (16 claves) y **contador `= 0`** (2 claves). **Contraejemplo** en `.train()`: **estadísticas `0.0884995`**, contador `1` — las cuatro condiciones (a)(b)(c)(d) se cumplen |
+| **V5** costo real por época *(medición, sin veredicto)* | Enjambre real de la máquina: **`cuda`, 8 modelos** (cap GPU), clones en CPU. `calcular_paquete` entero, reconstrucción incluida, n=20 tras **8** de calentamiento (`max(3, n_modelos)`): **mediana `22.511 ms`, p90 `26.243 ms`, min `20.086 ms`, max `30.488 ms`**; `2.814 ms` por modelo. Media `23.070 ms`, informativa — no describe esta distribución |
 | **V6** los snapshots no se mutan | 3 entradas, 22 claves comparadas, `max\|diff\| = 0` |
 
-**V5 mide 33 ms, no los 18–20 ms que proyectó V8 — ~1.65× por encima del
-techo de la proyección**, y el peor caso (`75.874 ms`) es ~3.8×. El arnés
-imprime "cuadra: True" porque compara contra una banda 0.5×–2× **elegida al
-escribir el arnés, no heredada de ninguna decisión**; esa banda es lo bastante
-ancha como para tragarse el desfase y **no debe leerse como validación de la
-proyección**. La cifra que vale es 33 ms. Hipótesis no verificada del desfase:
-V8 midió sobre el trío de *profundidad* y extrapoló desde un modelo, mientras
-V5 mide el módulo *variantes* completo (con AE y BN, más pesados) y con el
-enjambre entrenando en CUDA. **No se ajustó nada** para hacer coincidir los
-números. La conclusión operativa no cambia: 33 ms contra épocas de segundos
-deja margen de sobra, que es lo que la deuda preguntaba.
+#### Corrección de §4.2.b.1 — la proyección de V8 era correcta
+
+La primera redacción de esta entrada afirmaba que V5 medía 33 ms contra los
+18–20 ms proyectados por V8 (§4.1.b) y daba por bueno el desfase. **Era V5 lo
+que estaba mal, no V8.** Mediciones de diagnóstico posteriores, todas con
+enjambre `variantes` (8 modelos), Fashion-MNIST, enjambre en `cuda` y clones en
+CPU:
+
+- **Hipótesis "el autoencoder lo explica" — DESCARTADA.** Coste por modelo:
+  `kernel` **2.960 ms** contra `variantes` **3.104 ms**. Un 5% entre un módulo
+  sin AE/BN y otro con la mitad de cada uno; no explica un 65%.
+- **Hipótesis "el régimen de medición lo explica" — DESCARTADA.** Régimen
+  repetido (cada modelo 30 veces seguidas) contra régimen secuencia (los 8
+  distintos en fila, 30 pasadas), mediana por modelo: V0 `1.881`/`1.886`, V1 AE
+  `2.288`/`2.311`, V2 BN `2.440`/`2.382`, V3 Aug `1.875`/`1.871`, V4 AE+BN
+  `2.794`/`2.798`, V5 AE+Aug `2.305`/`2.297`, V6 BN+Aug `2.376`/`2.374`, V7
+  AE+BN+Aug `2.832`/`2.803`. Diferencias **por debajo del 3% en los ocho**.
+- **La causa era el estadístico.** V5 reportaba la **media** de una distribución
+  con cola derecha larga, con solo 3 pasadas de calentamiento para 8
+  arquitecturas distintas. Esa media varía entre corridas **sin que cambie el
+  código**: esta entrada documentó `33.053 ms` y la corrida de auditoría dio
+  `24.213 ms` (min `19.739`, max `68.642`) del mismo commit.
+
+**La cifra que vale es la mediana.** Diagnóstico en régimen secuencia: mediana
+**`19.091 ms`** por pasada, p90 `20.772`, min `18.815`, max `22.264`; la suma de
+medianas individuales da `18.792 ms`. Sumados los `0.3–0.45 ms` de
+`extraer_feature_maps` del seleccionado que midió V6 de §4.1.a, salen
+~`19.2–19.5 ms`, contra el `min=19.739` que la propia V5 reportaba. **La
+proyección de V8 (18–20 ms/época con 8 modelos) era correcta.** El arnés
+corregido, en su corrida de §4.2.b.1, da mediana `22.511 ms` y p90 `26.243 ms`
+—algo por encima del diagnóstico, misma máquina en otro momento— frente a una
+media que oscilaba entre 24 y 33.
+
+**Hallazgo que las medias con cola enterraban: la arquitectura sí cuesta.** V0
+base `1.881 ms` contra V7 AE+BN+Aug `2.832 ms`, un **50% más**. El autoencoder
+añade ~`0.42 ms` y BatchNorm ~`0.53 ms`, y **se suman**. Es coste por modelo, no
+ruido, y §4.2.c debe contar con que un enjambre de variantes pesadas cuesta
+sensiblemente más que uno de arquitecturas base.
+
+**El veredicto de V5 estaba cableado, no solo era ancho.** La primera redacción
+registró que la banda `0.5×–2×` en torno a la proyección de V8 la había elegido
+quien escribió el arnés y era lo bastante ancha para tragarse casi cualquier
+cosa. Al auditarla se vio algo peor: **su resultado nunca llegaba al veredicto**
+— `anotar()` recibía `True` cableado y la comparación solo se imprimía. **V5 no
+podía fallar bajo ninguna circunstancia.** Por eso se retiró entera en vez de
+estrecharla: V5 pasa a ser una **medición sin veredicto**, y el recuento global
+del arnés es ahora 5 verificaciones más 1 medición. Se deja el registro porque
+un criterio de aceptación elegido por quien ejecuta la prueba, y encima
+desconectado del resultado, es exactamente lo que no debe borrarse.
+
+**V4 discriminaba por el motivo equivocado (corregido en §4.2.b.1).** El
+contraejemplo daba `max|diff| = 1` **exacto**, y ese `1` no venía de
+`running_mean` ni de `running_var`: venía de `num_batches_tracked`, un contador
+entero que pasa de 0 a 1 con un solo forward en modo entrenamiento y que domina
+cualquier `max|diff|` global. Demostraba que **algo** mutaba —lo mínimo— pero no
+que mutaran las estadísticas de normalización, que es lo que D20 afirma. Ahora
+la comparación separa **estadísticas** de **contador** en los dos lados y exige
+cuatro condiciones: tras `calcular_paquete`, ambos `= 0`; tras el contraejemplo,
+ambos `> 0`. La que sostiene D20 es la tercera, y da **`0.0884995`** — que cae
+justo sobre el `~0.085` que la V3 de §4.1.a midió como contaminación real de las
+estadísticas, confirmación independiente de que ahora se mide lo que se dice
+medir. Sin la separación, un contraejemplo que solo moviera el contador pasaría
+la prueba sin demostrar nada.
 
 **V4 sin el contraejemplo no probaría nada.** Un `max|diff| = 0` es compatible
 con "el paquete no muta la red viva" y con "en este arnés nada muta nunca". El
-forward en `.train()` que sí produce `max|diff| = 1` es lo que separa las dos
+forward en `.train()` que sí mueve las estadísticas es lo que separa las dos
 lecturas.
 
 **El parche de V2(b) es necesario porque la incoherencia de D26 no se puede
@@ -1932,16 +1985,21 @@ explícito al respecto. Tres elementos:
   época. Ese costo de reconstrucción NO está medido. La conclusión de margen
   holgado (§4.1.a, ~4159× en CPU) se apoya en el número fácil de obtener, no
   en el costo real del hilo visual; medirlo en §4.2 antes de darlo por bueno."
-  **Medido en §4.2.b, V5**: `calcular_paquete` ENTERO — reconstrucción
-  incluida — sobre el enjambre real de la máquina (`cuda`, 8 modelos), n=20
-  tras 3 de calentamiento: **media `33.053 ms`, peor `75.874 ms`, mejor
-  `23.004 ms`**, `4.132 ms` por modelo; segunda corrida, media `30.603 ms`.
-  Margen holgado confirmado contra épocas de segundos, ahora sí sobre el
-  costo real y no sobre el número fácil. **Con una salvedad que la entrada de
-  §4.2.b desarrolla**: 33 ms es ~1.65× el techo de los 18–20 ms que proyectó
-  V8 (§4.1.b), y el "cuadra: True" que imprime el arnés sale de una banda
-  0.5×–2× elegida al escribirlo, no de ninguna decisión previa. No se ajustó
-  nada para hacer coincidir los números.
+  **Medido en §4.2.b, V5; cifras corregidas en §4.2.b.1**: `calcular_paquete`
+  ENTERO — reconstrucción incluida — sobre el enjambre real de la máquina
+  (`cuda`, 8 modelos, clones en CPU), n=20 tras 8 de calentamiento: **mediana
+  `22.511 ms`, p90 `26.243 ms`, min `20.086 ms`, max `30.488 ms`**, `2.814 ms`
+  por modelo. Diagnóstico en régimen secuencia, más controlado: mediana
+  **`19.091 ms`**, p90 `20.772`, min `18.815`, max `22.264`. Margen holgado
+  confirmado contra épocas de segundos, ahora sí sobre el costo real.
+  **La primera redacción de este bullet daba `33.053 ms` de media y trataba
+  el desfase contra V8 como real: era falso.** V8 (§4.1.b, 18–20 ms/época con
+  8 modelos) **era correcta**; lo que fallaba era el estadístico de V5, que
+  reportaba la media de una distribución con cola derecha larga y variaba
+  entre 24 y 33 ms de una corrida a otra sin cambiar el código. V5 usa ahora
+  mediana y p90, y **dejó de emitir veredicto**: su banda `0.5×–2×` no solo era
+  ancha, es que su resultado nunca llegaba a `anotar()`, que recibía `True`
+  cableado. Detalle completo en la entrada de §4.2.b.
 - ✅ **RESUELTO** — *era*: "§4.1.b necesita `datos.desnormalizar(tensor,
   dataset_nombre) -> tensor en [0,1]`, que NO existe todavía. Arranca
   importando las LUTs viridis/inferno de `visual.py` (ya existe) para el
