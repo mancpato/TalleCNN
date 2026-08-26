@@ -524,6 +524,121 @@ def v8():
     print(f"  (mín={min(tiempos)*1000:.4f} ms  máx={max(tiempos)*1000:.4f} ms)")
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# V9 — ejercer estados.py (y app.procesar_eventos) SIN contexto dpg
+# ════════════════════════════════════════════════════════════════════════════
+#
+# D44. Cada caso corre en su propio subproceso porque, según V2, tocar dpg sin
+# create_context() aborta el intérprete sin dejar excepción capturable: dentro
+# del mismo proceso no habría forma de reportar el desenlace.
+#
+# Ningún caso llama a app.arrancar(): cuesta ~1.3 s de carga de dataset por
+# subproceso (V4) y el sujeto de V9 es la frontera con dpg, no el motor. Los
+# casos que necesitan app.motor.modelos inyectan en memoria la forma mínima
+# que su rama recorre.
+#
+# Las TRES ramas de procesar_eventos no son equivalentes:
+#   - "epoca_fin"  → estados.app.epoca + _imprimir_epoca. LIMPIA de dpg.
+#   - "terminado"  → estados.notificar / estados.converger. Toca dpg hoy.
+#   - "error"      → estados.notificar / estados.detener.  Toca dpg hoy.
+# Por eso el caso 4 es un CONTROL, no una prueba del refactor: se espera que
+# devuelva 0 tanto en 922b3a0 como después de D44. Su función es avisar si esa
+# rama deja algún día de estar limpia de dpg. No es evidencia de nada más.
+#
+# Expectativas en el commit previo al refactor (D44 sin aplicar):
+#   casos 1, 2, 3, 5, 6 → returncode -11 (muerte de proceso, sin traceback)
+#   caso 4 (control)    → returncode 0
+# Tras el refactor, 1/2/3/5/6 pasan a 0 y el caso 4 sigue en 0.
+#
+# Esta verificación no ajusta su expectativa al resultado: imprime el
+# returncode crudo de cada caso. Un returncode 1 CON traceback en 1/2/3/5/6
+# significaría que el caso aborta ANTES de llegar a dpg y por tanto no mide lo
+# que pretende.
+
+CASOS_V9 = [
+    ("caso 1: estados.notificar('prueba')",
+     "import estados\n"
+     "estados.notificar('prueba')\n"
+     "print('RESULTADO: notificar ok, texto=',\n"
+     "      repr(estados.app.notificacion_texto))\n"),
+
+    ("caso 2: estado='RUNNING' -> estados.detener()",
+     "import estados\n"
+     "estados.app.estado = 'RUNNING'\n"
+     "estados.detener()\n"
+     "print('RESULTADO: detener ok, estado=', repr(estados.app.estado))\n"),
+
+    ("caso 3: estados.resetear()",
+     "import estados\n"
+     "estados.resetear()\n"
+     "print('RESULTADO: resetear ok, estado=', repr(estados.app.estado),\n"
+     "      'epoca=', estados.app.epoca)\n"),
+
+    ("caso 4 [CONTROL]: procesar_eventos con ('epoca_fin', 1)",
+     "import app, estados\n"
+     "app.motor.modelos = [{'id': 0, 'etiqueta': 'falso',\n"
+     "                      'historial': [], 'estado': 'activo'}]\n"
+     "estados.app.estado = 'RUNNING'\n"
+     "app.cola_eventos.put(('epoca_fin', 1))\n"
+     "app.procesar_eventos()\n"
+     "print('RESULTADO: procesar_eventos ok, estado=',\n"
+     "      repr(estados.app.estado), 'epoca=', estados.app.epoca)\n"),
+
+    ("caso 5: procesar_eventos con ('terminado',)",
+     "import app, estados\n"
+     "app.motor.modelos = [{'estado': 'activo'}]\n"
+     "estados.app.estado = 'RUNNING'\n"
+     "app.cola_eventos.put(('terminado',))\n"
+     "app.procesar_eventos()\n"
+     "print('RESULTADO: procesar_eventos ok, estado=',\n"
+     "      repr(estados.app.estado))\n"),
+
+    ("caso 6: procesar_eventos con ('error', 'prueba')",
+     "import app, estados\n"
+     "estados.app.estado = 'RUNNING'\n"
+     "app.cola_eventos.put(('error', 'prueba'))\n"
+     "app.procesar_eventos()\n"
+     "print('RESULTADO: procesar_eventos ok, estado=',\n"
+     "      repr(estados.app.estado))\n"),
+]
+
+
+def v9():
+    titulo("V9 — estados.py sin ventana: transiciones y procesar_eventos (D44)")
+    print("  Cada caso en subproceso propio, SIN dpg.create_context().")
+    print("  Ninguno llama a app.arrancar(): se inyecta en memoria la forma")
+    print("  mínima de app.motor.modelos que recorre cada rama.")
+    print("  El caso 4 es CONTROL: su rama está limpia de dpg y debe dar 0")
+    print("  antes y después del refactor. No es evidencia de D44.")
+    print("  Se reporta returncode/stdout/stderr crudos, sin veredicto cableado.")
+
+    desenlaces = []
+    for etiqueta, cuerpo in CASOS_V9:
+        sub("V9 — " + etiqueta)
+        codigo = f"import sys; sys.path.insert(0, {str(RAIZ)!r})\n" + cuerpo
+        r = correr_subproceso(codigo, etiqueta)
+        clase, detalle = clasificar(r)
+        print(f"  → desenlace={clase}  returncode={r.returncode}  detalle={detalle}")
+        desenlaces.append((etiqueta, clase, r.returncode, detalle))
+
+    sub("V9 — tabla resumen de desenlaces")
+    for etiqueta, clase, rc, detalle in desenlaces:
+        print(f"  rc={rc:<5} {clase:<16} {etiqueta}")
+
+    muertos = [e for e, c, _, _ in desenlaces if c == "muerte_proceso"]
+    print(f"  → casos que MATAN el proceso: {len(muertos)} de {len(desenlaces)}")
+    for e in muertos:
+        print(f"      {e}")
+
+    # Un caso que aborta con traceback no llegó a dpg: no mide lo que pretende.
+    # Se señala aquí porque es un modo de fallo distinto de -11 y de 0.
+    abortados = [(e, d) for e, c, _, d in desenlaces if c == "excepcion"]
+    print(f"  → casos que abortan con TRACEBACK (no llegan a dpg): "
+          f"{len(abortados)} de {len(desenlaces)}")
+    for e, d in abortados:
+        print(f"      {e}  →  {d}")
+
+
 def estados_dispositivo():
     import estados
     return estados.app.dispositivo
@@ -553,6 +668,7 @@ def main():
     v6()
     v7()
     v8()
+    v9()
 
     titulo("Fin del informe")
 
