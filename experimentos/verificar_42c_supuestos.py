@@ -136,6 +136,12 @@ def v1():
 # ════════════════════════════════════════════════════════════════════════════
 # V2 — Dear PyGui sin contexto creado (cada caso en subproceso separado)
 # ════════════════════════════════════════════════════════════════════════════
+#
+# El caso A seguirá muriendo con -11 para siempre, y eso es correcto: mide el
+# comportamiento de dearpygui EN CRUDO, no el de nuestro código. D44 sacó dpg
+# de estados.py; no cambió (ni podía cambiar) lo que hace la librería cuando se
+# la llama sin contexto. Un día en que el caso A devolviera un valor sería
+# noticia sobre dearpygui, no sobre TalleCNN.
 
 CODIGO_V2_A = (
     "import dearpygui.dearpygui as dpg\n"
@@ -201,6 +207,24 @@ def v2():
 # ════════════════════════════════════════════════════════════════════════════
 # V3 — caché de dataset ausente (monkeypatch en memoria, sin borrar disco)
 # ════════════════════════════════════════════════════════════════════════════
+#
+# CAMBIO DE GÉNERO tras d5ce397 (D44). Nació como prueba DIAGNÓSTICA: el caso
+# parcheado moría con -11 y el control retornaba, y su veredicto exigía que los
+# dos DIFIRIERAN — la diferencia era la prueba del defecto. Ese defecto era la
+# vía app.cargar_dataset → datos.obtener_dataset(notificar_descarga=
+# estados.notificar) → dpg.does_item_exist sin contexto.
+#
+# D44 lo arregló. Los dos casos dan ahora returncode 0, y exigir que difieran
+# convertiría el arreglo en un falso fallo. La capacidad de discriminación de
+# una prueba es relativa a un defecto concreto: extinguido el defecto, la
+# prueba no se rompe, cambia de género. V3 es hoy una prueba de REGRESIÓN y su
+# criterio se reescribe en consecuencia:
+#
+#   AMBOS casos deben dar returncode 0.
+#   Un desenlace distinto de 0 en CUALQUIERA de los dos es el fallo.
+#
+# La mecánica no cambia: mismo parcheo, mismos dos casos, misma ejecución en
+# subproceso. Solo cambia qué significa el resultado.
 
 CODIGO_V3 = r'''
 import sys, traceback
@@ -264,14 +288,20 @@ def v3(en_subproceso):
             finally:
                 datos._dataset_en_cache = original
 
-    sub("V3 — comparación explícita parcheado vs control")
+    sub("V3 — regresión: ambos casos deben retornar (returncode 0)")
+    print("  Criterio vigente desde d5ce397 (D44): la vía de notificación de")
+    print("  descarga ya no toca dpg, así que cargar_dataset() debe retornar")
+    print("  con y sin caché. Que los dos casos coincidan es lo CORRECTO aquí;")
+    print("  antes de D44 lo correcto era que difirieran (ver cabecera).")
+    print()
     for k, v in resultados.items():
         print(f"  {k}: desenlace={v[0]}  detalle={v[1]}")
-    vals = list(resultados.values())
-    if vals[0] == vals[1]:
-        print("  ⚠ Los dos casos dan la MISMA salida.")
+    print()
+    fallidos = [k for k, v in resultados.items() if v[0] != "valor"]
+    if fallidos:
+        print(f"  ⚠ REGRESIÓN — no retornaron limpiamente: {fallidos}")
     else:
-        print("  Los dos casos dan salidas DISTINTAS.")
+        print("  Los dos casos retornaron limpiamente (returncode 0).")
 
 
 # ════════════════════════════════════════════════════════════════════════════
