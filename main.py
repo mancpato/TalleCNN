@@ -44,9 +44,19 @@ def main():
     # un hilo aparte que nunca toca dpg ni escribe en estados.app — todas las
     # transiciones de estado nacen de app.procesar_eventos(), en este hilo
     # (D31).
+    #
+    # El orden de las cuatro llamadas importa (D44). estados.py ya no pinta
+    # nada, así que el frame se compone en dos tiempos: primero se mueve el
+    # estado (reloj de la notificación y drenaje de la cola), después se pinta
+    # lo que ese estado dice. Sincronizar ANTES de procesar_eventos() pintaría
+    # el estado del frame anterior y retrasaría un frame toda transición
+    # nacida del hilo — un 'terminado' cambiaría la etiqueta del botón con
+    # 16 ms de desfase respecto al resto del frame.
     while dpg.is_dearpygui_running():
         estados.actualizar_notificacion()
         app.procesar_eventos()
+        ui.sincronizar_controles()
+        ui.sincronizar_notificacion()
         dpg.render_dearpygui_frame()
 
     dpg.destroy_context()

@@ -4,10 +4,20 @@ Máquina de estados (IDLE/RUNNING/PAUSED/CONVERGED) y sistema de
 notificaciones temporales. Única fuente de verdad sobre el estado de la app.
 Las funciones de transición son las únicas que deben modificar `estado_actual`;
 ui.py y main.py consultan pero no modifican directamente.
+
+D44 — estado puro, cero widgets: este módulo NO importa dearpygui y no llama
+a dpg por ninguna vía. Las transiciones solo cambian estado; el pintado de los
+controles y de la notificación vive en ui.sincronizar_controles() y
+ui.sincronizar_notificacion(), que main.py invoca una vez por frame. La
+dirección de dependencia es ui → estados, nunca al revés.
+
+El motivo es verificable: tocar dpg sin create_context() aborta el proceso con
+SIGSEGV y sin traceback, así que mientras estados.py llamara a dpg no se podía
+ejercer ni la máquina de estados ni app.procesar_eventos() sin abrir ventana
+(V2 y V9 de experimentos/verificar_42c_supuestos.py).
 """
 
 import time
-import dearpygui.dearpygui as dpg
 
 import config
 
@@ -58,25 +68,21 @@ def iniciar_entrenamiento():
     inalcanzables — ui.cb_boton_principal despacha por estado."""
     if app.en_estado(IDLE):
         app.transicionar(RUNNING)
-        _actualizar_controles_estado()
 
 
 def detener():
     if app.en_estado(RUNNING):
         app.transicionar(PAUSED)
-        _actualizar_controles_estado()
 
 
 def continuar():
     if app.en_estado(PAUSED):
         app.transicionar(RUNNING)
-        _actualizar_controles_estado()
 
 
 def converger():
     if app.en_estado(RUNNING):
         app.transicionar(CONVERGED)
-        _actualizar_controles_estado()
 
 
 def reiniciar():
@@ -93,41 +99,33 @@ def resetear():
     o módulo activo."""
     app.epoca = 0
     app.transicionar(IDLE)
-    _actualizar_controles_estado()
-
-
-def _actualizar_controles_estado():
-    """Sincroniza con el estado actual la etiqueta del botón principal y
-    la visibilidad del botón secundario 'Reiniciar' (D17: visible solo en
-    PAUSED — en CONVERGED el botón principal ya se llama 'Reiniciar' y
-    hace lo mismo). Solo actúa sobre los tags que ya existen."""
-    if dpg.does_item_exist("btn_principal"):
-        dpg.configure_item("btn_principal",
-                            label=ETIQUETA_BOTON[app.estado])
-    if dpg.does_item_exist("btn_reiniciar"):
-        dpg.configure_item("btn_reiniciar", show=app.en_estado(PAUSED))
 
 
 # ── Sistema de notificaciones (§9.4) ────────────────────────────────────────
 
 def notificar(texto: str):
-    """Registra un mensaje temporal. Se muestra en la zona de notificación
-    de Panel 3/4 durante config.DURACION_NOTIF_S segundos."""
+    """Registra un mensaje temporal, sin pintarlo: lo pinta
+    ui.sincronizar_notificacion() en el siguiente frame (D44).
+
+    notificacion_hasta queda en 0.0, que aquí significa PENDIENTE DE MOSTRAR,
+    no 'caducada' — el reloj lo arranca actualizar_notificacion()."""
     app.notificacion_texto = texto
-    app.notificacion_hasta = time.time() + config.DURACION_NOTIF_S
-    if dpg.does_item_exist("txt_notif"):
-        dpg.set_value("txt_notif", texto)
-        dpg.configure_item("grp_notif_cw", show=True)
+    app.notificacion_hasta = 0.0
 
 
 def actualizar_notificacion():
-    """Llamado en cada frame desde main.py. Oculta la notificación si
-    expiró el tiempo de visualización."""
-    if app.notificacion_hasta and time.time() > app.notificacion_hasta:
+    """Llamada en cada frame desde main.py. Lógica pura de reloj, sin dpg.
+
+    El reloj arranca cuando el render loop VE la notificación por primera vez,
+    no cuando se registra. Sin esto, un aviso emitido mientras el loop está
+    bloqueado (p. ej. durante app.arrancar(), 0.5–1.3 s medidos en V4) podría
+    consumir su ventana de config.DURACION_NOTIF_S y caducar sin haberse
+    pintado nunca."""
+    if app.notificacion_texto and app.notificacion_hasta == 0.0:
+        app.notificacion_hasta = time.time() + config.DURACION_NOTIF_S
+    elif app.notificacion_hasta > 0.0 and time.time() > app.notificacion_hasta:
         app.notificacion_texto = ""
         app.notificacion_hasta = 0.0
-        if dpg.does_item_exist("grp_notif_cw"):
-            dpg.configure_item("grp_notif_cw", show=False)
 
 
 # Mensajes estándar de notificación (§9.4 de la spec de TalleRNA, adaptado)

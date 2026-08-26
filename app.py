@@ -275,8 +275,9 @@ def detener_hilo() -> bool:
 # estados que estas guardas existen para impedir.
 
 def iniciar():
-    """IDLE → RUNNING. Transición primero: la etiqueta del botón cambia de
-    inmediato, sin esperar al arranque del hilo."""
+    """IDLE → RUNNING. Transición primero, sin esperar al arranque del hilo:
+    la etiqueta del botón la repinta ui.sincronizar_controles() en el frame
+    siguiente (~16 ms), no esta llamada (D44)."""
     estados.iniciar_entrenamiento()
     if not arrancar_hilo():
         estados.detener()          # revertir: nada de RUNNING vacío

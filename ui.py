@@ -58,6 +58,38 @@ def cb_epocas_max_soltar(sender, app_data):
     estados.app.epocas_max = dpg.get_value("slider_epocas_max")
 
 
+# Último valor aplicado a cada widget de control (D44). sincronizar_controles
+# se invoca ~60 veces por segundo: sin este caché haría cuatro llamadas a dpg
+# por frame para reescribir lo que ya estaba puesto.
+_ultima_etiqueta_btn = None
+_ultimo_show_reiniciar = None
+
+
+def sincronizar_controles():
+    """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
+    etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
+    (D17: visible solo en PAUSED — en CONVERGED el principal ya se llama
+    'Reiniciar' y hace lo mismo).
+
+    La llama main.py una vez por frame, después de app.procesar_eventos(), así
+    que una transición nacida de un evento del hilo se ve en el mismo frame.
+    Idempotente: no llama a dpg si nada cambió. Conserva las guardas
+    does_item_exist porque puede correr antes de que los tags existan."""
+    global _ultima_etiqueta_btn, _ultimo_show_reiniciar
+
+    etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
+    if etiqueta != _ultima_etiqueta_btn:
+        if dpg.does_item_exist("btn_principal"):
+            dpg.configure_item("btn_principal", label=etiqueta)
+            _ultima_etiqueta_btn = etiqueta
+
+    mostrar = estados.app.en_estado(estados.PAUSED)
+    if mostrar != _ultimo_show_reiniciar:
+        if dpg.does_item_exist("btn_reiniciar"):
+            dpg.configure_item("btn_reiniciar", show=mostrar)
+            _ultimo_show_reiniciar = mostrar
+
+
 def construir_panel3_controles():
     """Contenido real de Panel 3 §1.2/§1.3: botón principal y épocas máx.
     Se llama después de construir_panel_vacio() para TAG_PANEL3, agregando
@@ -226,9 +258,36 @@ def construir_panel_vacio(tag: str, ancho: int, alto: int, titulo: str):
         dpg.add_separator()
 
 
+# Último texto pintado en la zona de notificación (D44). None = todavía sin
+# sincronizar; "" = notificación oculta.
+_ultimo_texto_notif = None
+
+
+def sincronizar_notificacion():
+    """Pinta en Panel 4 la notificación que estados.app tenga registrada y
+    muestra u oculta su child_window (D44). estados.notificar() solo escribe
+    el texto; el reloj lo lleva estados.actualizar_notificacion().
+
+    La llama main.py una vez por frame. Idempotente: no llama a dpg si el
+    texto no cambió. Conserva las guardas does_item_exist."""
+    global _ultimo_texto_notif
+
+    texto = estados.app.notificacion_texto
+    if texto == _ultimo_texto_notif:
+        return
+    if not dpg.does_item_exist("txt_notif"):
+        return
+
+    dpg.set_value("txt_notif", texto)
+    if dpg.does_item_exist("grp_notif_cw"):
+        dpg.configure_item("grp_notif_cw", show=bool(texto))
+    _ultimo_texto_notif = texto
+
+
 def construir_zona_notificacion(parent_tag: str, ancho: int):
     """Zona de notificación §9.4 dentro de un panel dado. Oculta por
-    defecto (show=False); estados.notificar() la muestra."""
+    defecto (show=False); la muestra sincronizar_notificacion() en el frame
+    siguiente a un estados.notificar() (D44)."""
     tema_notif = construir_tema_notificacion()
     with dpg.group(tag="grp_notif_outer", parent=parent_tag):
         with dpg.child_window(tag="grp_notif_cw", width=ancho - 20, height=32,
