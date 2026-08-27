@@ -40,10 +40,13 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 PROHIBIDOS = {"config", "app", "estados", "ui", "dearpygui", "enjambre",
               "datos"}
 
-# Los que sí deben estar tras §4.2.c.1: los cuatro de siempre más los dos
-# nuevos de la maquinaria del hilo, ambos de la biblioteca estándar.
+# Los que sí deben estar tras §4.2.c.1: los cuatro de siempre más los de la
+# maquinaria del hilo, todos de la biblioteca estándar. `time` no estaba en el
+# plan de la subtarea y se anota aquí a propósito: lo pide detener_hilo_visual
+# para informar del tiempo REAL esperado en vez del pedido, y dejarlo fuera de
+# esta lista haría que H1 lo denunciara en cada corrida como si fuera deriva.
 ESPERADOS = {"typing", "torch", "torch.nn", "gradcam", "modelo", "queue",
-             "threading"}
+             "threading", "time"}
 
 # Referencia conocida de §4.1.a/§4.2.b para el coste de una celda del enjambre
 # en CPU. No se ajusta desde aquí: si la medición se desvía, se reporta.

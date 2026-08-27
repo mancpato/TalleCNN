@@ -4,7 +4,9 @@ Produce el paquete visual de UNA época completa del enjambre (§7.2, §7.3) a
 partir de una petición autocontenida: reconstruye un clon de cada modelo desde
 su snapshot (D20), le calcula el Grad-CAM y, solo al modelo seleccionado,
 además los feature maps. No sabe nada de hilos, colas, descarte de peticiones
-ni interfaz — todo eso es §4.2.c — y no lee estado global.
+y no lee estado global. Desde §4.2.c.1 vive además, al final del archivo, el
+hilo que consume esas peticiones y su canal de dos colas; la función de
+cálculo sigue siendo pura y sin saber que hay un hilo llamándola.
 
 D41, modelo PUSH: este archivo NO importa `app`. Quien llama ensambla la
 petición con todo lo que hace falta dentro (arquitectura, referencia al
@@ -13,14 +15,21 @@ publica. Eso elimina por construcción el ciclo de imports app ↔ visualizador
 y la carrera entre _purgar_snapshots_posteriores (hilo de entrenamiento) y una
 iteración del hilo visual sobre ese mismo dict.
 
-Frontera de capas: importa SOLO torch, typing, gradcam y modelo.TalleCNN
-(numpy cabría dentro de la frontera, pero hoy no hace falta: los arrays los
-produce gradcam.py y aquí solo se transportan) — nunca config, app, estados,
-ui, dearpygui, enjambre ni datos. Si un dato de esos módulos hiciera falta
-aquí, viene dentro de la petición; no se importa el módulo. Propiedad
-auditable por grep de imports, igual que la autocontención de gradcam.py.
+Frontera de capas: importa SOLO torch, typing, gradcam, modelo.TalleCNN y
+—desde §4.2.c.1— queue, threading y time, las tres de la biblioteca estándar
+y sin dependencia ninguna del resto del programa (time entra solo para que
+detener_hilo_visual pueda informar del tiempo REAL que esperó, no del que se
+le pidió esperar; numpy cabría dentro de la frontera, pero hoy no hace falta:
+los arrays los produce gradcam.py y aquí solo se transportan) — nunca config,
+app, estados, ui, dearpygui, enjambre ni datos. Si un dato de esos módulos
+hiciera falta aquí, viene dentro de la petición; no se importa el módulo.
+Propiedad auditable por grep de imports, igual que la autocontención de
+gradcam.py.
 """
 
+import queue
+import threading
+import time
 from typing import NamedTuple, Optional
 
 import torch
@@ -239,3 +248,183 @@ def calcular_paquete(peticion: PeticionVisual) -> PaqueteVisual:
         modelo_seleccionado=peticion.modelo_seleccionado,
         resultados=tuple(resultados),
     )
+
+
+# ── Hilo visual y su canal (§4.2.c.1) ────────────────────────────────────────
+#
+# Todo lo de aquí abajo es maquinaria de concurrencia: ni una línea de cálculo.
+# El cálculo es calcular_paquete, que sigue siendo puro y no sabe que hay un
+# hilo llamándolo — por eso el arnés puede sustituirlo por un doble y medir el
+# comportamiento del hilo aislado del coste de las redes.
+
+# Ninguna de las dos colas tiene límite, y es deliberado: una cola acotada
+# bloquearía al publicador cuando se llenara, y el publicador es el hilo de
+# entrenamiento (D41, modelo PUSH). El entrenamiento no puede quedarse
+# esperando a que el visualizador se ponga al día. El crecimiento lo controla
+# el DRENAJE del consumidor, no una capacidad máxima: por muchas peticiones
+# que se acumulen, el hilo se queda con la última y tira el resto en una sola
+# pasada.
+cola_peticiones = queue.Queue()   # (token: int, peticion: PeticionVisual)
+cola_paquetes = queue.Queue()     # (token: int, paquete: PaqueteVisual)
+
+# Señal de parada. NO basta por sí sola: un hilo bloqueado en get() sin
+# timeout no despierta porque alguien ponga un Event, y ponerle timeout al
+# get() para poder mirar el Event sería un sondeo periódico despertando a un
+# hilo que casi siempre no tiene nada que hacer. Por eso la parada es doble —
+# Event más píldora envenenada — y el Event sirve para lo que un put() no
+# puede: cortar entre el drenaje y el cálculo, cuando el hilo ya tiene trabajo
+# en la mano y todavía no lo ha empezado.
+evento_parada_visual = threading.Event()
+
+# Handle del hilo a nivel de módulo. None antes del primer arranque; tras una
+# parada queda el objeto muerto, que sigue siendo informativo (is_alive() da
+# False) y permite comprobar desde fuera que la parada ocurrió de verdad.
+hilo_visual = None
+
+# Peticiones tiradas sin procesar desde el último arranque. Se lee con
+# descartadas(); es un contador de diagnóstico, no estado de la aplicación.
+# Solo lo escribe el propio hilo, en un único punto, así que no necesita
+# candado: en CPython el += sobre un int desde un solo escritor no puede
+# perder incrementos.
+_descartadas = 0
+
+
+def descartadas() -> int:
+    """
+    Cuántas peticiones se tiraron sin procesar desde el último arranque del
+    hilo. Sirve para leer la salud del canal: un número que sube despacio es
+    lo normal (el enjambre produce épocas más rápido de lo que se dibujan),
+    uno que sube en avalancha dice que el visualizador va muy por detrás.
+    """
+    return _descartadas
+
+
+def _bucle_visual() -> None:
+    """
+    Bucle del hilo visual. Espera una petición, DRENA la cola quedándose con
+    la más reciente, calcula y publica.
+
+    La regla de descarte vive AQUÍ, en el consumidor, y en ningún otro sitio.
+    Los publicadores solo hacen put(): si cada uno decidiera por su cuenta si
+    su petición "merece la pena", la política quedaría repartida entre varios
+    archivos y sería imposible razonar sobre ella. Además el publicador no
+    tiene la información que hace falta — no sabe si el hilo está ocupado ni
+    cuántas peticiones hay ya esperando.
+
+    Lo que se dibuja tiene que ser el estado ACTUAL del enjambre, no el de
+    hace ocho épocas: procesar la cola en FIFO estricto haría que el panel
+    fuera acumulando retraso sin límite mientras el entrenamiento avanza.
+    Una petición vieja no es trabajo pendiente, es información caducada.
+    """
+    global _descartadas
+
+    while True:
+        item = cola_peticiones.get()          # bloqueante: sin sondeo
+        if item is None:                      # píldora envenenada
+            return
+
+        # DRENAJE. Se toma todo lo que haya acumulado y se conserva solo el
+        # último. get_nowait() en vez de qsize(): qsize() es orientativo en
+        # presencia de varios publicadores y usarlo para decidir cuántas
+        # vueltas dar dejaría elementos dentro o levantaría Empty.
+        while True:
+            try:
+                siguiente = cola_peticiones.get_nowait()
+            except queue.Empty:
+                break
+            if siguiente is None:
+                # La píldora adelanta a cualquier trabajo pendiente: quien
+                # pide parar no quiere que antes se pinte una época más.
+                return
+            _descartadas += 1
+            item = siguiente
+
+        # Segundo punto de corte, entre tener el trabajo y empezarlo. Sin él,
+        # una parada que llega justo aquí pagaría el cálculo entero de una
+        # época antes de morir, y detener_hilo_visual agotaría su timeout por
+        # nada.
+        if evento_parada_visual.is_set():
+            return
+
+        token, peticion = item
+        try:
+            paquete = calcular_paquete(peticion)
+        except Exception as e:
+            # El hilo NO puede morir aquí. Un hilo visual muerto deja la
+            # aplicación sin Grad-CAM y sin ningún síntoma: la UI sigue
+            # respondiendo, el entrenamiento sigue, y el panel simplemente se
+            # congela sin que nadie sepa por qué. Esto es distinto de D42, que
+            # cubre el fallo de UN MODELO dentro de calcular_paquete y deja su
+            # celda vacía; lo de aquí es que falle la llamada entera —
+            # petición mal ensamblada, o un fallo que D42 no atrapó.
+            print(f"[visual] hilo: petición token={token} descartada por "
+                  f"error en calcular_paquete — {e!r}")
+            continue
+
+        cola_paquetes.put((token, paquete))
+
+
+def arrancar_hilo_visual() -> None:
+    """
+    Arranca el hilo visual si no hay uno vivo. Idempotente a propósito: los
+    puntos desde los que se puede querer arrancar (primer RUNNING, reanudar
+    tras PAUSED, cambio de dataset) son varios y ninguno sabe lo que hicieron
+    los otros. Crear un segundo hilo consumiendo de la misma cola daría dos
+    lectores compitiendo, descarte impredecible y paquetes fuera de orden.
+
+    daemon=True: si la ventana se cierra sin pasar por detener_hilo_visual, el
+    proceso no se queda colgado esperando a este hilo. La parada ordenada
+    sigue siendo la vía normal; esto es la red debajo.
+    """
+    global hilo_visual, _descartadas
+
+    if hilo_visual is not None and hilo_visual.is_alive():
+        return
+
+    # El Event se limpia ANTES de crear el hilo: si quedara puesto de una
+    # parada anterior, el hilo nuevo moriría en la primera petición que
+    # atendiera, y lo haría en silencio.
+    evento_parada_visual.clear()
+    _descartadas = 0
+
+    hilo_visual = threading.Thread(target=_bucle_visual,
+                                   name="hilo-visual",
+                                   daemon=True)
+    hilo_visual.start()
+
+
+def detener_hilo_visual(timeout: float) -> bool:
+    """
+    Pide la parada y espera hasta timeout segundos. Devuelve si el hilo murió.
+
+    Hacen falta LAS DOS COSAS, Event y píldora. El Event solo no despierta a
+    un hilo bloqueado en get() sin timeout — se quedaría ahí para siempre. La
+    píldora sola no corta el cálculo de una petición ya tomada. El Event corta
+    entre drenaje y cálculo; la píldora despierta al que está esperando.
+
+    No lanza nunca. Se llama al cerrar la aplicación y desde manejadores de la
+    UI, y una excepción en el camino de salida convertiría un cierre lento en
+    un cierre roto. Si el hilo no muere a tiempo lo dice por consola con el
+    tiempo REAL esperado — el número medido, no el timeout pedido, porque
+    saber si tardó 2.0 s o 2.4 s distingue "está calculando una época larga"
+    de "se quedó bloqueado en otra parte".
+    """
+    global hilo_visual
+
+    if hilo_visual is None:
+        return True
+
+    evento_parada_visual.set()
+    cola_peticiones.put(None)
+
+    t0 = time.perf_counter()
+    hilo_visual.join(timeout)
+    esperado = time.perf_counter() - t0
+
+    if hilo_visual.is_alive():
+        print(f"[visual] hilo: sigue vivo tras esperar {esperado * 1000:.1f} "
+              f"ms (timeout={timeout} s). Es daemon, así que no impedirá el "
+              f"cierre del proceso, pero puede publicar un paquete tardío.")
+        return False
+
+    return True
