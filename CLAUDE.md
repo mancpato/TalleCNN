@@ -21,10 +21,15 @@ Lee estos archivos antes de cualquier tarea:
 ## Estado actual
 
 Milestones 1, 2 y 3 cerrados. En curso Etapa 4 — Hilo asíncrono y Panel 1.
-§4.0 (Orquestación), §4.1.a (`gradcam.py`, verificado en consola sin UI) y
-§4.1.b (inspección visual de heatmaps a PNG) cerradas — ver `PROGRESO.md`,
-"Decisiones de Etapa 4 (D16–D28)", D33–D38 y D39–D40.
-Siguiente: §4.2 (hilo asíncrono de visualización).
+§4.0 (Orquestación), §4.1.a (`gradcam.py`, verificado en consola sin UI),
+§4.1.b (inspección visual de heatmaps a PNG), §4.2.a, §4.2.b
+(`visualizador.py`, paquete visual sin hilos), §4.2.b.1 y §4.2.c.0 (D44,
+`estados.py` sin Dear PyGui) cerradas — ver `PROGRESO.md`, "Decisiones de
+Etapa 4 (D16–D28)", D33–D38, D39–D40 y "§4.2.c.0 — D44".
+Siguiente: §4.2.c (hilo asíncrono de visualización).
+Las decisiones que gobiernan §4.2.c ya están tomadas: **D41, D42 y D43**
+(en `PROGRESO.md`) más **D44**, recién cerrada. Leerlas antes de proponer
+diseño — no son material a decidir, son restricciones de partida.
 Directorio de experimentos desechables: `experimentos/`
 `PROGRESO.md` tiene además una sección `OBSERVACIONES DE RIESGO PEDAGÓGICO`
 (RP01–RP03): configuraciones que corren limpio pero pueden enseñar algo

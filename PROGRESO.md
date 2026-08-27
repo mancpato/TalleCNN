@@ -1614,12 +1614,32 @@ sección propia, más abajo):
    identificador, ruta o nombre de archivo va en backticks o bloque de
    código, **en ambas direcciones**. Y los nombres se generan por plantilla
    con `.format()`, nunca se transcriben a mano.
-5. **`cargar_dataset` cablea un callback de UI en una función del motor.**
-   Pasa `estados.notificar` como `notificar_descarga`, y ese callback llama a
+5. ✅ **RESUELTO por D44 (§4.2.c.0, `d5ce397`)** — *era*: "**`cargar_dataset`
+   cablea un callback de UI en una función del motor.** Pasa
+   `estados.notificar` como `notificar_descarga`, y ese callback llama a
    `dpg.does_item_exist`. Sin contexto de Dear PyGui creado, **cualquier
    consumidor sin ventana entra ahí** si falta la caché del dataset. En la app
    está bien; para arneses y para cualquier uso headless es una **dependencia
-   oculta**. Material de §4.2, no se corrige ahora.
+   oculta**. Material de §4.2, no se corrige ahora."
+
+   **En qué se quedó corta**, que es donde está su valor documental. Por
+   partida doble:
+
+   - **Describía UNA vía cuando había CUATRO.** El callback de descarga era
+     una; las otras tres pasaban por `_actualizar_controles_estado`, alcanzable
+     desde `detener()`, `converger()` y `resetear()` — es decir, desde las
+     ramas `"terminado"` y `"error"` de `app.procesar_eventos()`, que es el
+     corazón de §4.2.c. Mirar el callback y no las transiciones dejó fuera el
+     camino que de verdad bloqueaba el trabajo siguiente.
+   - **Calificaba el desenlace de "dependencia oculta" cuando es SIGSEGV.**
+     `dpg.does_item_exist` sin contexto no lanza una excepción incómoda de
+     manejar: **mata el proceso** con `returncode -11`, sin traceback y sin
+     `stderr`. La diferencia no es de grado. Una dependencia oculta se descubre
+     leyendo un traceback; esto no deja ninguno, y un arnés que lo pisara
+     moriría mudo.
+
+   La nota acertó en el diagnóstico y en el aplazamiento; falló en la
+   **medida** del problema, y esa es la parte que cuesta ver desde dentro.
 
 ---
 
@@ -1769,7 +1789,121 @@ galería y sin explicación.
 
 ---
 
+### §4.2.c.0 — D44: `estados.py` sin Dear PyGui ✅
+
+Refactor de **fronteras entre capas**, no de concurrencia. Se hizo aparte y
+antes de §4.2.c para que un fallo posterior en el hilo visual no fuera ambiguo
+entre "la frontera está mal" y "la sincronización está mal".
+
+**Tres commits, en este orden deliberado:**
+
+| commit | qué es |
+|---|---|
+| `7acdd10` | el arnés `verificar_42c_supuestos.py` tal cual, sin modificar una línea — **fotografía del estado ROTO** antes de tocar nada |
+| `cde4f14` | V9 con seis casos, **fallando a propósito**: la prueba se escribe y se ve fallar antes de existir el arreglo |
+| `d5ce397` | el refactor |
+
+**V9, antes y después.** Cada caso en subproceso propio, sin
+`dpg.create_context()`, sin `app.arrancar()` (se inyecta en memoria la forma
+mínima de `motor.modelos` que recorre cada rama).
+
+| caso | antes (`cde4f14`) | después (`d5ce397`) |
+|---|---|---|
+| 1 `estados.notificar('prueba')` | −11 | **0** |
+| 2 `RUNNING` → `estados.detener()` | −11 | **0** |
+| 3 `estados.resetear()` | −11 | **0** |
+| 4 **CONTROL** `procesar_eventos(('epoca_fin', 1))` | 0 | **0** |
+| 5 `procesar_eventos(('terminado',))` | −11 | **0** |
+| 6 `procesar_eventos(('error', 'prueba'))` | −11 | **0** |
+
+El caso 4 es **CONTROL, no evidencia del refactor**: la rama `"epoca_fin"` está
+limpia de `dpg` —solo escribe `estados.app.epoca` y llama a `_imprimir_epoca`—
+y por eso debía dar 0 en los dos commits. Su función es avisar si algún día
+deja de estarlo. Ninguno de los seis casos abortó con traceback en ninguna de
+las dos corridas: los dicts falsos inyectados llegaban de verdad hasta `dpg`.
+
+**Resto de la evidencia del arnés:**
+
+- **V1.b** — llamadas `dpg.*` dentro de `estados.py`: **de 9 a 0**.
+- **V3 parcheado** (`cargar_dataset` con caché ausente): **de −11 a 0**. Es la
+  vía que la nota 5 de §4.2.a había anticipado, y que subestimaba (ver abajo).
+- **V2 caso A** (`does_item_exist` sin contexto): **−11 antes y después**, y es
+  correcto — mide `dearpygui` en crudo, no nuestro código. D44 no cambió (ni
+  podía cambiar) lo que hace la librería cuando se la llama sin contexto.
+
+**Confirmación manual de Miguel** sobre la app real, los tres caminos visibles:
+la etiqueta del botón principal cambia al pulsar "Entrenar" y al pulsar
+"Detener"; el botón secundario "Reiniciar" aparece en PAUSED; una notificación
+se muestra y desaparece sola.
+
+**Argumento estructural que cierra el segundo camino sin depender de
+testimonio.** `PAUSED → IDLE` solo es alcanzable desde `cb_boton_reiniciar`,
+que está atado a `btn_reiniciar`. El log de la sesión muestra esa transición
+**tres veces** y **ningún** `CONVERGED`. Luego el botón estuvo visible y
+clicable las tres veces: si no lo hubiera estado, la transición no habría
+podido producirse por ningún otro camino. La visibilidad de un widget no se
+puede leer del log, pero sí se puede **deducir** de una transición que solo ese
+widget dispara.
+
+**Arnés de regresión recuperado** (`55b1107`): la evidencia del pintado vivía
+en el scratchpad, fuera del repositorio. Ahora es
+`experimentos/verificar_ui_sync.py`, re-ejecutable. Necesita display —crea
+contexto `dpg` real, porque lee la configuración **efectiva** de los widgets y
+no `estados.app`, que es justo lo que el refactor desacopló del pintado. Cubre
+el ciclo completo de etiquetas, el ciclo de la notificación y la idempotencia:
+**120 pares de sincronización sin cambio de estado → 0 llamadas a
+`dpg.configure_item`**, frente a 1 tras una transición real.
+
+**Principio de verificación (añadido a los ya registrados).**
+
+> **La capacidad de discriminación de una prueba es RELATIVA A UN DEFECTO.**
+> Una vez arreglado el defecto, la prueba no se rompe: **cambia de género**, de
+> diagnóstica a de regresión, y su criterio de aceptación debe reescribirse.
+> Una prueba cuyo veredicto sigue redactado contra el defecto ya extinto
+> **miente aunque el código esté bien**. Caso vivo: V3 exigía que el caso
+> parcheado y el control DIFIRIERAN —la diferencia era la prueba del defecto—
+> y tras `d5ce397` imprimía "los dos casos dan la MISMA salida", que se lee
+> como fallo y era el arreglo. Reescrito en `55b1107`: ambos deben dar 0, y un
+> desenlace distinto de 0 en cualquiera de los dos es el fallo.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
+
+- ⚠️ **[§4.3] La caché de idempotencia de `ui.sincronizar_*` no sobrevive a la
+  destrucción de widgets.** `sincronizar_controles` y `sincronizar_notificacion`
+  recuerdan el último valor aplicado para no llamar a `dpg` 60 veces por
+  segundo (D44). **Hoy no puede fallar**: `ui.recalcular_paneles` solo hace
+  `configure_item`, nunca `delete_item`, y los cuatro tags (`btn_principal`,
+  `btn_reiniciar`, `txt_notif`, `grp_notif_cw`) viven toda la sesión. **§4.3 y
+  §4.4 crean y destruyen widgets**, y entonces un widget reconstruido nacería
+  con su valor por defecto mientras la caché sigue creyendo haber pintado el
+  anterior: el sincronizador se saltaría la escritura y la UI quedaría
+  desfasada **sin ningún error visible**. Es el modo de fallo mudo, el peor de
+  detectar. **Mitigación propuesta**: que `construir_panel3_controles` y
+  `construir_zona_notificacion` invaliden la caché al construir, que es el
+  único punto que sabe con certeza que los widgets son nuevos.
+- ⚠️ **[§4.3] Asimetría de sincronización dentro de Panel 3.**
+  `slider_epocas_max` se autocorrige por callback (`ui.cb_epocas_max_soltar`),
+  mientras que `btn_principal` y `btn_reiniciar` se sincronizan por frame
+  (D44). Dos disciplinas distintas para tres widgets del mismo panel. **No es
+  un defecto** —ambas funcionan— sino deuda de coherencia: quien añada el
+  cuarto widget no tendrá una regla que seguir. Decidir en §4.3 cuál de las dos
+  es la disciplina del proyecto.
+- ⚠️ **SIN VERIFICAR: que el slider VUELVA a su valor anterior al ignorarse el
+  cambio.** La *notificación* de cambio ignorado durante el entrenamiento sí
+  está confirmada (`MSG_CAMBIO_IGNORADO`, observada apareciendo y caducando).
+  El salto de vuelta del slider a su valor previo **no se observó** en ninguna
+  corrida. Son dos comportamientos distintos y solo uno tiene evidencia;
+  anotarlos juntos sería dar por probado lo que no se miró.
+- **Convención de inventarios previos a un renombrado**: buscar el **NOMBRE
+  DESNUDO**, no el nombre seguido de paréntesis. Un patrón con paréntesis
+  (`notificar\s*\(`) encuentra las *llamadas* y pierde los pasos del símbolo
+  **COMO VALOR**. Se perdió `app.py:80`
+  (`notificar_descarga=estados.notificar`) en la primera corrida del inventario
+  de D44 — y era justamente el uso peligroso, el que metía una función que
+  tocaba `dpg` dentro del motor de datos. El uso que hay que encontrar antes de
+  mover un símbolo es precisamente el que no se parece a una llamada.
 
 - ⚠️ **Historiales de longitud desigual**: un modelo muerto por OOM o
   divergencia se detiene antes que el resto. Panel 2 debe manejar
@@ -2160,6 +2294,7 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 | ID | Descripción |
 |----|-------------|
+| I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. |
 
 
 ## BUGS / ISSUES RESUELTOS

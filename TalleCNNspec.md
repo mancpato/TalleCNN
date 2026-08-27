@@ -917,6 +917,58 @@ cualquier  → IDLE:      cambiar dataset, split o semilla en barra global
 
 **Botón secundario "Reiniciar"** (⚠️ no documentado en la versión original de esta sección, añadido aquí tras auditoría previa a Etapa 4 — D17): junto al botón principal, en Panel 3, hay un segundo botón fijo con etiqueta "Reiniciar" que hace lo mismo que describe D16 (poner el enjambre a cero, transición a IDLE). Es visible **solo en PAUSED**. No se muestra en CONVERGED porque ahí el botón principal ya se llama "Reiniciar" y dispara exactamente la misma acción — mostrar los dos duplicaría el control. Inspirado en el botón equivalente de TalleRNAmulti.
 
+> ⚠️ **Corregido — D44 (§4.2.c.0). Quién pinta el botón.** Hasta `d5ce397`,
+> las transiciones de `estados.py` pintaban los controles ellas mismas. Ya no:
+> `estados.py` es estado puro y no importa `dearpygui`. Lo descrito en §12.3
+> —la etiqueta del botón principal y la visibilidad del botón secundario
+> "Reiniciar"— lo aplica `ui.sincronizar_controles()`, invocada una vez por
+> frame desde `main.py`. El comportamiento observable no cambia; cambia quién
+> lo produce, y con un frame de latencia (~16 ms) respecto de la transición.
+>
+> **Problema.** `estados.py` tenía **9 llamadas a `dpg`**. Cinco en
+> `notificar` / `actualizar_notificacion`; **cuatro** en
+> `_actualizar_controles_estado`, alcanzable desde `detener()`, `converger()`
+> y `resetear()`. Sin contexto Dear PyGui creado, `dpg.does_item_exist`
+> **mata el proceso**: `returncode -11` (SIGSEGV), sin traceback y sin
+> `stderr`. **No es una excepción capturable**, así que ningún `try/except`
+> alrededor de una transición podía protegerse de ella.
+>
+> **Consecuencia concreta.** `app.procesar_eventos()` no era ejercitable sin
+> ventana. Su rama `"epoca_fin"` sí lo era —solo escribe `estados.app.epoca` e
+> imprime—, pero las ramas `"terminado"` (→ `notificar` / `converger`) y
+> `"error"` (→ `notificar` / `detener`) no. Eso bloqueaba cualquier arnés
+> headless de §4.2.c, que es precisamente donde el hilo de visualización
+> necesita poder verificarse sin abrir la interfaz.
+>
+> **Decisión.** `estados.py` no importa `dearpygui`. Estado puro, cero
+> widgets. El pintado vive en `ui.sincronizar_controles()` y
+> `ui.sincronizar_notificacion()`, ambas **idempotentes** con caché del último
+> valor aplicado —se invocan ~60 veces por segundo y no deben llamar a `dpg`
+> cuando nada cambió— y ambas invocadas cada frame desde `main.py`, después de
+> `app.procesar_eventos()` para que una transición nacida del hilo se refleje
+> en el mismo frame. Dirección de dependencia única: **`ui` → `estados`, nunca
+> al revés**.
+>
+> **D44(a) — cuándo arranca el reloj de la notificación.** `notificar()` deja
+> `notificacion_hasta = 0.0`, que significa **PENDIENTE DE MOSTRAR**, no
+> "caducada". El reloj lo arranca `actualizar_notificacion()` cuando el render
+> loop ve el aviso por primera vez, no cuando se registra. Sin esto, un aviso
+> emitido mientras el loop está bloqueado puede consumir su ventana de
+> `DURACION_NOTIF_S` y caducar **sin haberse pintado nunca**.
+>
+> **Limitación conocida y NO resuelta.** Durante `app.arrancar()` el render
+> loop no corre, así que un aviso de descarga de dataset sigue sin poder
+> pintarse mientras dura la carga: D44(a) evita que caduque invisible, pero no
+> hace que se vea. Eso solo se arregla cargando el dataset en un hilo, fuera
+> del alcance de D44. Queda **declarada, no silenciada**.
+>
+> **Propiedad auditable.** La invariante de D44 es la ausencia de `dearpygui`
+> en los imports de `estados.py`, verificable por `grep` de imports o por AST
+> (`ast.parse` → nodos `Import`/`ImportFrom`). Es una propiedad estructural,
+> comprobable sin ejecutar nada y sin ventana. La evidencia de comportamiento
+> —que el pintado sigue siendo el mismo— la produce
+> `experimentos/verificar_ui_sync.py`, que sí necesita display.
+
 ### 12.4 Criterios de terminación por modelo
 
 > ⚠️ **Corregido durante la implementación de §3.4 (D1, D8, D9, D10).** La
