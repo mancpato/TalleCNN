@@ -2046,7 +2046,386 @@ porque **las mediciones de tiempo no son comparables entre máquinas**.
 
 **`solicitar_visual()` está escrita y NO LA LLAMA NADIE.** Es deliberado: la
 cadencia es §4.2.c.3, y publicar sin consumidor llenaría la cola. Hoy solo la
-ejercita el arnés.
+ejercita el arnés. **Resuelto en §4.2.c.3.1**: desde `a08d957` la llama
+`app.sincronizar_peticion_visual()` desde el render loop (D54).
+
+---
+
+### §4.2.c.3 — la carrera del ensamblado (I14, D58) y el cableado del hilo visual (D54–D63) ✅
+
+Cerrada en cuatro commits: `8867e98` (arnés en rojo), `51c6503` (D58 y el arnés
+convertido en regresión), `a08d957` (cableado, los cuatro archivos de
+producción) y `696d5ce` (piloto). Al terminar, la aplicación arranca, entrena y
+escupe por consola una línea por época con el Grad-CAM real de cada modelo.
+**No pinta nada**: el Panel 1 es §4.3.
+
+#### §4.2.c.3.0 — I14 y D58
+
+**I14 — la carrera del dict de snapshots.** `app.solicitar_visual()` iteraba
+`modelo_dict["snapshots"]` **a nivel de Python** y en el **hilo principal**,
+mientras el hilo de entrenamiento inserta claves (`enjambre.paso_modelo`) y las
+borra (`enjambre._purgar_snapshots_posteriores`, `app._revertir_epoca_abortada`).
+Dos ventanas con **una sola causa** —que `snapshots` fuese un **alias** del dict
+vivo—: **(a1)** `RuntimeError` durante la iteración del clamp de D48; **(a2)**
+`KeyError` entre ese clamp y la lectura del `state_dict`, un subíndice pelado.
+**Ninguna capturada**: el render loop de `main.py` no envuelve nada, así que
+cualquiera de las dos mataba la aplicación.
+
+**Precisión sobre D41 — la carrera no desapareció, se MUDÓ.** El modelo PUSH
+eliminó esta carrera para el **hilo visual**, que recibe la petición ya
+ensamblada y no toca el dict. **No la eliminó para el ENSAMBLADOR**, que es
+quien la recorre. Leer D41 como "esto ya está resuelto" es exactamente el error
+que dejó I14 vivo hasta aquí.
+
+**D58 — copia del ÍNDICE.** La ligadura pasa a ser
+`modelo_dict["snapshots"].copy()`. **Una sola operación cierra las dos ventanas
+porque las dos tienen una sola causa**: a partir de ahí `snapshots` es un objeto
+local que ningún otro hilo conoce, así que la iteración no puede ver un cambio
+de tamaño y el subíndice no puede toparse con la clave borrada. Se copia el
+**índice, no los pesos**: los valores siguen siendo referencias a los **mismos**
+`state_dict` ya clonados en CPU, un puntero por snapshot. Por eso **no
+contradice** el comentario de `EntradaModelo` que prohíbe duplicar el enjambre.
+
+**Alternativas descartadas.** `list(snapshots)` cierra **solo (a1)** y obligaría
+a dos remedios para un defecto con una causa. **Reintento acotado** tolera en
+vez de prevenir, y mete un bucle en el camino caliente. **Candado** toca
+`enjambre.py` y devuelve la coordinación entre hilos que D46 y D49 quitaron.
+
+**Residuo declarado de D58, que no es lo mismo que "resuelto".** La copia **no
+elimina el desfase temporal, lo vuelve inofensivo**. Si la purga borra un
+snapshot justo después de copiar, se muestra ese estado **una vez**; en el
+divergente por NaN eso es una celda calculada sobre pesos corruptos, que cae en
+la captura por modelo de D42 y queda vacía con aviso. El arreglo convierte
+**"puede matar la aplicación" en "puede pintar una celda rara una vez"**.
+
+**Evidencia — los mismos números en las dos direcciones.** Con el arnés
+`experimentos/verificar_carrera_snapshots.py`, N=200 000 llamadas por condición,
+ocho modelos sintéticos y claves 0..30:
+
+| | sin D58 (`8867e98`) | con D58 (`51c6503`) |
+|---|---|---|
+| C2 (i) intervalo por defecto — `RuntimeError` de iteración | **119** | **0** |
+| C2 (i) — `KeyError` | **2** | **0** |
+| C2 (ii) amplificado a `1e-5` — `RuntimeError` de iteración | **11389** | **0** |
+| C2 (ii) — `KeyError` | **148** | **0** |
+| mutaciones del escritor | ~107 M / ~107 M | ~133 M / ~141 M |
+| C3 (ventana forzada) | `KeyError(30)` | ninguna excepción |
+
+Los ceros se obtuvieron con **más presión que el rojo**, no con menos: el
+escritor mutó ~133 M y ~141 M de veces contra ~107 M. Que **(a1) dispare
+también con el intervalo por defecto** —119 aciertos, sin amplificar nada— es lo
+que impide leer la carrera como un artefacto del instrumento.
+
+**Coste, medido en C4 y nunca en C2.** C4 (i), sin escritor, pasó de **4.34 s a
+4.73 s**: **+9.0 %**, ≈**244 ns por copia** de un índice de 31 claves, ~2 µs por
+llamada con el enjambre entero. (C4 (ii) osciló entre 4.71 y 4.99 s entre
+corridas; el ruido de máquina es del mismo orden que el efecto, por eso la
+medida limpia es (i).) **Por qué C2 no puede medir coste, en su forma general**:
+el trabajo del escritor es **variable dependiente** —martillea hasta que el hilo
+principal termina—, así que alargar al principal alarga la ventana y **aumenta**
+las mutaciones. Un tiempo de pared que crece con la carga que él mismo provoca
+no mide nada.
+
+**El arnés queda probado en AMBAS direcciones, por medición y no por
+argumento.** Es una posición poco común y merece decirse: **C1** falla contra el
+`app.py` de `8867e98` y pasa contra el de hoy —comprobado extrayendo el fuente
+con `git show`, sin tocar el árbol—; **C2** dio 119/11389 sin `.copy()` y 0/0
+con él; **C3** lanzaba `KeyError` y ahora calla. Cada hipótesis se ha observado
+en el estado en que debe fallar y en el estado en que debe pasar.
+
+**Cambio de género del arnés: de DIAGNÓSTICO a REGRESIÓN.** En `8867e98`, PASA
+significaba "el defecto se observó"; desde `51c6503` significa "el defecto no
+reaparece", y con él se invirtió la **convención de salida**: 0 si las cuatro
+hipótesis pasan y el defecto está AUSENTE, 1 en cualquier otro caso. Lo que
+cambió en cada una:
+
+- **C1 invertido.** Ya no comprueba que el defecto siga en el texto sino que
+  siga el **arreglo**: que la ligadura pase por `.copy()`, que `snapshots` no se
+  religue a nada más, que el subíndice de lectura siga existiendo, y —cuarta
+  afirmación, añadida al detectarse el hueco— que `modelo_dict["snapshots"]`
+  aparezca **exactamente una vez** en la función y sea la de la copia. Sin la
+  cuarta, un `if not modelo_dict["snapshots"]:` colado por un refactor pasaría
+  las otras tres y reabriría (a1) sola; comprobado inyectando esa línea en el
+  fuente real, que pasa 1-2-3 y **cae en la 4**.
+- **C2 compara contra la REFERENCIA MEDIDA**, no contra "cero es bueno". Cada
+  cero se imprime al lado del número que ese mismo bloque dio sin D58.
+- **C3 convertido en CANARIO.** `dict.copy()` copia las entradas **a nivel C,
+  sin pasar por `__getitem__`**, así que la trampa —una subclase de `dict` que
+  borra la clave en su primer `__getitem__`— no llega a enterarse: **el silencio
+  es la prueba**. Su código ejecutable **no se tocó ni una línea** (verificado
+  por AST contra la versión anterior); solo cambió lo que se espera de él. Si
+  alguien revierte el `.copy()`, ese `__getitem__` vuelve a ocurrir y C3 vuelve
+  a rojo, sin depender de ninguna carrera ni de ningún azar.
+- **C4 degradado de discriminador a PISO DE LIMPIEZA.** Cuando C2 esperaba
+  excepciones, C4 servía para atribuirlas a la concurrencia. Hoy C2 y C4 esperan
+  lo mismo —cero—, así que **C4 ya no discrimina a C2**: quien separa "la copia
+  funciona" de "el escritor no tocaba nada" son el piso de mutaciones y las
+  guardas de la sonda.
+
+**`REF_COMMIT = "8867e98"`** es una constante del arnés, y los 119/11389 y 2/148
+cuelgan de ella. **Quien cambie esos números sin actualizarla dejará una
+comparación mintiendo**, y mintiendo en verde.
+
+**Discrepancia de numeración, registrada y NO corregida.** El cuerpo del commit
+`8867e98` dice que **§4.2.c.3.1** arreglará el defecto. Es erróneo: lo arregló
+**§4.2.c.3.0 en su segunda mitad**, y §4.2.c.3.1 es el cableado. **No se
+reescribe historia**; se anota aquí, y las referencias equivocadas dentro del
+arnés sí se corrigieron al reescribirlo.
+
+#### Dos falsos arranques que produjeron hallazgo
+
+Se registran porque valen más que el resultado limpio: los dos son modos de
+fallo en los que el instrumento da un resultado **correcto en apariencia**.
+
+**El montaje que no alcanzaba su ventana.** La primera especificación del
+escritor —"alternar inserción y borrado en las claves 1..30"— admite la lectura
+**clave a clave** (inserta *k*, borra *k*, siguiente), y esa lectura **vacía el
+dict**: en régimen estacionario queda `{0}`, la iteración del clamp dura dos
+bytecodes y la clave elegida es siempre la única que el escritor tiene prohibido
+tocar. **C2 dio cero por MONTAJE, no por ausencia del defecto — y las dos cosas
+se leen igual.** No se descubrió razonando sino **midiendo el instrumento**: una
+sonda sobre 200 000 muestras dio tamaño del dict `{1: 200000}` y clave elegida
+`{0: 200000}`, es decir el 100 % de las veces un dict de una entrada y la clave
+intocable. El escritor se rehízo **por tramo y no por clave** —borra 25..30
+enteras, las reinserta enteras—, que además es lo que hacen de verdad los dos
+puntos de producción: la purga borra un tramo final (`k >= corte`) y
+`paso_modelo` inserta arriba.
+
+De ahí salió la **SONDA DE MONTAJE permanente**, con guardas absolutas —tamaño
+mínimo > 1, alguna clave elegida != 0, al menos **dos tamaños distintos**—. Es
+**la única parte del arnés que GANA importancia al pasar a regresión**: mientras
+C2 esperaba excepciones, un montaje colapsado se delataba solo; bajo regresión,
+un cero puede significar "el arreglo funciona" o "el escritor no tocaba nada", y
+sin la sonda son indistinguibles.
+
+**Dos mensajes, no uno.** CPython produce **`dictionary changed size during
+iteration`** y también **`dictionary keys changed during iteration`**, el
+segundo cuando las claves cambian sin cambiar el tamaño. En la corrida en rojo
+salieron **los dos**: **2732 de 11508 aciertos, el 23.7 %**, fueron del segundo
+(29 en la condición por defecto y 2703 en la amplificada). El criterio original
+solo contaba el primero, así que esos 2732 habrían caído en la cubeta "cualquier
+otra cosa", **cuyo criterio es cero**: el arnés se habría **autodenunciado como
+sucio sobre un resultado correcto**. El filtro es hoy `"during iteration"`, con
+desglose por mensaje exacto.
+
+#### §4.2.c.3.1 — el cableado (D54–D63)
+
+**D54** — **Cadencia por clave.** `app.sincronizar_peticion_visual()` calcula
+`(estados.app.token_visual, estados.app.epoca)` cada frame; si no cambió, vuelve
+sin hacer nada. La clave se actualiza **SIEMPRE**, aunque `solicitar_visual`
+aborte sin publicar por D52: si solo se actualizara al publicar de verdad, el
+aviso de consola de D52 saldría **60 veces por segundo** en vez de una por
+época — un fallo legible convertido en ruido ilegible. **Se descartó publicar
+desde `procesar_eventos()`**: cubre un solo motivo de repintado y dejaría el
+panel negro tras Reiniciar, que no genera ningún evento. Que la clave lleve el
+**token** y no solo la época es lo que hace que Reiniciar se note: reiniciar
+devuelve la época a 0, que puede ser el valor que ya había.
+
+**D55** — **Cierre con las dos señales primero.** `app.cerrar()` marca `t0`,
+hace `motor.evento_parada.set()` **sin esperar**, llama a
+`visualizador.detener_hilo_visual(config.TIMEOUT_JOIN_VISUAL_S)` y solo entonces
+hace el join del hilo de entrenamiento con **lo que quede** del presupuesto:
+`max(0.0, TIMEOUT_JOIN_HILO_S - transcurrido)`. El reloj de esa constante
+**arranca en el `set()`, no en el `join()`**, que es exactamente lo que su
+comentario dice que mide. **Peor caso ~2 s, no ~4.** Mover el `set()` debajo del
+`detener_hilo_visual` restauraría la suma **sin que nada falle visiblemente**:
+el cierre solo sería el doble de lento, y nadie cronometra un cierre.
+`TIMEOUT_JOIN_VISUAL_S = 0.5` es **constante propia** y no una reutilización:
+el hilo visual solo puede estar dentro de `calcular_paquete` (el Event corta
+entre drenaje y cálculo) y H2/H4 midieron su muerte en 0.09 y 0.062 ms, mientras
+el de entrenamiento puede estar desmontando cuatro workers del `DataLoader`
+(I12). Son perfiles de coste incomparables.
+
+**D56** — **Orden en el render loop.** `procesar_eventos()` →
+`procesar_paquetes()` → `sincronizar_peticion_visual()`, las tres **antes** de
+`ui.sincronizar_controles()` y `ui.sincronizar_notificacion()`. Primero se mueve
+el estado, después se pinta (D44). La publicación va **última** para que la
+clave sea la más fresca del frame, y el drenaje va **después** de mover la época
+para que aplique contra la clave que corresponde.
+
+> **Omisión DELIBERADA en `app.detener()`.** Es el único punto del programa
+> donde D56 no se cumple, y sin esta nota parece un descuido. La llamada a
+> `procesar_eventos()` que hay ahí **no está por frescura, está por la máquina
+> de estados**: si el hilo publicó `('terminado',)` antes de morir hay que
+> consumirlo **mientras seguimos en RUNNING**, porque `estados.converger()` solo
+> transiciona desde ahí; dejarlo al frame siguiente lo encontraría en PAUSED y
+> la app se quedaría en PAUSED debiendo estar en CONVERGED. **El canal visual no
+> tiene esa restricción**: la comparación de clave es idempotente y el frame
+> siguiente drena y publica 16 ms después. Copiar ahí las otras dos llamadas
+> sería copiar la forma sin la razón.
+
+**D57** — **Drenar entero, aplicar uno.** `procesar_paquetes()` vacía
+`cola_paquetes` y aplica **un solo** paquete: aquel cuya `(token, paquete.epoca)`
+sea igual a `_ultima_clave_visual`. Los demás se cuentan (D62) y se tiran sin
+mirarlos. **No hay inanición**: el hilo drena y se queda con la última petición
+(D46), así que el paquete de la clave vigente siempre acaba llegando — un
+paquete superado **no es trabajo pendiente, es información caducada**.
+
+**D59** — **Arranque al final de `arrancar()`.** `visualizador.arrancar_hilo_visual()`
+se llama desde `app.arrancar()`, **después** de `regenerar_enjambre()`, y nunca
+desde `main.py`: la dirección de dependencia es ui → app → estados, y `main.py`
+no debe conocer a `visualizador`. Al final, porque el hilo empieza a consumir
+peticiones que hablan de un enjambre que hasta `regenerar_enjambre()` no existe.
+
+**D60** — **I13 hecho código, y vitalidad.** Dos cosas, y la segunda es la
+importante. **(1)** `app._visual_activo` y un `RuntimeError` si `arrancar()` se
+llama dos veces: `arrancar_hilo_visual` es **idempotente y silenciosa**, así que
+sin esta guarda un segundo arranque no dejaría ni rastro. D49 deja de ser una
+promesa en prosa. **(2)** `procesar_paquetes()` comprueba que el hilo visual
+siga vivo y, si no lo está, notifica `MSG_VISUAL_DETENIDA` y lo imprime **una
+sola vez** (bandera de módulo). Existe porque **un hilo visual muerto no tiene
+ningún síntoma**: la interfaz responde, el entrenamiento sigue y las celdas se
+congelan — el estudiante leería "los modelos dejaron de aprender", que es una
+conclusión razonable y falsa. `cerrar()` pone `_visual_activo` a `False`
+**antes** de parar nada, para que la parada ordenada no dispare el aviso.
+
+**D61** — **Dos avisos distintos, que no se fusionan.** **(1) PERMANENTE**: si
+un paquete trae celdas fallidas, **una** línea por paquete con la época, la
+lista de ids y los mensajes de error **deduplicados** — ocho celdas rotas por la
+misma causa no pueden dar ocho líneas idénticas. **(2) TEMPORAL**: una línea por
+paquete aplicado con la época y, por modelo, `cam_max_bruto` y `degenerada`.
+**Marcada en el código para RETIRARSE en §4.3**, cuando el panel la sustituya;
+sin esa marca nadie la quitaría.
+
+**D62** — **Los paquetes superados se cuentan, no se avisan.** Ocurre justo
+después de una acción del estudiante (Reiniciar, cambio de dataset), y D54
+republica **en el mismo frame** porque la clave cambió: se cura solo. Avisar ahí
+enseñaría a ignorar los avisos. El contador se imprime en `cerrar()`, junto a
+`visualizador.descartadas()`, que hasta hoy no leía nadie.
+
+> **D63 — CORRIGE EL RAZONAMIENTO DE D51, no su código.** D51 afirmaba que un
+> token vigente implica un caché correcto. **Es falso**, y la razón es que **el
+> token NO cambia por época**: dos peticiones consecutivas lo comparten mientras
+> `_ultima_epoca_efectiva` se sobrescribe **entera** en cada una. Un paquete de
+> la época 3 podía aplicarse con el caché de la 4 y rotular las imágenes con la
+> época equivocada — **el rótulo mentiroso bajo la celda**, que es justo lo que
+> D23 y §5.2 prohíben. Se corrige comparando la **clave completa**, la misma que
+> D54 ya calcula: `(token, paquete.epoca)`. Con eso el caché de un slot vuelve a
+> ser correcto **por construcción** —ahora sí— y sigue sin hacer falta ningún
+> histórico. **D51 conserva su código; lo que cambia es su justificación**, y se
+> registra así porque un código correcto por una razón equivocada es un código
+> que el próximo refactor rompe sin enterarse.
+
+**Aplicación (D47 + D51).** Por resultado, indexando `motor.modelos[r.id]` (D25:
+id == índice): `grad_cam_actual` recibe el **`ResultadoGradCAM` entero**, no solo
+el array, porque §4.3 necesita `degenerada` y `cam_max_bruto` para D39/D40; una
+celda fallida trae `cam=None` y **`grad_cam_epoca` se actualiza igual**, porque
+conservar la imagen vieja bajo la etiqueta nueva es la comparación descontrolada
+de D23; `feature_maps` solo en el modelo seleccionado y `None` en los demás, con
+`feature_maps_epoca` **sin tocar** ahí, porque con `feature_maps` a `None` su
+época no significa nada y escribirla inventaría un dato. Las dos épocas se
+rotulan con `_ultima_epoca_efectiva[r.id]`, la **efectiva por modelo**, no con
+`paquete.epoca`. **Guarda**: si algún `r.id` falta en el caché, el paquete **no
+se aplica** —se cuenta aparte, se avisa y se sigue—, porque un paquete aplicado
+a medias deja unas celdas en una época y otras en otra.
+
+#### Evidencia del cableado — el piloto (`696d5ce`)
+
+`experimentos/piloto_42c31.py`, dos secuencias, ejecuta el `main.main()` **real**
+con su render loop.
+
+**Limitación declarada.** Las pulsaciones se inyectan envolviendo
+`dpg.render_dearpygui_frame`, de modo que el piloto corre una vez por vuelta del
+loop, en el hilo principal, justo antes del render — el hueco inmediatamente
+anterior al punto donde DPG entrega un clic. Invoca `ui.cb_boton_principal` y
+`ui.cb_boton_reiniciar` **sin tocar `ui.py`**, y esos callbacks no hacen más que
+llamar a `app.iniciar()`, `app.detener()` y `app.reiniciar_enjambre()`. **No
+prueba el despacho del ratón**: si algún día falla el botón y no la lógica, este
+piloto seguirá en verde.
+
+> **Por qué NO usa frame callbacks, que sería lo natural.** Se probó y es
+> **frágil**. `dpg.set_frame_callback` dispara una sola vez, así que hay que
+> re-registrarse para el frame siguiente, y **DPG salta números de frame bajo
+> carga** —se midió el contador del piloto en 480 mientras el de DPG iba por
+> 489—. Una cadena que se registra para "el siguiente" se rompe cuando ese
+> siguiente no llega, y se rompe **EN SILENCIO**: en una corrida real el piloto
+> dejó de actuar tras pulsar Entrenar y la aplicación siguió entrenando hasta
+> converger, quince épocas de más, **sin una sola excepción**. De ahí también el
+> **latido** y el **tope de pared** del piloto: ese fallo no puede volver a ser
+> mudo.
+
+**Secuencia 1 — recorrido del estudiante.** Línea de paquete con **época 0 en
+IDLE, antes de entrenar** (D54 publica sin que ocurra ninguna época: es el
+"antes" de la comparación de §5.2). Una línea por época, **1 a 4 sin huecos**.
+Tras Reiniciar, línea nueva con **época 0**. Cierre en frío: `visual 0.155 ms`,
+`entrenamiento 0.000 ms`, `total 0.158 ms`, con `descartadas: 0`, `superados: 0`,
+`incompletos: 0`. **La interfaz no se congeló**: 1162 frames en 19.6 s = **59.3
+fps** con el enjambre entrenando.
+
+> **Alcance que hay que acotar.** Que los `cam_max_bruto` tras Reiniciar sean
+> **idénticos** a los del arranque **NO demuestra que el enjambre se
+> regenerara**: con la misma semilla, `snapshots[0]` del enjambre viejo y del
+> nuevo son iguales bit a bit, así que ese número sale idéntico en ambos casos.
+> Lo que **sí** demuestran, y era lo que se pedía, es que el panel volvió a la
+> **época 0** en vez de quedarse en la 4 — `8.18e-05` contra `1.99e-02`.
+
+**Secuencia 2 — cierre EN CALIENTE**, que existe porque la primera deja un
+hueco: al llegar a (e) el hilo de entrenamiento ya murió en Detener y
+`motor.hilo` es `None`, así que `cerrar()` **se salta el join** y su
+"entrenamiento 0 ms" está **vacío, no es rápido**. Cerrando con el entrenamiento
+en marcha (`hilo vivo: True`, estado RUNNING, época 2):
+
+| | medido | presupuesto |
+|---|---|---|
+| parada del hilo visual | **32.784 ms** | 500 ms (`TIMEOUT_JOIN_VISUAL_S`) |
+| join del entrenamiento | **28.775 ms** | resto de 2000 ms |
+| **total del cierre** | **61.572 ms** | 2000 ms (`TIMEOUT_JOIN_HILO_S`) — **3.1 %** |
+
+Tres cosas que este número dice y el de la secuencia 1 no podía decir. La
+**parada visual pasó de 0.155 ms a 32.784 ms**: no es ruido, es que el hilo
+estaba **dentro de `calcular_paquete`** y el Event no corta un cálculo empezado,
+solo entre drenaje y cálculo — es la cola de un Grad-CAM en vuelo. **Las dos
+paradas se solaparon**, que es el punto entero de D55: el hilo de entrenamiento
+consumió sus 28.8 ms **después** de llevar ya 32.8 ms reaccionando a
+`evento_parada`; en serie, su reloj no habría empezado hasta el final de la
+parada visual. Y **I12 no asomó** en esta observación.
+
+#### Caminos escritos y no vistos correr
+
+**D62 y `descartadas()` están en 0, y NO por ser tres modelos.** Con la cadencia
+de D54 se publica **una vez por época**, la época dura **~1.6 s** (medida del
+piloto) y el cálculo del paquete es mucho más corto que eso, así que un paquete
+**no llega a quedar superado ni con ocho modelos**. La evidencia directa es
+observacional: cero superados y `descartadas() == 0` en las cuatro corridas. Son
+**provisiones para §4.5 (slider) y §4.6 (carrete)**, donde habrá muchas
+publicaciones por segundo. Queda escrito así a propósito: un cero leído como "no
+probado" invita a forzarlo con un montaje artificial que no probaría nada.
+
+> **Inciso sobre la duración del paquete, marcado como lo que es.** La única
+> medida que la roza son los **32.784 ms** que tardó el hilo visual en morir
+> estando **dentro** de `calcular_paquete`, en el cierre en caliente. Es una
+> **COTA INFERIOR de la cola de un cálculo ya empezado**, no una duración, y con
+> **tres modelos del módulo kernel**. No se puede usar como duración del paquete
+> ni extrapolar a otros módulos. **Medirla de verdad queda pendiente para
+> §4.3**: con ocho modelos del módulo Variantes será varias veces esa cota, y
+> ahí el margen contra los ~1.6 s de época sí merece número. Exigiría
+> instrumentar `calcular_paquete`.
+
+Igualmente **escritos y sin ejercitar**: el texto de **D60(2)** (nunca se
+disparó, que es la buena noticia, pero su mensaje no se ha leído en pantalla),
+el aviso deduplicado de **D61(1)** (ninguna celda falló) y la **guarda de
+paquete incompleto** de D47, que es la que no debería dispararse nunca.
+
+#### Cabos que siguen sueltos
+
+Ninguno se cierra aquí y ninguno debe perderse: **V1.a** de
+`verificar_42c_supuestos.py` sigue con el patrón viejo de inventario; las
+**mediciones de `V4`** siguen sin salida localizable y por tanto sin valer como
+evidencia; **`conda env export --from-history`** sigue pendiente de la PCU; y la
+nota de **Etapa 5** sobre que la interfaz no muestra el cap del enjambre. Los
+cuatro están registrados en sus secciones respectivas de este documento.
+
+#### Una lección de método
+
+Varias comprobaciones de CPython de esta subtarea las hizo el **asistente en
+otro contenedor y con otra versión de Python**: sirvieron de **orientación, no
+de evidencia** sobre el proyecto. Dos episodios lo dejan claro. **(1)** Un techo
+de ritmo de mutaciones medido **a nivel de módulo con variables globales** llevó
+a señalar como sospechoso un número **correcto** de CC; remedido con locales —en
+igualdad de condiciones— la discrepancia desapareció. **(2)** No conseguir
+reproducir la segunda variante de `RuntimeError` **no fue evidencia de que no
+ocurriera**: ocurrió, en el **23.7 %** de los aciertos. En los dos casos, la
+medición hecha *dentro* del proyecto y con su instrumento fue la que valía.
 
 ---
 
@@ -2205,6 +2584,13 @@ explícito al respecto. Tres elementos:
 - **Progreso visible por época en Panel 3.** En máquinas lentas es la
   diferencia entre "va lento" y "se colgó".
 - **Los requisitos del README, accesibles también desde la app.**
+- ⚠️ **La interfaz no muestra el cap del enjambre.**
+  `config.max_modelos_enjambre()` recorta el número de modelos según el
+  hardware (4 en CPU, 8 en GPU), pero **eso no aparece en pantalla**: el
+  estudiante ve menos celdas de las que el módulo define y no tiene forma de
+  saber si faltan por diseño del módulo o por su máquina. Es la misma clase de
+  problema que los otros dos puntos de esta lista — una decisión del programa
+  que el usuario padece sin verla.
 
 ### Notas para §3.7 (calibración) — RESUELTA en §3.7
 
@@ -2406,6 +2792,22 @@ silueta es lo que distingue una camiseta de un pantalón — pero es **lo
 primero que preguntará un alumno** al ver la celda, y §4.3 debería tener la
 respuesta preparada en vez de improvisarla.
 
+**RP04 — Lo que delata a una red sin entrenar es la AMPLITUD BRUTA, no la
+bandera `degenerada`.** Medido en las cuatro corridas del piloto de §4.2.c.3.1:
+en la **época 0**, con pesos aleatorios, los tres modelos dieron
+`cam_max_bruto` de **8.18e-05, 2.81e-04 y 1.33e-04**, contra **~1.2e-02 a
+2.0e-02** ya entrenados — **dos órdenes de magnitud**. En cambio **`degenerada`
+NO se disparó en ninguna celda**, ni una vez, ni en la época 0. La expectativa
+previa era la contraria, y la medición no la respalda: el indicador útil para
+"esta red todavía no ha aprendido nada" es **`cam_max_bruto`**, que es
+exactamente lo que anticipa el docstring de `gradcam.ResultadoGradCAM` ("sin la
+amplitud bruta no se puede distinguir estructura real de ruido reescalado, que
+es justo lo que hay que juzgar en época 0"). **Consecuencia para §4.3 y §4.5**:
+un panel que solo mirara `degenerada` **no distinguiría la época 0 de una época
+entrenada**, porque la normalización min-max estira a [0,1] también un mapa
+casi plano. El rótulo, el umbral o el aviso de "aún no ha aprendido" tienen que
+colgar de la amplitud bruta.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -2526,14 +2928,15 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 | ID | Descripción |
 |----|-------------|
-| I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. |
-| I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. |
+| I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. |
+| I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
 
 
 ## BUGS / ISSUES RESUELTOS
 
 | ID | Descripción |
 |----|-------------|
+| I14 | **Carrera del dict de snapshots en el ensamblado de la petición visual.** `app.solicitar_visual()` iteraba `modelo_dict["snapshots"]` a nivel de Python en el **hilo principal** mientras el hilo de entrenamiento inserta claves (`enjambre.paso_modelo`) y las borra (`enjambre._purgar_snapshots_posteriores`, `app._revertir_epoca_abortada`). Dos ventanas con una sola causa —`snapshots` era un **alias** del dict vivo—: **(a1)** `RuntimeError` durante la iteración del clamp de D48, **(a2)** `KeyError` entre el clamp y la lectura del `state_dict`. **Ninguna capturada**: el render loop no envuelve nada, así que cualquiera de las dos mataba la aplicación. **Por qué sobrevivió a D41**: el modelo PUSH eliminó la carrera para el **hilo visual**, que recibe la petición ya ensamblada, pero no para el **ensamblador** — la carrera no desapareció, se **mudó**, y D41 se leyó como si la hubiera cerrado del todo. **Era inalcanzable** mientras nadie llamara a `solicitar_visual()`; el cableado de §4.2.c.3.1 la habría hecho alcanzable. **CORREGIDO por D58** (`51c6503`): la ligadura pasa a `modelo_dict["snapshots"].copy()`, copia del **índice** y no de los pesos. **Evidencia en las dos direcciones**, con `experimentos/verificar_carrera_snapshots.py`: sin D58 (`8867e98`) C2 dio **119 y 11389** `RuntimeError` de iteración y **2 y 148** `KeyError`, y C3 un `KeyError` determinista; con D58, **0 en las cuatro cubetas** y bajo **más presión** (~133 M y ~141 M mutaciones contra ~107 M), y C3 en silencio. Coste **+9.0 %** en C4, ≈244 ns por copia. **Guardián**: ese mismo arnés, convertido de diagnóstico a **regresión**, con la referencia medida fijada en `REF_COMMIT = "8867e98"`. **Residuo declarado**: la copia no elimina el desfase temporal, lo vuelve inofensivo — ver §4.2.c.3.0. |
 | I06 | **REABIERTO tras auditoría de verificación previa a Etapa 4** (2026-08-14), **RESUELTO en §4.0.b** (2026-08-17). La entrada I06 original afirmaba que `reiniciar()` se había corregido para transicionar a IDLE, pero el código real transicionaba a RUNNING — el fix reportado no había aterrizado en disco. **Corrección real aplicada en §4.0.b (D16)**: `reiniciar()` ahora delega en `resetear()` y va a IDLE. Verificado contra disco: `grep -n "transicionar(RUNNING)" estados.py` → solo en `iniciar_entrenamiento()` y `continuar()`, nunca en `reiniciar()`; y prueba programática con contexto DPG: `estados.app.estado='PAUSED'; estados.reiniciar()` → `IDLE 0`. **Lección que se mantiene**: un cambio reportado por CC no está aplicado hasta verificarlo contra disco; el resumen de una sesión no es evidencia. |
 | I01 | `bind_item_theme` sobre `group` no aplica `ChildBg` — corregido moviendo el bind al `child_window` contenedor |
 | I02 | Logo con fuente bold: `draw_text` en dpg no soporta bold nativo ni posicionamiento relativo confiable — resuelto cargando PNG externo |
