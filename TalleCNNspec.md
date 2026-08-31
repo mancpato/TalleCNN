@@ -1063,24 +1063,32 @@ Tras cada época completada por todos los modelos activos:
 - **Panel 2**: extender curvas de pérdida/accuracy.
 - **Panel 3**: actualizar miniaturas de modelo con estado actual y accuracy_test.
 - **Panel 4**: actualizar tarjetas de métricas.
-- **Panel 1 — Grad-CAM**: señalizar al hilo asíncrono que hay una nueva época disponible. El hilo calcula los Grad-CAMs de todos los modelos sobre la imagen activa del carrete y actualiza las celdas del nivel superior cuando termina.
+- **Panel 1 — Grad-CAM**: el hilo principal ensambla una petición autocontenida con el estado a mostrar y la publica (D41, modelo PUSH); no hay señal que despertar. El hilo visual calcula los Grad-CAMs de todos los modelos sobre la imagen activa del carrete y devuelve un paquete que el hilo principal aplica a las celdas del nivel superior.
 - **Panel 1 — Feature maps**: actualizados en el mismo evento asíncrono, solo para el modelo seleccionado.
 
 ### 13.3 Hilo asíncrono de visualización
 
 ```python
-# Pseudocódigo del hilo de visualización
-while entrenando:
-    esperar señal de nueva_epoca
-    for modelo in enjambre:
-        activaciones, gradientes = calcular_grad_cam(modelo, imagen_activa)
-        heatmap = procesar_grad_cam(activaciones, gradientes)
-        cola_ui.put(('grad_cam', modelo.id, heatmap))
-    feature_maps = extraer_feature_maps(modelo_seleccionado, imagen_activa)
-    cola_ui.put(('feature_maps', modelo_seleccionado.id, feature_maps))
+# Pseudocódigo del hilo de visualización (D41, D45-D48)
+while True:
+    item = cola_peticiones.get()        # bloqueante; None = píldora de parada
+    if item is None:
+        return
+    item = drenar_quedandose_con_la_ultima(cola_peticiones, item)   # D46
+    if evento_parada_visual.is_set():   # segundo corte, entre drenaje y cálculo
+        return
+    token, peticion = item
+    paquete = calcular_paquete(peticion)   # UN PaqueteVisual por época entera
+    cola_paquetes.put((token, paquete))
 ```
 
-Dear PyGui actualiza los elementos de UI consumiendo la `cola_ui` en el callback del render loop, garantizando que la actualización ocurre en el hilo principal de UI.
+`calcular_paquete` produce **un solo paquete por época**, con el Grad-CAM de todos los modelos y los feature maps del seleccionado. La unidad de trabajo es el **enjambre completo**, no la celda suelta (D41b): publicar celda a celda dejaría durante unos milisegundos unas celdas en la época nueva y otras en la vieja, que es la comparación descontrolada que §5.2 y D23 existen para impedir.
+
+Quien aplica el paquete al dict de cada modelo es el **hilo principal**, en `app.procesar_paquetes()`, drenada desde el render loop de `main.py` junto a `procesar_eventos()` — no el hilo visual, y no Dear PyGui consumiendo eventos sueltos. Un paquete cuyo `token` no coincide con el vigente se descarta sin aplicarlo (D47d).
+
+> ⚠️ **Corregido — D41, D45–D47 (§4.2.c.1, §4.2.c.2). Un paquete por época, no un evento por celda.** El pseudocódigo original esperaba una señal (`señal_epoca`) y publicaba una tupla por modelo —`('grad_cam', id, heatmap)`, `('feature_maps', id, mapas)`— en una única `cola_ui` que Dear PyGui consumía en el render loop. Nada de eso queda en pie: no hay señal, porque el hilo principal **publica una petición autocontenida** y el visual la espera bloqueado en `get()`; no hay una cola sino **dos**, `cola_peticiones` y `cola_paquetes`, ambas transportando tuplas `(token, …)`; y el hilo visual **no escribe en ninguna estructura de la aplicación**, ni siquiera en una cola de eventos de UI — devuelve un `PaqueteVisual` inmutable y es el hilo principal quien lo aplica.
+>
+> **Por qué el descarte vive en el consumidor.** El hilo drena la cola quedándose solo con la petición más reciente y tira el resto en una sola pasada (D46). Una petición vieja no es trabajo pendiente: es información caducada, porque describe "el estado que hay que mostrar ahora". Si cada publicador decidiera si la suya merece la pena, la política quedaría repartida por varios archivos, y además el publicador no sabe si el hilo está ocupado.
 
 ### 13.4 Arquitectura de hilos
 
@@ -1095,7 +1103,9 @@ Dos hilos, con responsabilidades disjuntas:
 1. **Contaminación de BatchNorm.** `paso_modelo` (`enjambre.py:270`) llama `red.train()` y mantiene la red en modo entrenamiento durante toda la fase de train de la época — `red.eval()` solo se activa después, para la fase de test (`enjambre.py:306`). Si el hilo visual hiciera un forward directamente sobre esa misma instancia mientras está en `.train()`, y el modelo tiene `usar_bn=True` (las capas `nn.BatchNorm2d` se insertan en `modelo.py:62`), ese forward actualizaría `running_mean`/`running_var` de las BatchNorm con las estadísticas de una sola imagen del carrete — contaminando las estadísticas que el modelo usa para inferencia real, de forma silenciosa e irreversible.
 2. **Contaminación de `.grad`.** Un Grad-CAM calculado con `.backward()` completo (la implementación original de §7.2, ya corregida por D21) escribe gradientes en `.grad` de todos los parámetros de la red. Si eso ocurre en la ventana entre `optimizador.zero_grad()` (`enjambre.py:280`) y `optimizador.step()` (`enjambre.py:291`) del hilo de entrenamiento — perfectamente posible, porque los dos hilos corren en paralelo sin coordinación explícita sobre esa ventana —, el `.step()` subsiguiente aplicaría una actualización de pesos corrompida por gradientes que no vienen del batch de entrenamiento, sin lanzar ningún error. D21 elimina este modo de fallo por construcción: `torch.autograd.grad(logit_c, activaciones)` devuelve el gradiente respecto a las activaciones capturadas por `register_forward_hook`, sin tocar `.grad` de ningún parámetro, así que ya no importa si el hilo visual se solapa con `zero_grad → step` — no hay `.grad` que ensuciar.
 
-Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y escribe únicamente en `cola_ui`, nunca en el estado de un modelo ni en `estado_actual`/`estados.app`. El consumo de `cola_ui` en el render loop de `main.py` es la única sección que actualiza la UI, y corre en el hilo principal.
+Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y **no escribe en ninguna estructura de la aplicación** — ni en el dict de un modelo, ni en `estado_actual`/`estados.app`. Publica un `PaqueteVisual` **inmutable** en `cola_paquetes`, como tupla `(token, paquete)`, y ahí se acaba su responsabilidad. El hilo principal drena esa cola en `app.procesar_paquetes()` desde el render loop de `main.py`, y es la única sección que escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y `feature_maps_epoca`.
+
+> ⚠️ **Corregido — D47 (§4.2.c.1). `cola_ui` no existe.** La versión original decía que el hilo visual escribía "únicamente en `cola_ui`" y que consumir esa cola en el render loop era lo que actualizaba la UI. Hay **dos** colas, no una, y el hilo visual escribe solo en la de vuelta: `cola_peticiones` va del hilo principal al visual, `cola_paquetes` del visual al principal. La distinción no es cosmética — el diseño anterior tenía al hilo visual empujando **fragmentos ya digeridos para la UI**, y el vigente lo tiene devolviendo un **resultado inmutable** que otro aplica, que es lo que hace cierta por construcción la frase "el hilo visual solo lee".
 
 ---
 
@@ -1174,10 +1184,13 @@ modelo_hover:         int|None
 # Notificación
 notificacion: {texto: str, tiempo_inicio: float, duracion: float}
 
-# Hilo asíncrono
-cola_ui:        queue.Queue
-hilo_visual:    threading.Thread
-señal_epoca:    threading.Event
+# Hilo asíncrono de visualización (D41, D45-D50)
+# Las tres primeras viven en visualizador.py; token_visual, en estados.EstadoApp.
+cola_peticiones:      queue.Queue          # (token: int, peticion: PeticionVisual)
+cola_paquetes:        queue.Queue          # (token: int, paquete: PaqueteVisual)
+evento_parada_visual: threading.Event
+hilo_visual:          threading.Thread|None
+token_visual:         int                  # monótono, arranca en 0
 ```
 
 > ⚠️ **Corregido — D43 (§4.2.a).** Los campos `feature_maps_conv1` y
@@ -1188,11 +1201,34 @@ señal_epoca:    threading.Event
 > temporal (§4.5) hay que poder saber de qué época son los mapas dibujados, no
 > solo el mapa de calor.
 >
-> ⚠️ **Pendiente — D41 (§4.2.a).** El bloque `# Hilo asíncrono` de esta misma
-> sección (`cola_ui`, `hilo_visual`, `señal_epoca`) tampoco describe ya el
-> diseño vigente: D41 sustituye la señal por una cola de peticiones
-> autocontenidas con descarte de la petición anterior. Se corregirá en §4.2.c,
-> cuando el hilo exista y su forma real esté fijada.
+> ⚠️ **Corregido — D41, D45–D50 (§4.2.c.1, §4.2.c.2). Deuda saldada: el hilo
+> ya existe y su forma está fijada.** El bloque `# Hilo asíncrono` declaraba
+> `cola_ui`, `hilo_visual` y `señal_epoca`. De los tres sobrevive uno. Lo que
+> hay:
+>
+> - **Dos colas, no una** (D46). `cola_peticiones` lleva tuplas
+>   `(token, PeticionVisual)` del hilo principal al visual;
+>   `cola_paquetes` lleva `(token, PaqueteVisual)` de vuelta. **Ninguna tiene
+>   límite**: una cola acotada bloquearía al publicador, y el publicador es el
+>   hilo de entrenamiento (modelo PUSH). El crecimiento lo controla el
+>   **drenaje del consumidor**, no una capacidad máxima.
+> - **No hay `señal_epoca`** (D41). El hilo principal no despierta a nadie:
+>   ensambla una petición **autocontenida** —arquitectura, referencia al
+>   `state_dict` del snapshot, imagen, clase objetivo, id de modelo, época— y
+>   la publica. Eso elimina por construcción el ciclo de imports
+>   `app ↔ visualizador` y la carrera con `_purgar_snapshots_posteriores`.
+> - **La parada es doble** (D45): `evento_parada_visual` (un
+>   `threading.Event`) **más** una píldora envenenada (`None` en
+>   `cola_peticiones`). Hacen falta las dos — un `set()` no despierta a un
+>   hilo bloqueado en `get()` sin timeout, y la píldora sola no corta el
+>   cálculo de una petición ya tomada.
+> - **El token viaja FUERA de los `NamedTuple`** (D47d), en la tupla que los
+>   envuelve, para que el hilo pueda devolverlo sin interpretarlo. Es un
+>   entero monótono que **vive en `estados.EstadoApp`** (D50), lo incrementan
+>   `app.regenerar_enjambre()` y `estados.resetear()`, y el hilo principal
+>   solo aplica un paquete si el token coincide con el vigente.
+> - **El hilo no escribe en el dict de modelo** (D47). Devuelve un paquete
+>   inmutable y lo aplica el hilo principal en `app.procesar_paquetes()`.
 
 ---
 
@@ -1205,19 +1241,37 @@ señal_epoca:    threading.Event
 name: tallecnn
 channels:
   - pytorch
+  - nvidia
   - conda-forge
   - defaults
 dependencies:
   - python=3.11
   - pytorch>=2.0
   - torchvision>=0.15
-  - dearpygui>=1.11
+  - pytorch-cuda=12.1
   - numpy>=1.24
   - pillow>=9.0
   - pip
+  - pip:
+    - dearpygui>=1.11
 ```
 
 Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, DataLoaders, Grad-CAM via hooks.
+
+> ⚠️ **Corregido — §4.2.c.2. Copiado del `environment.yml` real de la raíz.**
+> El bloque anterior había envejecido en tres puntos: faltaba el canal
+> `nvidia`, faltaba el pin `pytorch-cuda=12.1`, y `dearpygui` figuraba como
+> dependencia **conda** cuando en el archivo real va bajo `pip:`. Los tres
+> importan para reproducir el entorno: sin el canal `nvidia` y sin el pin de
+> `pytorch-cuda`, el solver puede traer una compilación de PyTorch sin CUDA
+> en una máquina que sí tiene tarjeta.
+>
+> **Advertencia sobre lo que este archivo reproduce.** Los rangos son
+> abiertos (`pytorch>=2.0`, `torchvision>=0.15`, `numpy>=1.24`,
+> `pillow>=9.0`), así que reproduce la **intención**, no el entorno: la
+> misma receta resolvió **torch 2.5.1** y **torchvision 0.20.1** al crear el
+> entorno en la Victus. Pendiente registrado en `PROGRESO.md`: fijar las
+> versiones con `conda env export --from-history` desde la máquina primaria.
 
 ### 15.2 Organización de archivos
 
@@ -1248,6 +1302,29 @@ Sin dependencias adicionales de ML. PyTorch provee todo: redes, optimizadores, D
 - Dear PyGui funciona igual en Pop!_OS y Windows; no requiere servidor gráfico separado.
 - El `environment.yml` con canal `pytorch` instala los binarios CUDA correctos en ambos SO cuando hay GPU disponible.
 - En WSL2 (Windows), la GPU es accesible si el driver de NVIDIA para WSL2 está instalado (≥ 470.76). Se documenta en el README del proyecto.
+
+### 15.4 Requisitos de desarrollo y de ejecución
+
+> ⚠️ **Sección nueva — §4.2.c.2.** La spec no distinguía las dos cosas, y son distintas: lo que hace falta para **trabajar en** TalleCNN no es lo que hace falta para **usarlo**. La segunda lista es la que importa para llevarlo a un aula.
+
+**Para desarrollar** hacen falta, además de lo de ejecución: `conda` con el entorno `tallecnn` creado desde `environment.yml`; `git`; los datasets ya en caché local (`datos/`), porque la primera descarga es lenta y no siempre hay red en el sitio donde se trabaja; y **una GPU concreta e identificada para cualquier medición de tiempo** — los números de `benchmark_reporte.md` y de los arneses no son comparables entre máquinas, así que toda cifra debe registrarse junto al hardware que la produjo. Los arneses de `experimentos/` son **parte del desarrollo, no del producto**: verifican decisiones, no funcionalidad de usuario, y no se distribuyen.
+
+**Para ejecutar** basta con Python 3.11 y cinco paquetes: `torch`, `torchvision`, `dearpygui`, `numpy`, `pillow`. Ni `git`, ni `conda`, ni los arneses, ni el directorio `experimentos/`.
+
+**Umbral 1 — CORRE: CPU, con los módulos RECORTADOS.** TalleCNN funciona sin GPU. Lo que cambia no es la velocidad, es **cuánto del fenómeno se ve**: `config.max_modelos_enjambre` devuelve **4 en CPU y 8 en GPU**, y ese cap no recorta un enjambre genérico, recorta el diseño experimental de dos módulos.
+
+- **Variantes (§6.5)** es un factorial 2³ de tres toggles independientes (AE, BN, DataAug). Con cap 4 se entrenan V0–V3 —la base y cada toggle **aislado**— y **no se entrenan V4–V7**, que son justamente las **interacciones**. El alumno ve **medio factorial**, y la mitad que falta es la que el módulo existe para enseñar: el propio §6.5 dice que abandona el principio de una sola variable precisamente "para estudiar las interacciones entre técnicas de regularización".
+- **Profundidad (§6.3)** tabula seis arquitecturas, A0–A5. En CPU se muestran hasta 4, así que **se pierden dos de los seis niveles**.
+
+Los dos hechos ya están en §6.3 y §6.5; lo que faltaba era decirlos **como requisito**, en un solo sitio y con su consecuencia pedagógica declarada.
+
+**Umbral 2 — CORRE COMPLETO: GPU con CUDA operativo.** Cap de 8, factorial completo de Variantes y los seis niveles de Profundidad.
+
+**La VRAM NO es el umbral, y está medido.** El límite es el cap por dispositivo, no la memoria, y hay dos medidas independientes que lo sostienen: **§3.5 Fase 4.2** midió el **peor caso completo** —8 modelos, SVHN, con AE— en **0.111 GB reservados**, y concluye que cabría en una tarjeta de **2 GB**; **§3.5 Fase 4.4** midió, por otra vía, un enjambre de 4 modelos ocupando el **0.42% de la VRAM** (49 MB de 11.63 GB). Se deja escrito aquí para que nadie vuelva a suponer que hace falta una tarjeta grande: no hace falta.
+
+**Limitación conocida: la detección de dispositivo no distingue una GPU sana de un driver a medias.** `config.detectar_dispositivo()` decide únicamente por `torch.cuda.is_available()`. Observado en la Victus el **2026-08-30**: `nvidia-smi` falla con `Driver/library version mismatch` (NVML 595.84) **mientras `torch.cuda.is_available()` devuelve `True`** y nombra correctamente la tarjeta. NVML roto y API de CUDA respondiendo es un estado a medias que la app no puede ver.
+
+El modo de fallo que importa es el otro lado del mismo problema: **si la detección cae a `"cpu"` por cualquier motivo, TalleCNN no falla** — arranca, entrena y dibuja, con **la mitad del enjambre y en silencio**. Hoy el cap efectivo solo se imprime por consola al arrancar el motor, que es donde un alumno no mira. Que la interfaz lo muestre es trabajo de **Etapa 5** y **no se decide aquí**; queda declarado como limitación.
 
 ---
 
