@@ -1868,6 +1868,188 @@ el ciclo completo de etiquetas, el ciclo de la notificación y la idempotencia:
 
 ---
 
+### §4.2.c.1 — el hilo visual y su canal de dos colas (D45–D48) ✅
+
+**D45** — **Ciclo de vida: hilo perenne.** Se arranca una vez y muere en
+`app.cerrar()`; el resto del tiempo está bloqueado en `get()`, sin consumir
+nada. Se descartaron dos alternativas: (a) atar el hilo al entrenamiento,
+arrancándolo con RUNNING y parándolo con PAUSED — no sirve porque §4.3, §4.5
+y §4.6 publican peticiones en PAUSED y CONVERGED, cuando no hay entrenamiento
+vivo que ampare al hilo; (b) `ThreadPoolExecutor`, que parece gratis pero no
+trae el descarte de D41(c) de fábrica, así que habría que construirlo igual
+encima. **La parada es DOBLE — `Event` más píldora envenenada (`None` en la
+cola) — y hacen falta las dos**: un `set()` no despierta a un hilo bloqueado
+en `get()` sin timeout, y ponerle timeout al `get()` sería sondeo periódico
+sobre un hilo que casi siempre no tiene nada que hacer; la píldora despierta
+al que espera, y el `Event` corta entre el drenaje y el cálculo, cuando el
+hilo ya tiene el trabajo en la mano y todavía no lo ha empezado. `daemon=True`
+es la red por si la ventana se cierra sin pasar por la parada ordenada, y el
+`join` va cronometrado informando del tiempo **real** esperado, no del pedido:
+saber si tardó 2.0 s o 2.4 s distingue "está calculando una época larga" de
+"se quedó bloqueado en otra parte".
+
+**D46** — **Canal de peticiones: `queue.Queue()` sin límite, con el descarte
+en el CONSUMIDOR.** El hilo drena hasta quedarse con la última petición y tira
+el resto en una sola pasada, contándolas en `descartadas()`. Sin límite porque
+una cola acotada bloquearía al publicador, y el publicador es el hilo de
+entrenamiento (D41, modelo PUSH): el entrenamiento no puede quedarse esperando
+a que el visualizador se ponga al día. El descarte vive en un solo sitio y no
+en los publicadores por dos razones: si cada uno decidiera si su petición
+"merece la pena", la política quedaría repartida por varios archivos y sería
+imposible razonar sobre ella; y además el publicador no tiene la información
+que hace falta — no sabe si el hilo está ocupado ni cuántas peticiones hay ya
+esperando. Se descartó la alternativa **slot + `Lock`**: su única ventaja era
+la memoria, y V7 midió el enjambre entero del módulo kernel en **0.62 MiB**.
+
+**D47** — **Aplicación del paquete: el hilo NO escribe en el dict de modelo.**
+Devuelve un `PaqueteVisual` inmutable por una segunda cola, y el hilo principal
+lo aplica en `app.procesar_paquetes()`, drenada desde el loop de `main.py`
+junto a `procesar_eventos()`. Cuatro subdecisiones: (a) `grad_cam_actual`
+guarda el `ResultadoGradCAM` **entero** y no solo el array, porque §4.3
+necesita `degenerada` y `cam_max_bruto` para D39/D40; (b) una celda fallida
+deja `grad_cam_actual = None` y actualiza `grad_cam_epoca` **igual**, porque
+conservar la imagen vieja bajo la etiqueta nueva es exactamente la comparación
+descontrolada que D23 prohíbe — con un aviso **por paquete y no por modelo**,
+para que ocho celdas rotas no produzcan ocho líneas idénticas; (c) al aplicar,
+`feature_maps = None` en todo modelo cuyo `id` no sea
+`paquete.modelo_seleccionado`, reverso de la asimetría de cálculo de §4.2.b;
+(d) **TOKEN de vigencia**, entero monótono que viaja **FUERA** de los
+`NamedTuple`, en tuplas `(token, peticion)` y `(token, paquete)`, para no
+reabrir `visualizador.py` — el hilo lo devuelve sin interpretarlo y el hilo
+principal solo aplica si coincide con el vigente.
+
+**D48** — **Época efectiva POR MODELO.** `snapshots[epoca]` **no existe** para
+un modelo terminado, porque `_purgar_snapshots_posteriores` borra las claves
+`>= corte`. Se clampa a `max(k for k in snapshots if k <= epoca)`, y quien
+clampa es el **hilo principal**, que escribe `grad_cam_epoca` **por modelo**
+con la época realmente usada, para que §4.3 pueda etiquetar el desfase. Guarda
+dura: `snapshots` vacío es `RuntimeError` del llamador, no un caso a tolerar.
+Se descartó excluir esos modelos de la petición: la celda de un convergido
+debe verse **CONGELADA**, no en negro — el panel compara trayectorias, y un
+hueco negro se lee como "esta celda falló", que es una cosa distinta de "este
+modelo terminó antes que los otros".
+
+**Evidencia** — arnés `experimentos/verificar_hilo_visual.py` (H1–H7),
+commits `9ae4171` (arnés en rojo, con el `AttributeError` fotografiado) y
+`1837323` (el hilo). **H2**: arranque idempotente y muerte en **0.09 ms**
+contra un timeout de 2000 ms. **H3**: cinco peticiones encoladas → **1
+procesada y `descartadas() == 4`**, contra las 5 procesadas que daría un FIFO
+ingenuo. **H4**: píldora en **0.062 ms** partiendo de bloqueo real en `get()`.
+**H5**: token **1009** devuelto sin modificar. **H6**: el hilo sobrevive a una
+excepción de `calcular_paquete` y procesa la siguiente petición. **H7**: forma
+real del paquete con el módulo por defecto.
+
+**Dos desviaciones declaradas por CC y aceptadas.** (1) Un tercer import de la
+biblioteca estándar, `time`, necesario para informar del tiempo real esperado
+en la parada — añadido **a la frontera declarada del docstring Y a la lista de
+esperados del arnés**, para que H1 no lo denuncie como deriva. (2) H3 y H5
+necesitaron una petición **CEBO** que retuviera al hilo: sin ella una de las
+cinco se procesaría mientras se encolaban las demás, y los números serían 2
+paquetes y 3 descartes en vez de 1 y 4.
+
+**Medición que no cuadra, registrada sin ajustar.** H7 dio **2.975 ms/modelo**
+contra la referencia conocida de **~2.5 ms**: **1.19×**. No se ajustó ninguno
+de los dos números. Y la comparación **mezcla dos variables**, así que el
+cociente no es atribuible a nada: la referencia salió del módulo **Variantes**
+(8 modelos, arquitecturas heterogéneas, con AE) y H7 midió **kernel** (3
+modelos, uniformes), además de incluir el viaje por las dos colas. Queda como
+**dato, no como conclusión**.
+
+**I13 — riesgo registrado, no corregido.** Ver la tabla de bugs abiertos.
+
+---
+
+### §4.2.c.2 — ensamblado de la petición, token de vigencia y clamp (D49–D53) ✅
+
+**D49** — **Arranque único por sesión.** El hilo visual se arranca una vez
+desde `app.arrancar()` y se para en `app.cerrar()`. **No se para ni se
+rearranca** al regenerar el enjambre ni al resetear: lo que cambia es el
+token, que invalida los paquetes en tránsito. Es más barato invalidar un
+paquete que reconstruir un hilo. **Consecuencia a no malinterpretar**: el
+docstring de `arrancar_hilo_visual` menciona "cambio de dataset" como punto
+desde el que se podría querer arrancar — eso describe una **idempotencia
+defensiva**, no el diseño vigente, y queda anotado aquí para que nadie lo lea
+como intención de rearranque.
+
+**D50** — **Dónde vive el token.** En `estados.EstadoApp`, inicializado a
+**0**, con `estados.incrementar_token_visual()`. Lo llaman
+`app.regenerar_enjambre()` explícitamente (`app → estados` es dirección legal
+de la frontera) y `estados.resetear()` in situ. Se descartó alojarlo en
+`app.py`: el callback de cambio de dataset/módulo **no existe todavía**
+—verificado: `ui.py` no tiene ninguna llamada a `estados.resetear`— y `ui.py`
+ya llama a `estados.py` directamente para otras cosas (escribe
+`estados.app.epocas_max`, llama a `estados.notificar`), así que un envoltorio
+en `app.py` no garantizaría cobertura del callback futuro. Se descartó también
+alojarlo en `visualizador.py`: "qué cuenta como el mismo enjambre" es pregunta
+de **dominio**, no de mecanismo de hilo, y la frontera de ese archivo está
+auditada por AST justamente para que no sepa nada de la aplicación.
+
+> **Nota de D50 — doble incremento, invariante conocida.**
+> `app.reiniciar_enjambre()` sube el token en **2, no en 1**: llama a
+> `regenerar_enjambre()` (+1) y luego a `estados.reiniciar()` → `resetear()`
+> (+1). **No es defecto y no se corrige.** Ninguna de las dos funciones puede
+> depender de quién la llame para ser correcta, y como el token es monótono y
+> solo se compara por igualdad, dos saltos invalidan exactamente lo mismo que
+> uno. Verificado por **W9**, que exige el 2 y trataría un 1 como fallo.
+
+**D51** — **Caché de época efectiva.** La época que D48 clampa se conoce en un
+solo instante —dentro de `solicitar_visual()`— y §4.2.c.3 la necesita
+**después**, al escribir `grad_cam_epoca`. Ni `PeticionVisual` ni
+`ResultadoModelo` llevan época por modelo, y esos `NamedTuple` no se reabren.
+**Re-clampar al aplicar el paquete sería incorrecto**: se clamparía contra el
+estado **actual** de `snapshots`, que pudo cambiar entre la petición y el
+paquete. Solución: `app._ultima_epoca_efectiva`, dict `{modelo_id: epoca}`,
+**sobrescrito ENTERO** en cada llamada. Un solo slot, sin diccionario por
+token, porque D47(d) ya descarta los paquetes de token no vigente: cuando
+§4.2.c.3 vaya a aplicar uno, el caché vigente es **por construcción** el
+correcto. El mecanismo de vigencia que ya existe cubre la limpieza gratis.
+
+**D52** — **Carrete vacío.** Si `motor.imagenes_carrete[imagen_activa_idx]` es
+`None`, `solicitar_visual()` **no publica** y avisa por consola. No es
+excepción: es "no hay nada que dibujar". El `None` es real y tiene origen
+concreto — `datos.generar_carrete` lo mete en el índice de toda clase que se
+quedó sin candidatos, y `app.cargar_dataset` lo propaga al clonar el carrete.
+
+**D53** — **Política de trailers en commits** (decisión de proceso, no de
+código). **Ningún commit del proyecto lleva trailers**, en particular
+`Co-Authored-By`. El repo es de un solo autor humano y CC es herramienta, no
+coautor; un trailer en cada commit convierte el historial en ruido sin añadir
+nada que `PROGRESO.md` no registre mejor. **Origen**: CC añadió un
+`Co-Authored-By` no pedido al commit `e5f56b3` y declaró "ninguna desviación".
+Desde §4.2.c.1 los prompts lo dicen explícitamente; esta entrada lo fija como
+**norma del proyecto** y no como instrucción que haya que repetir cada vez.
+
+**Evidencia** — arnés `experimentos/verificar_42c2.py` (W1–W9 más un CIERRE de
+género regresión), commit `b58a88d` en rojo y el commit de código en verde:
+**0/9 antes, 9/9 después**. Lo que discrimina cada hipótesis: **W2/W3/W4**
+comprueban el snapshot por **IDENTIDAD** y no solo la época impresa en la
+petición, y el caso heterogéneo da épocas efectivas **5 y 2 en la misma
+petición**, que una época global no podría producir; **W5** exige que el
+`RuntimeError` **nombre el id** del modelo roto, porque sin eso `max()` sobre
+vacío daría `"max() arg is an empty sequence"` y depurarlo con ocho celdas en
+pantalla sería ciego; **W6** comprueba que lo publicado es una **tupla de
+dos** y no un solo objeto, que es como se vería un token metido dentro del
+`NamedTuple` contra D47(d); **W7** usa ids **7 y 8 en las posiciones 0 y 1**,
+violando D25 a propósito, para que un caché indexado por posición en vez de
+por `m["id"]` se delate.
+
+**W1 compara contra ABSOLUTOS (0, 1, 2)**, no contra incrementos relativos: un
+`t_reg == t_ini + 1` habría pasado con un token arrancando en −1 o en `None`, y
+W1 es el primer punto del arnés que toca el token, así que no hay valor previo
+verificado del que colgarse.
+
+**Procedencia de la ejecución.** Los arneses de §4.2.c.2 se corrieron en la
+**Victus**, no en la PCU: torch 2.5.1, torchvision 0.20.1, entorno creado desde
+`environment.yml`. No afecta al resultado —W1–W9 no tocan la GPU: usan dicts
+sintéticos y `generar_enjambre`, que solo lee `config`— pero queda registrado
+porque **las mediciones de tiempo no son comparables entre máquinas**.
+
+**`solicitar_visual()` está escrita y NO LA LLAMA NADIE.** Es deliberado: la
+cadencia es §4.2.c.3, y publicar sin consumidor llenaría la cola. Hoy solo la
+ejercita el arnés.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **[§4.3] La caché de idempotencia de `ui.sincronizar_*` no sobrevive a la
@@ -1965,6 +2147,35 @@ el ciclo completo de etiquetas, el ciclo de la notificación y la idempotencia:
   valor = lista de `n_clases` nombres en orden de índice). **Se crean en
   §4.3, no antes**: §4.1.b vuelca el PNG sin rótulo de clase, así que no los
   necesita. Bloquea §4.3, no §4.1.b.
+- ⚠️ **El instrumento del inventario por nombre desnudo no se corrigió.**
+  `V1.a` de `experimentos/verificar_42c_supuestos.py` **sigue usando el patrón
+  viejo** y por tanto omite el paso de `estados.notificar` **como valor**
+  (`notificar_descarga=estados.notificar`, en `app.cargar_dataset`). La
+  convención está documentada más arriba en esta misma sección, pero **la
+  convención se escribió y el instrumento no se tocó**, que es justo la forma
+  en que una lección se pierde. Ese punto de llamada **hoy es legítimo**: tras
+  D44, `notificar` solo escribe estado y no toca `dpg`, así que no hay nada
+  que corregir en producción — lo que falta corregir es la prueba.
+- **Política de trailers en commits: RESUELTA como D53** (§4.2.c.2). Deja de
+  ser cabo suelto y pasa a norma del proyecto.
+- ⚠️ **Mediciones de `V4` sin salida localizable: NINGÚN rango cuenta como
+  evidencia hoy.** Son **dos casos distintos** y conviene no confundirlos.
+  **(1)** El rango **0.5–1.3 s**, atribuido a `V4`, **sí está en disco**:
+  vive dentro del docstring de `estados.actualizar_notificacion`, en
+  producción. Ese es el problema real, porque forma un **bucle** — una
+  medición sin salida guardada, alojada en un docstring, que después se cita a
+  sí misma como corroboración. **(2)** El rango **0.4585–0.4686 s** **no
+  aparece en ningún archivo del repo** (`grep` sobre `*.py` y `*.md` → 0
+  líneas): existe solo en conversación. Ahí no hay bucle, hay una cifra citada
+  sin fuente localizable, y se registra para que no reaparezca como evidencia.
+  **(3)** Lo que agrava los dos: `v4()` es explícitamente **una sola corrida**
+  e imprime **un único número** con `.4f`. "Tres mediciones" es **incompatible
+  con el instrumento tal como está escrito** — exigiría tres ejecuciones cuyas
+  salidas nadie guardó. Esto lo mueve de "falta un log" a "el número no pudo
+  salir de ahí". **Hasta que se localicen esas salidas o se vuelva a medir con
+  un instrumento que repita y agregue, ninguno de los dos rangos cuenta como
+  evidencia — y especialmente el de producción**, porque su presencia en un
+  docstring le da una apariencia de respaldo que no tiene.
 
 ### ⚠️ Nota de revisión pendiente (§3.6) — no perder
 
@@ -2282,11 +2493,32 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 ## ENTORNO
 
-- **SO**: Pop!\_OS (PCU primaria), Windows/Victus (cross-platform pendiente)
-- **Hardware PCU**: RTX 3060, 32 GB RAM
-- **Conda env**: `tallecnn` — Python 3.11, PyTorch + cu121, torchvision,
-  dearpygui 2.3.1, Pillow, scipy
-- **CUDA**: confirmado en RTX 3060
+**Dos máquinas, las dos con Linux.** La Victus dejó de ser "Windows,
+cross-platform pendiente": corre Linux con Miniconda y el entorno `tallecnn`
+creado desde `environment.yml`.
+
+- **PCU (primaria)**: Pop!\_OS — RTX 3060, 32 GB RAM. CUDA confirmado.
+- **Victus (secundaria)**: Linux — RTX 3050 Laptop 6 GB, 16 GB RAM. Entorno
+  `tallecnn` con **torch 2.5.1** y **torchvision 0.20.1**.
+- **Conda env** `tallecnn`: Python 3.11, PyTorch + cu121, torchvision, numpy,
+  Pillow, y `dearpygui` **por pip** (`environment.yml` pide `>=1.11`, no
+  `2.3.1` por conda). **`scipy` no está**: ni en `environment.yml` ni
+  importado por ningún `.py` del proyecto —verificado con
+  `grep -rn "scipy" --include=*.py .` → 0 líneas—, así que la mención
+  anterior era deriva de la documentación, no del entorno.
+
+**Limitación de la Victus, con modo de fallo que la app no distingue.**
+`nvidia-smi` falla ahí con `Driver/library version mismatch` (NVML 595.84)
+**mientras `torch.cuda.is_available()` devuelve `True` y ve la tarjeta**. Es
+un estado **a medias**: NVML roto, API de CUDA respondiendo. Se registra
+porque `config.detectar_dispositivo()` no separa este caso de una CUDA sana —
+pregunta a torch, y torch dice que sí.
+
+**Pendiente al volver a la PCU**: `conda env export --from-history` y
+commitear el resultado. El `environment.yml` actual tiene rangos abiertos
+(`pytorch>=2.0`, `torchvision>=0.15`, `numpy>=1.24`, `pillow>=9.0`) y por
+tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvió
+**torch 2.5.1**, que probablemente no es el de la PCU.
 
 ---
 
@@ -2295,6 +2527,7 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 | ID | Descripción |
 |----|-------------|
 | I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. |
+| I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. |
 
 
 ## BUGS / ISSUES RESUELTOS
