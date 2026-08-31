@@ -424,7 +424,32 @@ def solicitar_visual():
     efectivas = {}
     for modelo_dict in motor.modelos:
         id_modelo = modelo_dict["id"]
-        snapshots = modelo_dict["snapshots"]
+        # D58 — COPIA DEL ÍNDICE, no alias. El hilo de entrenamiento inserta
+        # y borra en este mismo dict mientras el principal lo recorre
+        # (enjambre.py:368, enjambre.py:509 y app.py:242), y de ahí salían las
+        # dos ventanas de I14: la iteración del clamp podía morir con
+        # "dictionary changed size during iteration", y el subíndice de lectura
+        # con KeyError si la purga borraba la clave elegida entre una cosa y la
+        # otra. Una sola copia cierra las dos porque las dos tienen una sola
+        # causa — a partir de aquí `snapshots` es un objeto local que ningún
+        # otro hilo conoce.
+        #
+        # Se copia el ÍNDICE, NO los pesos: los valores siguen siendo las
+        # mismas referencias a los state_dict ya clonados en CPU, un puntero
+        # por snapshot. Por eso esto NO contradice el comentario del state_dict
+        # en el append de EntradaModelo, más abajo: aquel prohíbe duplicar el
+        # enjambre entero, y aquí no se duplica ni un tensor.
+        #
+        # Residuo declarado: la copia no elimina el desfase temporal, lo vuelve
+        # INOFENSIVO. Si la purga borra un snapshot justo después de copiar,
+        # seguiremos mostrando ese estado UNA vez; en el divergente por NaN esa
+        # celda sale calculada sobre pesos corruptos, cae en la captura por
+        # modelo de D42 y queda vacía con aviso. El arreglo convierte "puede
+        # matar la aplicación" en "puede pintar una celda rara una vez".
+        #
+        # No quitar el .copy() por parecer redundante: sin él vuelve I14, y
+        # experimentos/verificar_carrera_snapshots.py lo denuncia.
+        snapshots = modelo_dict["snapshots"].copy()
 
         # Guarda dura de D48. Todo modelo nace con snapshots[0] (_crear_modelo,
         # enjambre.py:61), así que llegar aquí con el dict vacío significa que

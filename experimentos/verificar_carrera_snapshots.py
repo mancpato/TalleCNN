@@ -1,63 +1,70 @@
 """
 experimentos/verificar_carrera_snapshots.py — TalleCNN
-Arnés de I14 (§4.2.c.3.0): la carrera entre el hilo principal, que ensambla la
-petición visual en app.solicitar_visual(), y el hilo de entrenamiento, que muta
-modelo_dict["snapshots"] mientras tanto. Re-ejecutable, headless: sin
-dearpygui, sin ventana, sin descargar dataset y sin tocar la GPU.
+Prueba de REGRESIÓN de I14 (§4.2.c.3.0): que siga cerrada la carrera del dict
+de snapshots entre el hilo principal, que ensambla la petición visual en
+app.solicitar_visual(), y el hilo de entrenamiento, que muta
+modelo_dict["snapshots"]. Re-ejecutable, headless: sin dearpygui, sin ventana,
+sin descargar dataset y sin tocar la GPU.
 
 Invocación:
     PYTHONPATH=. python experimentos/verificar_carrera_snapshots.py
 
-QUÉ SE PRUEBA. La función REAL app.solicitar_visual(), no una copia ni una
-reimplementación. Son DOS defectos con naturalezas distintas:
+DE DÓNDE VIENE. Este archivo nació EN ROJO, como arnés diagnóstico, y midió el
+defecto contra el código sin arreglar. Eran dos ventanas con una sola causa
+—que `snapshots` fuese un ALIAS del dict vivo—:
 
-  (a1) RuntimeError de iteración, si una inserción o un borrado caen dentro de
-       la iteración del clamp de D48 (app.py:447, `max(k for k in snapshots if
-       k <= epoca)`), que recorre el dict VIVO — no una copia.
-  (a2) KeyError, si la purga borra la clave elegida entre ese clamp y la
-       lectura del state_dict (app.py:456, `snapshots[epoca_efectiva]`), un
-       subíndice pelado sin guarda.
+  (a1) RuntimeError de iteración: una inserción o un borrado cayendo dentro de
+       la iteración del clamp de D48, que recorría el dict vivo.
+  (a2) KeyError: la purga borrando la clave elegida entre ese clamp y la
+       lectura del state_dict, un subíndice pelado sin guarda.
 
 Quien muta son tres puntos, los tres en el HILO DE ENTRENAMIENTO:
-enjambre.py:368 (inserción en paso_modelo), enjambre.py:509 (borrado en
-_purgar_snapshots_posteriores) y app.py:242 (borrado en
-_revertir_epoca_abortada). Quien lee es el HILO PRINCIPAL. D41 quitó esta
-carrera al hilo VISUAL —recibe la petición ya ensamblada y no toca el dict—,
-no a quien la ensambla. Hoy es inalcanzable porque NADIE llama a
-solicitar_visual(); el cableado de §4.2.c.3.1 la hace alcanzable.
+enjambre.paso_modelo (inserción), enjambre._purgar_snapshots_posteriores
+(borrado por corte) y app._revertir_epoca_abortada (borrado por reversión).
+Quien lee es el HILO PRINCIPAL. D41 quitó esta carrera al hilo VISUAL —recibe
+la petición ya ensamblada y no toca el dict—, no a quien la ensambla. Y como
+NADIE llama todavía a solicitar_visual() (el cableado del hilo visual es
+§4.2.c.3.1), el defecto se cerró antes de llegar a ser alcanzable.
+
+QUÉ LO CERRÓ. D58, con una sola operación: la ligadura pasó a ser
+`modelo_dict["snapshots"].copy()`. A partir de ahí `snapshots` es un objeto
+local que ningún otro hilo conoce, así que la iteración no puede ver un cambio
+de tamaño y el subíndice no puede toparse con la clave borrada. Copia del
+ÍNDICE, no de los pesos: los valores siguen siendo las mismas referencias a
+los state_dict clonados en CPU.
+
+QUÉ PRUEBA HOY. El género cambió: de DIAGNÓSTICO a REGRESIÓN. PASA ya no
+significa "el defecto se observó" sino "el defecto no reaparece", y la
+convención de salida se invirtió con él: 0 si las cuatro hipótesis PASAN y el
+defecto está AUSENTE, 1 en cualquier otro caso. Un código distinto de 0
+significa que algo se rompió.
+
+LA REFERENCIA MEDIDA. Los ceros que este arnés exige no se comparan contra
+"cero es bueno", sino contra números observados con ESTE mismo instrumento y
+ESTE mismo montaje antes de D58, en el commit 8867e98 (ver REF, más abajo).
+Esa es la única cita fechada contra un commit concreto que queda en el
+archivo; todo lo demás se ancla por SÍMBOLO, no por archivo:línea, porque los
+números de línea se desplazan a la primera edición y nadie lo nota.
 
 EL ESCRITOR IMITA A PRODUCCIÓN, POR TRAMO Y NO POR CLAVE. Un escritor que
-insertara y borrase la MISMA clave seguido (inserta k, borra k, siguiente k)
-deja el dict en {0} en régimen estacionario: la iteración del clamp dura dos
-bytecodes, la ventana de (a1) no existe y la clave elegida es siempre la única
-que el escritor tiene prohibido tocar, con lo que la de (a2) tampoco. Eso ya se
-midió y dio cero en las dos condiciones. Este escritor opera sobre una COLA de
-claves en dos fases —borra 25..30 enteras, las reinserta enteras—, que es lo
-que hacen de verdad los dos puntos de producción: _purgar_snapshots_posteriores
-borra un tramo final (k >= corte, enjambre.py:508-509) y paso_modelo inserta
-arriba (enjambre.py:368). Las claves 0..24 quedan SIEMPRE presentes.
+insertara y borrase la MISMA clave seguido deja el dict en {0} en régimen
+estacionario: la iteración del clamp dura dos bytecodes y la clave elegida es
+siempre la única intocable, así que ninguna de las dos ventanas llega a
+existir. Eso se midió y dio cero por MONTAJE. Este escritor opera sobre una
+COLA de claves en dos fases —borra 25..30 enteras, las reinserta enteras—, que
+es lo que hacen de verdad los dos puntos de producción:
+_purgar_snapshots_posteriores borra un tramo final (k >= corte) y paso_modelo
+inserta arriba. Las claves 0..24 quedan SIEMPRE presentes.
 
-LA SONDA DE MONTAJE ES PERMANENTE, y es lo que impide que un colapso futuro
-del montaje se lea como ausencia del defecto: comprueba que el dict que ve el
-clamp sigue poblado y que la clave elegida sale de la cola volátil. No puede
-mirar dentro de solicitar_visual —es código de producción y no se toca—, así
-que observa alrededor de la llamada, MATERIALIZANDO las claves con list(): si
-iterase el dict vivo levantaría el mismo RuntimeError que C2 mide y estaríamos
-midiendo el instrumento. Sus excepciones se cuentan en cubeta APARTE y jamás
-entran en [1], [2] ni [3] de C2.
-
-ESTE ARNÉS NO ARREGLA NADA. Se escribe para verlo EN ROJO y fotografiar el
-estado roto en el historial antes de tocar código de producción. Los criterios
-de C2 y C3 son de género DIAGNÓSTICO, no de regresión: hoy "PASA" significa
-"el defecto se observó", que es lo contrario de lo que significará cuando
-§4.2.c.3.1 lo arregle y otro prompt los reescriba.
-
-CÓDIGO DE RETORNO. La última línea es `ESTADO DEL DEFECTO: PRESENTE|AUSENTE`,
-DERIVADA de C2 y C3 —nunca escrita a mano—, y el proceso sale con 1 si
-PRESENTE y con 0 si AUSENTE. Hoy tiene que salir con 1. Hay un único caso más
-de salida con 1: que C1 falle, y entonces es una PARADA (el texto de app.py
-cambió desde este análisis y las demás hipótesis ya no prueban lo que dicen
-probar), no un "defecto PRESENTE"; se dice así en la salida.
+LA SONDA DE MONTAJE ES PERMANENTE, y ahora importa más que nunca: bajo un
+criterio de regresión, un montaje colapsado produce ceros idénticos a los del
+éxito. Comprueba que el dict que ve el lector sigue poblado, que la clave
+elegida sale de la cola volátil y que el tamaño CAMBIÓ durante la corrida. No
+puede mirar dentro de solicitar_visual —es código de producción y no se toca—,
+así que observa alrededor de la llamada, MATERIALIZANDO las claves con list():
+si iterase el dict vivo levantaría el mismo RuntimeError que C2 vigila y
+estaríamos midiendo el instrumento. Sus excepciones se cuentan en cubeta
+APARTE y jamás entran en [1], [2] ni [3] de C2.
 
 El hilo visual NO se arranca en ningún momento. Las peticiones publicadas se
 drenan de visualizador.cola_peticiones con get_nowait(): no hay consumidor y
@@ -92,6 +99,17 @@ PISO_MUTACIONES = 10_000
 INTERVALO_AMPLIFICADO = 1e-5
 MUESTREO_SONDA = 1_000                  # la sonda mira 1 de cada N llamadas
 
+# Referencia MEDIDA, no estimada: lo que este mismo arnés observó contra el
+# código SIN el .copy() de D58. Es evidencia fechada contra un commit concreto,
+# y por eso aquí sí se cita el commit. Sirve para que cada cero de C2 se lea
+# contra un valor previo verificado en vez de contra la intuición de que cero
+# es bueno: un cero que sustituye a 11389 dice algo; un cero a secas, no.
+REF_COMMIT = "8867e98"
+REF = {
+    "(i) por defecto":  {"iteracion": 119,   "keyerror": 2},
+    "(ii) amplificada": {"iteracion": 11389, "keyerror": 148},
+}
+
 VEREDICTOS = {}
 
 
@@ -113,13 +131,18 @@ def anotar(clave, ok, detalle=""):
 
 def vaciar(q):
     """Drena una cola entera y devuelve cuántos elementos había."""
-    n = 0
+    return len(drenar(q))
+
+
+def drenar(q):
+    """Drena una cola entera y devuelve lo que había. C3 necesita mirar dentro
+    de la petición publicada, no solo contarla."""
+    sobras = []
     while True:
         try:
-            q.get_nowait()
-            n += 1
+            sobras.append(q.get_nowait())
         except queue.Empty:
-            return n
+            return sobras
 
 
 # ── Escena fabricada ────────────────────────────────────────────────────────
@@ -132,9 +155,9 @@ def sd(marca):
 
 
 def modelo_sintetico(id_modelo):
-    """Las cuatro claves que solicitar_visual lee de un modelo del enjambre
-    (app.py:426-455). No lleva 'red' ni 'optimizador' a propósito: si el
-    ensamblado los tocara, esto lo delataría con un KeyError."""
+    """Las cuatro claves que el bucle de solicitar_visual lee de un modelo del
+    enjambre. No lleva 'red' ni 'optimizador' a propósito: si el ensamblado los
+    tocara, esto lo delataría con un KeyError."""
     return {
         "id": id_modelo,
         "etiqueta": f"S{id_modelo}",
@@ -165,34 +188,35 @@ def montar_escena():
 
 class Escritor(threading.Thread):
     """Emula a los dos puntos de mutación del hilo de entrenamiento que operan
-    por TRAMO, sobre los MISMOS dicts que el hilo principal está iterando:
+    por TRAMO, sobre los MISMOS dicts que el hilo principal está leyendo:
 
       fase A — borra la cola 25..30 entera, en una pasada. Es la purga:
-               _purgar_snapshots_posteriores borra k >= corte
-               (enjambre.py:508-509), nunca huecos intermedios.
-      fase B — la reinserta entera, en una pasada. Es paso_modelo, que
-               inserta arriba (enjambre.py:368).
+               enjambre._purgar_snapshots_posteriores borra k >= corte, nunca
+               huecos intermedios.
+      fase B — la reinserta entera, en una pasada. Es enjambre.paso_modelo,
+               que inserta arriba.
 
     Las claves 0..24 no se tocan NUNCA, y eso es deliberado por tres razones
-    distintas. La primera es de fidelidad: todo modelo nace con snapshots[0]
-    (enjambre.py:61) y la purga borra por corte, así que un dict vacío o con
-    huecos no es un estado alcanzable en producción. La segunda es de higiene:
-    sin ellas el dict podría quedar vacío y disparar la guarda dura de D48
-    (RuntimeError de app.py:436) o dejar el clamp sin candidatos (ValueError),
-    dos excepciones que serían ARTEFACTO DEL MONTAJE y caerían en la cubeta
+    distintas. La primera es de fidelidad: todo modelo nace con snapshots[0] y
+    la purga borra por corte, así que un dict vacío o con huecos no es un
+    estado alcanzable en producción. La segunda es de higiene: sin ellas el
+    dict podría quedar vacío y disparar la guarda dura de D48 de
+    solicitar_visual, o dejar el clamp sin candidatos (ValueError), dos
+    excepciones que serían ARTEFACTO DEL MONTAJE y caerían en la cubeta
     "cualquier otra cosa", cuyo criterio es cero. La tercera es la que hundió
-    al escritor anterior: con el dict nunca por debajo de 25 entradas, la
-    iteración del clamp es LARGA y la ventana de (a1) existe de verdad.
+    a un escritor anterior: con el dict nunca por debajo de 25 entradas, la
+    iteración del lector es LARGA y la ventana de (a1) sería alcanzable si el
+    .copy() de D58 no estuviera.
 
     Y como epoca=30, mientras la cola volátil está presente el clamp elige una
-    clave de ella —25..30, no la 0—, así que la ventana de (a2) también queda
-    abierta aquí y no solo en C3, donde es forzada.
+    clave de ella —25..30, no la 0—, así que la ventana de (a2) también estaría
+    abierta aquí, y no solo en C3, donde se fuerza.
 
     Cuenta cada mutación en un contador propio, UNA UNIDAD POR OPERACIÓN sobre
     el dict (12 por dict y ciclo: 6 borrados + 6 inserciones), y captura
     cualquier excepción interna para reportarla: un escritor muerto tiene que
-    ser VISIBLE, no silencioso — si muriera en la primera vuelta, C2 mediría un
-    hilo principal a solas y daría cero carreras con aspecto de buena noticia.
+    ser VISIBLE, no silencioso — bajo un criterio de regresión, un escritor que
+    no llega a mutar produce exactamente los mismos ceros que el éxito.
     """
 
     def __init__(self, dicts):
@@ -227,14 +251,16 @@ class Escritor(threading.Thread):
 
 class Sonda:
     """Vigila que el MONTAJE de C2 siga siendo capaz de alcanzar las ventanas
-    que dice medir. No mide el defecto: mide el instrumento.
+    que dice vigilar. No mide el defecto: mide el instrumento. Bajo el género
+    de regresión eso deja de ser un lujo — un montaje colapsado y un arreglo
+    que funciona producen el MISMO cero, y sin la sonda son indistinguibles.
 
     Por qué list(snapshots) y no una expresión generadora sobre el dict vivo:
-    porque esa expresión es EXACTAMENTE lo que C2 mide, y la sonda levantaría
+    porque esa expresión es EXACTAMENTE lo que C2 vigila, y la sonda levantaría
     el mismo RuntimeError que la hipótesis busca. list() sobre un dict recorre
     el iterador en C, sin frontera de bytecode donde ceder el GIL, así que
     materializa una foto y a partir de ahí la sonda trabaja sobre una LISTA,
-    donde no existe ese error por construcción.
+    donde ese error no existe por construcción.
 
     Aun así todo va dentro de su propio try/except y sus excepciones se cuentan
     APARTE: si la sonda se rompe, C2 queda marcada como NO INTERPRETABLE y su
@@ -285,16 +311,16 @@ def intervalo(valor):
 # ── Martilleo y clasificación ───────────────────────────────────────────────
 
 class Cuentas:
-    """Las tres cubetas del prompt, contadas POR CLASE Y MENSAJE.
+    """Las tres cubetas, contadas POR CLASE Y MENSAJE.
 
     'iteracion' recoge todo RuntimeError cuyo mensaje contenga "during
     iteration", sea cual sea el resto del texto, y lo DESGLOSA por mensaje
     exacto. CPython tiene al menos dos mensajes de esta familia —"dictionary
     changed size during iteration" cuando cambia el tamaño y "dictionary keys
-    changed during iteration" cuando cambian las claves sin cambiar el tamaño,
-    que es justo lo que puede producir un escritor que borra y reinserta— y
-    filtrar solo por el primero mandaría un acierto del segundo a la cubeta
-    'otras', cuyo criterio es cero.
+    changed during iteration" cuando cambian las claves sin cambiar el tamaño—
+    y en la corrida en rojo de REF_COMMIT salieron LOS DOS, el segundo en casi
+    una cuarta parte de los aciertos. Filtrar solo por el primero mandaría esos
+    a la cubeta 'otras', cuyo criterio es cero.
 
     'otras' significa entonces lo que debe significar: cualquier excepción que
     NO sea de esta familia ni KeyError. Las de la SONDA no entran aquí: van en
@@ -360,11 +386,13 @@ def desglosar(nombre, contador):
         print(f"      {nombre}: {n:>7}  {mensaje}")
 
 
-def correr_bloque(amplificado, con_escritor):
+def correr_bloque(amplificado, con_escritor, ref=None):
     """Cuerpo compartido de C2 y C4: escena limpia, escritor arrancado o no,
-    N llamadas. La ÚNICA diferencia entre las dos hipótesis es con_escritor —
-    por eso C4 discrimina: si el control sin escritor también rompe, lo de C2
-    no es atribuible a la concurrencia.
+    N llamadas. La ÚNICA diferencia entre las dos hipótesis es con_escritor.
+
+    `ref` son los números que este mismo bloque dio en REF_COMMIT, antes de
+    D58; se imprimen al lado de cada cuenta para que el cero se lea contra un
+    valor previo verificado.
 
     La sonda solo se monta cuando hay escritor: sin él nadie puede colapsar el
     dict y no habría nada que vigilar."""
@@ -385,18 +413,26 @@ def correr_bloque(amplificado, con_escritor):
             if con_escritor:
                 esc.join(timeout=30.0)
 
+    def cita(clave):
+        if ref is None:
+            return ""
+        return f"   (en {REF_COMMIT}, sin D58: {ref[clave]})"
+
     print(f"  N llamadas                       {N_LLAMADAS}")
     print(f"  mutaciones del escritor          {esc.mutaciones}")
     print(f"  ritmo del escritor               {esc.mutaciones / dt:,.0f}"
           f" mutaciones/s   (sobre el tiempo de martilleo)")
     print(f"  tiempo total                     {dt:.2f} s"
           f"   ({N_LLAMADAS / dt:,.0f} llamadas/s)")
-    print(f"  llamadas sin excepción           {N_LLAMADAS - c.total}")
-    print(f"  [1] RuntimeError de iteración    {c.n_iteracion}")
+    print(f"  llamadas sin excepción           {N_LLAMADAS - c.total}"
+          f"   ESPERADO {N_LLAMADAS}")
+    print(f"  [1] RuntimeError de iteración    {c.n_iteracion}   ESPERADO 0"
+          f"{cita('iteracion')}")
     desglosar("mensaje", c.iteracion)
-    print(f"  [2] KeyError                     {c.n_keyerror}")
+    print(f"  [2] KeyError                     {c.n_keyerror}   ESPERADO 0"
+          f"{cita('keyerror')}")
     desglosar("mensaje", c.keyerror)
-    print(f"  [3] cualquier otra cosa          {c.n_otras}")
+    print(f"  [3] cualquier otra cosa          {c.n_otras}   ESPERADO 0")
     desglosar("mensaje", c.otras)
     if con_escritor:
         print(f"  excepción interna del escritor   {esc.error!r}"
@@ -411,6 +447,7 @@ def correr_bloque(amplificado, con_escritor):
               f" / {sonda.n_observaciones}   ({N_MODELOS} dicts por muestra)")
         print(f"  SONDA: tamaños del dict          "
               f"{dict(sorted(sonda.tam.items()))}")
+        print(f"  SONDA: tamaños DISTINTOS         {len(sonda.tam)}")
         print(f"  SONDA: claves elegidas           "
               f"{dict(sorted(sonda.elegida.items()))}")
         print(f"  SONDA: excepciones (APARTE)      {sonda.n_errores}"
@@ -422,9 +459,8 @@ def correr_bloque(amplificado, con_escritor):
 # ════════════════════════════════════════════════════════════════════════════
 
 print("=" * 78)
-print("Arnés I14 — carrera del dict de snapshots entre el hilo principal "
-      "(ensambla)")
-print("            y el hilo de entrenamiento (muta). §4.2.c.3.0, EN ROJO.")
+print("Arnés I14 — REGRESIÓN de D58 (§4.2.c.3.0): la copia del índice de")
+print("            snapshots mantiene cerradas las dos ventanas de la carrera.")
 print(f"  app.solicitar_visual existe:   {hasattr(app, 'solicitar_visual')}")
 print(f"  Python:                        {sys.version.split()[0]}")
 print(f"  sys.getswitchinterval() ini:   {sys.getswitchinterval()!r}")
@@ -433,165 +469,239 @@ print(f"  N por condición:               {N_LLAMADAS}   "
       f"epoca: {EPOCA}")
 print(f"  cola volátil del escritor:     {CLAVES_VOLATILES[0]}.."
       f"{CLAVES_VOLATILES[-1]}   (fijas: 0..{CORTE_VOLATIL - 1})")
+print(f"  referencia medida sin D58:     {REF_COMMIT}   "
+      f"iteración {REF['(i) por defecto']['iteracion']}/"
+      f"{REF['(ii) amplificada']['iteracion']}   "
+      f"KeyError {REF['(i) por defecto']['keyerror']}/"
+      f"{REF['(ii) amplificada']['keyerror']}")
+print("  SALIDA: 0 si las cuatro hipótesis PASAN y el defecto está AUSENTE;")
+print("          1 en cualquier otro caso. Esto es una prueba de regresión.")
 print("=" * 78)
 
 
 # ── C1 ──────────────────────────────────────────────────────────────────────
 
-titulo("C1 — INVENTARIO: el defecto sigue en el texto de app.py",
-       "sin hilos. Se busca por el SÍMBOLO DESNUDO sobre el flujo de tokens "
-       "de solicitar_visual, con comentarios y literales descartados")
+titulo("C1 — INVENTARIO: el ARREGLO sigue en el texto de solicitar_visual",
+       "sin hilos. Cuatro afirmaciones sobre el flujo de tokens de la "
+       "función, con los comentarios descartados")
 
 fuente = inspect.getsource(app.solicitar_visual)
 
-# tokenize en vez de una búsqueda de texto: descarta COMMENT y STRING por
-# construcción, así que ni el docstring ni los comentarios de app.py —que
-# nombran 'snapshots' y '_purgar_snapshots_posteriores' varias veces— pueden
-# hacer pasar a C1 por accidente. Y busca NOMBRES, no fragmentos con
-# paréntesis: reformatear el max() no debe romper la comprobación.
-IGNORAR = {tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE,
-           tokenize.INDENT, tokenize.DEDENT}
-for _n in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
+# tokenize en vez de una búsqueda de texto: descarta COMMENT por construcción,
+# así que ningún comentario de app.py —que nombran 'snapshots' y '.copy()'—
+# puede hacer pasar a C1 por accidente. Los literales SÍ se conservan, al
+# revés que en la versión diagnóstica de este arnés: hace falta distinguir
+# modelo_dict["snapshots"] de modelo_dict["red"], y un docstring entero es un
+# único token que no puede coincidir con el literal "snapshots".
+IGNORAR = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+           tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+for _n in ("FSTRING_MIDDLE",):
     if hasattr(tokenize, _n):
         IGNORAR.add(getattr(tokenize, _n))
 
 toks = [t.string for t in tokenize.generate_tokens(io.StringIO(fuente).readline)
         if t.type not in IGNORAR]
 
+# Reasignaciones de `snapshots`: `snapshots =` y sus variantes aumentadas, más
+# las ligaduras implícitas de `for snapshots in ...` y `... as snapshots`.
+ASIGNACIONES = {"=", ":=", "+=", "-=", "*=", "/=", "//=", "**=", "%=",
+                "&=", "|=", "^=", ">>=", "<<=", "@="}
+
+
+def es_literal_snapshots(s):
+    """El literal de la clave, en cualquiera de las dos comillas."""
+    return s in ('"snapshots"', "'snapshots'")
+
+
+def indices_patron(comodines):
+    """TODOS los comienzos de la subsecuencia, no solo el primero: la cuarta
+    afirmación no pregunta si el patrón existe sino CUÁNTAS veces. Cada
+    elemento puede ser un texto exacto, None (comodín) o un predicado sobre el
+    texto del token."""
+    n = len(comodines)
+    return [i for i in range(len(toks) - n + 1)
+            if all(c is None or (c(toks[i + j]) if callable(c)
+                                 else toks[i + j] == c)
+                   for j, c in enumerate(comodines))]
+
 
 def hay_patron(comodines):
-    """Busca una subsecuencia de tokens. None es comodín de un token."""
-    n = len(comodines)
-    for i in range(len(toks) - n + 1):
-        if all(c is None or toks[i + j] == c
-               for j, c in enumerate(comodines)):
-            return True
-    return False
+    return bool(indices_patron(comodines))
 
 
-# `for <lo que sea> in snapshots` — la iteración del clamp sobre el dict VIVO.
-clamp = hay_patron(["for", None, "in", "snapshots"])
-# `snapshots[epoca_efectiva]` — el subíndice de lectura, sin guarda.
+# 1. `snapshots = modelo_dict["snapshots"].copy()` — la ligadura es una COPIA.
+copia = hay_patron(["snapshots", "=", "modelo_dict", "[", es_literal_snapshots,
+                    "]", ".", "copy", "(", ")"])
+
+# 2. `snapshots` no se vuelve a ligar a nada más dentro de la función.
+ligaduras = [i for i, t in enumerate(toks) if t == "snapshots"
+             and ((i + 1 < len(toks) and toks[i + 1] in ASIGNACIONES)
+                  or (i > 0 and toks[i - 1] in ("for", "as")))]
+unica = len(ligaduras) == 1
+
+# 3. `snapshots[epoca_efectiva]` — el subíndice de lectura sigue presente.
 lectura = hay_patron(["snapshots", "[", "epoca_efectiva", "]"])
 
-print(f"  iteración del clamp              OBSERVADO {clamp}   ESPERADO True"
-      f"   (patrón: for _ in snapshots, app.py:447)")
-print(f"  subíndice de lectura             OBSERVADO {lectura}   ESPERADO True"
-      f"   (patrón: snapshots[epoca_efectiva], app.py:456)")
+# 4. `modelo_dict["snapshots"]` aparece EXACTAMENTE UNA VEZ, y es la de la
+#    ligadura. Las tres primeras vigilan que la ligadura sea una copia, pero
+#    ninguna impide que un refactor abra una SEGUNDA lectura del dict vivo en
+#    otro punto de la función — un `if not modelo_dict["snapshots"]:` colado
+#    arriba pasaría las tres y reabriría (a1) sin que nadie chistara. Contar
+#    los subíndices cierra esa mitad del enunciado. Que el único sea el de la
+#    copia se comprueba por posición, no por fe: los dos tokens de delante
+#    tienen que ser `snapshots =` y los cuatro de detrás `.copy()`.
+subindices = indices_patron(["modelo_dict", "[", es_literal_snapshots, "]"])
+i0 = subindices[0] if len(subindices) == 1 else None
+en_la_copia = (i0 is not None and i0 >= 2
+               and toks[i0 - 2:i0] == ["snapshots", "="]
+               and toks[i0 + 4:i0 + 8] == [".", "copy", "(", ")"])
+
+print(f"  1. ligadura por .copy()          OBSERVADO {copia}   ESPERADO True"
+      f"   (snapshots = modelo_dict[\"snapshots\"].copy())")
+print(f"  2. ligaduras de `snapshots`      OBSERVADO {len(ligaduras)}"
+      f"   ESPERADO 1   (no se religa a nada más)")
+print(f"  3. subíndice de lectura          OBSERVADO {lectura}   ESPERADO True"
+      f"   (snapshots[epoca_efectiva])")
+print(f"  4. subíndices del dict vivo      OBSERVADO {len(subindices)}"
+      f"   ESPERADO 1   (modelo_dict[\"snapshots\"] en toda la función)")
+print(f"     y ese único es el de la copia OBSERVADO {en_la_copia}"
+      f"   ESPERADO True")
 print(f"  tokens analizados                {len(toks)}")
-ok_c1 = clamp and lectura
-print("  QUÉ SIGNIFICA: C1 no mide nada del defecto, solo que el texto no ha "
-      "cambiado desde el análisis. Si falta cualquiera de los dos patrones, "
-      "C2/C3/C4 dejan de probar lo que dicen probar y el arnés PARA aquí.")
-anotar("C1 inventario: clamp iterando el dict vivo + lectura sin guarda", ok_c1)
+ok_c1 = copia and unica and lectura and en_la_copia
+print("  QUÉ SIGNIFICA: C1 ya no comprueba que el defecto siga en el texto — "
+      "comprueba que siga el ARREGLO. Sin la 1 y la 2, `snapshots` podría "
+      "volver a ser el dict vivo bajo otro nombre o por una religadura más "
+      "abajo, y C2 y C3 dejarían de probar lo que dicen probar: darían verde "
+      "sobre código roto. La 3 asegura que la lectura sigue existiendo y que "
+      "C3 apunta a algo. La 4 tapa el hueco de las otras tres: vigilan la "
+      "ligadura, pero no impedirían una SEGUNDA lectura del dict vivo en "
+      "cualquier otro punto de la función, que reabriría (a1) sola.")
+anotar("C1 inventario invertido: copia, sin religar, y un solo subíndice del "
+       "dict vivo", ok_c1)
 
 if not ok_c1:
     print()
     print("=" * 78)
-    print("  PARADA: app.solicitar_visual ya no contiene el patrón esperado.")
+    print("  PARADA: solicitar_visual ya no tiene la forma que D58 dejó.")
     print("  El arnés termina aquí SIN emitir ESTADO DEL DEFECTO — el estado")
-    print("  del defecto es desconocido, no AUSENTE. Salida 1 por PARADA.")
+    print("  del defecto es desconocido, no AUSENTE. Salida 1.")
     print("=" * 78)
     raise SystemExit(1)
 
 
 # ── C2 ──────────────────────────────────────────────────────────────────────
 
-titulo("C2 — CARRERA DURANTE LA ITERACIÓN (hipótesis diagnóstica)",
+titulo("C2 — REGRESIÓN: la carrera no reaparece bajo presión",
        "escritor borrando y reinsertando la cola 25..30 de los mismos dicts "
-       "mientras el hilo principal clampa")
+       "mientras el hilo principal ensambla")
 
 print()
 print("  ── C2 (i) — intervalo de conmutación POR DEFECTO ──")
-c2_i, esc_i, sonda_i, _ = correr_bloque(amplificado=False, con_escritor=True)
+c2_i, esc_i, sonda_i, _ = correr_bloque(amplificado=False, con_escritor=True,
+                                        ref=REF["(i) por defecto"])
 
 print()
 print("  ── C2 (ii) — condiciones AMPLIFICADAS ──")
-print("  La amplificación sube la FRECUENCIA de una ventana que YA EXISTE en")
-print("  producción; no inventa un camino de código nuevo. El clamp de")
-print("  app.py:447 itera el dict vivo con o sin sys.setswitchinterval: lo")
-print("  único que cambia es cada cuánto el intérprete cede el GIL dentro de")
-print("  esa ventana, y por tanto con qué probabilidad la mutación cae dentro.")
-c2_ii, esc_ii, sonda_ii, _ = correr_bloque(amplificado=True, con_escritor=True)
+print("  La amplificación sube la FRECUENCIA con la que el intérprete cede el")
+print("  GIL, y con ella la probabilidad de que una mutación caiga dentro de")
+print("  la lectura del ensamblado. No inventa un camino de código nuevo: es")
+print("  la misma ventana, más veces. En REF_COMMIT multiplicó los aciertos")
+print("  por casi cien; si D58 se revirtiera, esta condición sería la primera")
+print("  en delatarlo.")
+c2_ii, esc_ii, sonda_ii, _ = correr_bloque(amplificado=True, con_escritor=True,
+                                           ref=REF["(ii) amplificada"])
 print(f"  sys.getswitchinterval() restaurado  {sys.getswitchinterval()!r}")
 
-# ── Guardas ABSOLUTAS del montaje. Van ANTES del criterio de aceptación: si
-# el montaje colapsó, el recuento de excepciones de C2 no se interpreta.
+# ── Guardas ABSOLUTAS del montaje. Van ANTES del criterio: bajo un criterio de
+# regresión, un montaje colapsado produce los MISMOS ceros que el éxito.
 print()
 print("  ── SONDA DE MONTAJE: guardas absolutas ──")
 _tams = [min(s.tam) for s in (sonda_i, sonda_ii) if s.tam]
 tam_min = min(_tams) if _tams else None
+tamanos_vistos = set(sonda_i.tam) | set(sonda_ii.tam)
 claves_vistas = set(sonda_i.elegida) | set(sonda_ii.elegida)
 alguna_no_cero = any(k != 0 for k in claves_vistas)
 errores_sonda = sonda_i.n_errores + sonda_ii.n_errores
 
 print(f"  tamaño mínimo observado          {tam_min}   ESPERADO > 1")
+print(f"  tamaños DISTINTOS observados     {len(tamanos_vistos)}"
+      f"   ESPERADO >= 2   (por condición: {len(sonda_i.tam)} y "
+      f"{len(sonda_ii.tam)})")
 print(f"  claves elegidas (unión i+ii)     {sorted(claves_vistas)}"
       f"   ESPERADO al menos una != 0")
 print(f"  excepciones de la sonda          {errores_sonda}   ESPERADO 0")
-montaje_ok = tam_min is not None and tam_min > 1 and alguna_no_cero
+montaje_ok = (tam_min is not None and tam_min > 1
+              and len(tamanos_vistos) >= 2 and alguna_no_cero)
 sonda_ok = errores_sonda == 0
 c2_interpretable = montaje_ok and sonda_ok
-print("  PARA QUÉ ESTÁN: para descartar el colapso que ya se midió una vez — "
-      "un escritor que vaciara el dict lo dejaría en {0}, con la iteración "
-      "del clamp durando dos bytecodes y la clave elegida siendo siempre la "
-      "única intocable. Ahí C2 daría cero por MONTAJE, no por ausencia del "
-      "defecto, y las dos cosas se leen igual si nadie mira.")
+print("  PARA QUÉ ESTÁN: bajo regresión, un cero puede significar 'el arreglo "
+      "funciona' o 'el escritor no estaba tocando nada', y los dos se leen "
+      "igual. El tamaño mínimo y la clave elegida descartan el colapso a {0} "
+      "que ya se midió una vez; los DOS TAMAÑOS DISTINTOS prueban que el dict "
+      "cambió bajo las narices del lector durante la corrida, que es lo único "
+      "que convierte el cero en una afirmación sobre D58.")
 if not montaje_ok:
-    print("  ⛔ EL MONTAJE COLAPSÓ: C2 no prueba nada. El recuento de "
-          "excepciones NO se interpreta.")
+    print("  ⛔ EL MONTAJE COLAPSÓ: C2 no prueba nada. El cero de excepciones "
+          "NO se interpreta como ausencia del defecto.")
 if not sonda_ok:
     print("  ⛔ LA SONDA FALLÓ: C2 queda NO INTERPRETABLE. Sus excepciones "
           "van en cubeta aparte, así que [1]/[2]/[3] siguen limpias, pero "
           "sin sonda no hay quien certifique el montaje.")
 
 print()
-donde = []
-if c2_i.n_iteracion:
-    donde.append("(i) por defecto")
-if c2_ii.n_iteracion:
-    donde.append("(ii) amplificada")
-print(f"  RuntimeError de iteración en:    {donde if donde else 'NINGUNA'}"
-      f"   ESPERADO al menos una")
+print(f"  iteración (i) / (ii)             {c2_i.n_iteracion} / "
+      f"{c2_ii.n_iteracion}   ESPERADO 0 / 0   (en {REF_COMMIT}: "
+      f"{REF['(i) por defecto']['iteracion']} / "
+      f"{REF['(ii) amplificada']['iteracion']})")
+print(f"  KeyError (i) / (ii)              {c2_i.n_keyerror} / "
+      f"{c2_ii.n_keyerror}   ESPERADO 0 / 0   (en {REF_COMMIT}: "
+      f"{REF['(i) por defecto']['keyerror']} / "
+      f"{REF['(ii) amplificada']['keyerror']})")
+print(f"  'otra cosa' (i) / (ii)           {c2_i.n_otras} / {c2_ii.n_otras}"
+      f"   ESPERADO 0 / 0")
 print(f"  mutaciones (i)                   {esc_i.mutaciones}"
       f"   ESPERADO >= {PISO_MUTACIONES}")
 print(f"  mutaciones (ii)                  {esc_ii.mutaciones}"
       f"   ESPERADO >= {PISO_MUTACIONES}")
-print(f"  'otra cosa' (i) / (ii)           {c2_i.n_otras} / {c2_ii.n_otras}"
-      f"   ESPERADO 0 / 0")
 print(f"  C2 interpretable                 {c2_interpretable}   ESPERADO True")
 
 ok_c2 = (c2_interpretable
-         and bool(donde)
+         and c2_i.n_iteracion == 0 and c2_ii.n_iteracion == 0
+         and c2_i.n_keyerror == 0 and c2_ii.n_keyerror == 0
+         and c2_i.n_otras == 0 and c2_ii.n_otras == 0
          and esc_i.mutaciones >= PISO_MUTACIONES
-         and esc_ii.mutaciones >= PISO_MUTACIONES
-         and c2_i.n_otras == 0 and c2_ii.n_otras == 0)
+         and esc_ii.mutaciones >= PISO_MUTACIONES)
 print("  POR QUÉ EL PISO DE MUTACIONES: es un piso ABSOLUTO, no una medida. "
       "Está para que un escritor que nunca arrancó (o que murió en la primera "
       "vuelta) no produzca un resultado vacío con aspecto de buena noticia.")
-print("  GÉNERO: DIAGNÓSTICO. Hoy PASA significa 'el defecto se observó'. "
-      "Cuando §4.2.c.3.1 lo arregle, este criterio se reescribe entero.")
-anotar("C2 carrera durante la iteración del clamp (a1)", ok_c2,
+print("  GÉNERO: REGRESIÓN. PASA significa 'el defecto no reaparece'. Si esto "
+      "vuelve a FALLA, alguien deshizo el .copy() de D58 o abrió una segunda "
+      "lectura del dict vivo en el ensamblado.")
+anotar("C2 regresión: cero carreras bajo presión", ok_c2,
        f"iteración={c2_i.n_iteracion}+{c2_ii.n_iteracion}  "
        f"KeyError={c2_i.n_keyerror}+{c2_ii.n_keyerror}")
 
 
 # ── C3 ──────────────────────────────────────────────────────────────────────
 
-titulo("C3 — CARRERA ENTRE EL CLAMP Y LA LECTURA (ventana FORZADA)",
+titulo("C3 — CANARIO: la ventana entre el clamp y la lectura está tapiada",
        "sin hilos, determinista: una sola llamada a solicitar_visual()")
 
 
 class DictQuePurga(dict):
     """dict que, en su PRIMER __getitem__, borra la clave pedida y después
-    delega en super(). Eso coloca el borrado exactamente en la ventana que
-    _purgar_snapshots_posteriores (enjambre.py:509) puede ocupar: entre el
-    clamp de app.py:447 y la lectura de app.py:456.
+    delega en super(). Colocaba el borrado exactamente en la ventana que la
+    purga puede ocupar: entre el clamp de solicitar_visual y la lectura del
+    state_dict. Cuando `snapshots` era un alias del dict vivo, esto producía
+    un KeyError determinista y demostraba que la lectura no tenía guarda.
 
-    El primer __getitem__ ES esa lectura, y no otra cosa: `if not snapshots`
-    pasa por __len__ y el clamp por __iter__, ninguno por __getitem__. La
-    lectura de modelo_dict["snapshots"] es un subíndice sobre el dict del
-    modelo, que sigue siendo un dict normal."""
+    Con D58 ya no se dispara, y esa es toda su función ahora: dict.copy()
+    copia las entradas a nivel C, sin pasar por __getitem__, así que la trampa
+    no llega a enterarse y la petición sale entera. La subclase NO se ha
+    tocado — sigue siendo exactamente el mismo mecanismo— porque su valor está
+    justo en eso: si alguien revierte el .copy() en un refactor futuro, el
+    primer __getitem__ vuelve a ocurrir, la trampa vuelve a saltar y C3 vuelve
+    a rojo sin que nadie tenga que acordarse de por qué estaba aquí."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -618,54 +728,66 @@ try:
     app.solicitar_visual()
 except BaseException as e:                     # noqa: BLE001 — a propósito
     err_c3 = e
-publicadas_c3 = vaciar(visualizador.cola_peticiones)
+publicadas_c3 = drenar(visualizador.cola_peticiones)
+entradas_c3 = (len(publicadas_c3[0][1].modelos)
+               if len(publicadas_c3) == 1 else None)
 
 print(f"  excepción                        OBSERVADO "
       f"{type(err_c3).__name__ if err_c3 is not None else None}"
-      f"   ESPERADO KeyError")
-print(f"  mensaje                          OBSERVADO {err_c3!r}")
+      f"   ESPERADO None   (en {REF_COMMIT}, sin D58: KeyError)")
 print(f"  la trampa se disparó             OBSERVADO {trampa.disparado}"
-      f"   ESPERADO True   (clave borrada: {trampa.clave_borrada!r})")
-print(f"  peticiones publicadas            OBSERVADO {publicadas_c3}"
-      f"   ESPERADO 0   (la excepción sale antes del put)")
+      f"   ESPERADO False   (clave borrada: {trampa.clave_borrada!r})")
+print(f"  peticiones publicadas            OBSERVADO {len(publicadas_c3)}"
+      f"   ESPERADO 1")
+print(f"  entradas en la petición          OBSERVADO {entradas_c3}"
+      f"   ESPERADO {N_MODELOS}")
 
-ok_c3 = isinstance(err_c3, KeyError)
-print("  QUÉ DEMUESTRA C3: la AUSENCIA DE UNA GUARDA en la lectura, con una "
-      "ventana FORZADA. `snapshots[epoca_efectiva]` no tiene .get(), ni "
-      "try/except, ni re-chequeo de pertenencia, y el render loop de main.py "
-      "no envuelve nada: el KeyError sube hasta arriba y mata la aplicación.")
-print("  QUÉ NO MIDE C3: ninguna FRECUENCIA. La ventana la abre aquí la "
-      "trampa, no el azar. En producción la purga solo se dispara cuando un "
-      "modelo TERMINA (enjambre.py:555/578/584/590), así que este camino es "
-      "raro — raro no es lo mismo que imposible, y no hay guarda ninguna.")
-anotar("C3 lectura del state_dict sin guarda (a2)", ok_c3,
-       f"clave borrada={trampa.clave_borrada!r}")
+ok_c3 = (err_c3 is None and not trampa.disparado
+         and len(publicadas_c3) == 1 and entradas_c3 == N_MODELOS)
+print("  QUÉ ES C3 AHORA: un CANARIO. dict.copy() copia las entradas a nivel "
+      "C, sin pasar por __getitem__, así que la trampa no llega a enterarse: "
+      "el silencio ES la prueba. Si alguien revierte el .copy() en un "
+      "refactor "
+      "futuro, ese __getitem__ vuelve a ocurrir, la trampa vuelve a saltar y "
+      "C3 vuelve a rojo — sin depender de ninguna carrera ni de ningún azar.")
+print("  QUÉ NO ES: una medida de frecuencia. La ventana la abriría la "
+      "trampa, "
+      "no el reloj. En producción la purga solo se dispara cuando un modelo "
+      "TERMINA, así que ese camino siempre fue raro; raro nunca fue lo mismo "
+      "que imposible, y de ahí D58.")
+anotar("C3 canario: la trampa no se dispara y la petición sale entera", ok_c3,
+       f"entradas={entradas_c3}")
 
 
 # ── C4 ──────────────────────────────────────────────────────────────────────
 
-titulo("C4 — CONTROL SIN ESCRITOR (discriminación)",
+titulo("C4 — PISO DE LIMPIEZA DEL MONTAJE (sin escritor)",
        "las mismas N llamadas, las mismas dos condiciones, escritor SIN "
        "ARRANCAR")
 
 print()
 print("  ── C4 (i) — intervalo de conmutación POR DEFECTO ──")
-c4_i, _, _, _ = correr_bloque(amplificado=False, con_escritor=False)
+c4_i, _, _, dt4_i = correr_bloque(amplificado=False, con_escritor=False)
 
 print()
 print("  ── C4 (ii) — condiciones AMPLIFICADAS ──")
-c4_ii, _, _, _ = correr_bloque(amplificado=True, con_escritor=False)
+c4_ii, _, _, dt4_ii = correr_bloque(amplificado=True, con_escritor=False)
 print(f"  sys.getswitchinterval() restaurado  {sys.getswitchinterval()!r}")
 
 print()
 print(f"  excepciones totales (i)          {c4_i.total}   ESPERADO 0")
 print(f"  excepciones totales (ii)         {c4_ii.total}   ESPERADO 0")
 ok_c4 = c4_i.total == 0 and c4_ii.total == 0
-print("  QUÉ DISCRIMINA: si aquí saliera algo, lo de C2 no sería atribuible "
-      "a la concurrencia y el arnés estaría SUCIO — el escritor sería un "
-      "acompañante, no la causa, y habría que buscar el fallo en el montaje.")
-anotar("C4 control sin escritor: cero excepciones", ok_c4,
-       f"{c4_i.total} / {c4_ii.total}")
+print("  QUÉ ES C4 AHORA: un PISO DE LIMPIEZA, no un discriminador. Cuando C2 "
+      "esperaba excepciones, C4 servía para atribuirlas a la concurrencia: si "
+      "el control sin escritor también rompía, el escritor era un acompañante "
+      "y no la causa. Eso dejó de valer: hoy C2 y C4 esperan lo MISMO —cero—, "
+      "así que C4 ya no puede discriminar a C2. Lo único que dice es que el "
+      "ensamblado no revienta ni en reposo; quien separa 'la copia funciona' "
+      "de 'el escritor no estaba tocando nada' son el piso de mutaciones y "
+      "las guardas de la sonda, no este bloque.")
+anotar("C4 piso de limpieza: cero excepciones sin escritor", ok_c4,
+       f"{c4_i.total} / {c4_ii.total}   ({dt4_i:.2f} s / {dt4_ii:.2f} s)")
 
 
 # ── CIERRE ──────────────────────────────────────────────────────────────────
@@ -693,13 +815,14 @@ for clave, (ok, detalle) in VEREDICTOS.items():
           f"{'  — ' + detalle if detalle else ''}")
 
 n_ok = sum(1 for ok, _ in VEREDICTOS.values() if ok)
+todas_pasan = n_ok == len(VEREDICTOS)
 print()
 print(f"  {n_ok}/{len(VEREDICTOS)} hipótesis")
 
-# El arnés está LIMPIO si C1 inventarió el defecto, C4 no rompe sin escritor,
-# el escritor mutó de verdad, la sonda certifica el montaje y no salió nada
-# fuera de las dos familias esperadas. Es una afirmación sobre el ARNÉS, no
-# sobre el defecto: por eso se imprime aparte.
+# El arnés está LIMPIO si C1 encontró el arreglo, C4 no rompe en reposo, el
+# escritor mutó de verdad, la sonda certifica el montaje y no salió nada fuera
+# de las dos familias esperadas. Es una afirmación sobre el ARNÉS, no sobre el
+# defecto: por eso se imprime aparte.
 limpio = (ok_c1 and ok_c4 and c2_interpretable
           and esc_i.mutaciones >= PISO_MUTACIONES
           and esc_ii.mutaciones >= PISO_MUTACIONES
@@ -707,22 +830,28 @@ limpio = (ok_c1 and ok_c4 and c2_interpretable
           and esc_i.error is None and esc_ii.error is None)
 print(f"  ARNÉS: {'LIMPIO' if limpio else 'SUCIO'}")
 if not limpio:
-    print("  ARNÉS SUCIO: la evidencia de C2 no es atribuible a la "
-          "concurrencia. C3 sigue siendo válida — es determinista y no usa "
-          "el escritor —, pero lo de C2 hay que descartarlo.")
+    print("  ARNÉS SUCIO: el cero de C2 no certifica nada. Bajo regresión un "
+          "montaje roto y un arreglo que funciona dan el mismo resultado, así "
+          "que hay que reparar el montaje antes de creerse el verde.")
 
 # ── La línea final se DERIVA. Nunca se escribe a mano ni se fija. ────────────
-# a1 exige que C2 sea INTERPRETABLE: con el montaje colapsado o la sonda rota,
-# el recuento de excepciones no se lee, y no leerlo es distinto de leer cero.
-a1 = c2_interpretable and (c2_i.n_iteracion > 0 or c2_ii.n_iteracion > 0)
-a2 = isinstance(err_c3, KeyError)
+# Las dos ventanas de I14, cada una observada por quien puede verla: (a1) solo
+# la ve C2, bajo concurrencia; (a2) la ven las dos: C2 por azar, C3 forzada.
+a1 = c2_i.n_iteracion > 0 or c2_ii.n_iteracion > 0
+a2 = (c2_i.n_keyerror > 0 or c2_ii.n_keyerror > 0) or trampa.disparado
 presente = a1 or a2
+salida = 0 if (todas_pasan and not presente) else 1
 
 print()
 print(f"  (a1) RuntimeError de iteración observado: {a1}   [C2]")
-print(f"  (a2) KeyError sin guarda observado:       {a2}   [C3]")
+print(f"  (a2) ventana de lectura alcanzada:       {a2}   [C2 + C3]")
 print(f"  ESTADO DEL DEFECTO: {'PRESENTE' if presente else 'AUSENTE'}")
-print(f"  salida del proceso: {1 if presente else 0}")
+if not c2_interpretable and not presente:
+    print("  AVISO: con C2 no interpretable, AUSENTE no es certificable — la "
+          "salida es 1 por esa razón, no por haber visto el defecto.")
+motivo = ("las cuatro PASAN y el defecto AUSENTE" if salida == 0
+          else "hipótesis en FALLA o defecto PRESENTE")
+print(f"  salida del proceso: {salida}   ({motivo})")
 print("=" * 78)
 
-raise SystemExit(1 if presente else 0)
+raise SystemExit(salida)
