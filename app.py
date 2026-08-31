@@ -4,7 +4,10 @@ Orquestación (§4.0). Posee el estado del MOTOR (datasets, loaders, carrete,
 enjambre) y ejecuta la secuencia de arranque. estados.py sigue siendo la
 única fuente de verdad del estado de UI; app.py la lee pero no la duplica.
 Frontera estricta: ui.py llama a app.py, app.py llama a estados.py — nunca
-al revés.
+al revés. Desde §4.2.c.2 app.py importa además visualizador, y esa dirección
+también es de una sola vía: la frontera que D41 protege prohíbe
+visualizador → app, no app → visualizador. visualizador.py sigue sin importar
+nada de aquí; quien ensambla la petición es este archivo.
 """
 
 import queue
@@ -15,6 +18,7 @@ import config
 import datos
 import enjambre
 import estados
+import visualizador
 
 
 class EstadoMotor:
@@ -57,6 +61,18 @@ motor = EstadoMotor()
 # Canal hilo → hilo principal (D31). Sin maxsize: son 1–2 eventos por época y
 # el render loop la drena entera en cada frame.
 cola_eventos = queue.Queue()
+
+# D51 — última época efectiva por modelo, {modelo_id: epoca}. UN SOLO SLOT,
+# sobrescrito ENTERO en cada solicitar_visual(): ni diccionario por token ni
+# histórico. Parece que haría falta uno, porque el paquete que vuelve del hilo
+# se calculó con una petición anterior y sus épocas podrían ya no ser éstas;
+# pero no hace falta, y la razón es D47(d): un paquete cuyo token no es el
+# vigente se descarta sin mirarlo, así que el único paquete que §4.2.c.3 llega
+# a APLICAR pertenece al token vigente, y para ése el caché vigente es por
+# construcción el correcto. Un histórico por token solo añadiría memoria que
+# puede desincronizarse y una pregunta más que responder al depurar.
+# Lo consume §4.2.c.3, no §4.2.c.2.
+_ultima_epoca_efectiva = {}
 
 
 def cargar_dataset():
@@ -127,6 +143,11 @@ def regenerar_enjambre():
     motor.modelos = modelos
     motor.modelo_seleccionado = 0
     motor.modelo_hover = None
+
+    # D50 — el enjambre anterior acaba de dejar de existir: cualquier paquete
+    # visual en vuelo se calculó sobre modelos que ya nadie tiene. Se invalida
+    # subiendo el token, no parando el hilo (D49).
+    estados.incrementar_token_visual()
 
 
 def reiniciar_enjambre():
@@ -357,6 +378,108 @@ def _motivo_terminacion():
     if any(e == "no_convergido" for e in est):
         return estados.MSG_EPOCAS_MAX
     return None
+
+
+# ── Petición visual (§4.2.c.2 — D47(d), D48, D51, D52) ──────────────────────
+
+def solicitar_visual():
+    """Ensambla la petición visual del estado ACTUAL del motor y la publica en
+    visualizador.cola_peticiones como (token, peticion) — D47(d): el token va
+    FUERA del NamedTuple, para que el hilo lo transporte de vuelta sin tener
+    que interpretarlo.
+
+    Ni arranca ni para el hilo visual (D49), ni consume paquetes: solo
+    construye y publica. Quién la llama y con qué cadencia es §4.2.c.3, y por
+    eso HOY NADIE LA LLAMA — publicar sin consumidor llenaría la cola.
+
+    Época efectiva POR MODELO (D48). snapshots[epoca] no existe para un modelo
+    ya terminado: _purgar_snapshots_posteriores borra las claves a partir de
+    su época final (enjambre.py:494). Esos modelos NO se excluyen de la
+    petición — la celda de un convergido debe verse CONGELADA en su último
+    estado sano, no en negro. El panel sirve para comparar trayectorias, y un
+    hueco negro se lee como "esta celda falló", que es una cosa distinta de
+    "este modelo terminó antes que los otros".
+
+    Quien clampa es el hilo principal, no el visual: la petición tiene que
+    llegar autocontenida (D41), y hacer que el hilo razone sobre qué épocas
+    existen le devolvería el conocimiento del enjambre que D41 le quitó.
+    """
+    global _ultima_epoca_efectiva
+
+    idx = motor.imagen_activa_idx
+    imagen = motor.imagenes_carrete[idx]
+
+    # D52 — esto no es un error, es que no hay nada que dibujar:
+    # generar_carrete deja None en el índice de una clase que se quedó sin
+    # candidatos (datos.py:267). Se avisa por consola y se vuelve, sin
+    # excepción y sin publicar.
+    if imagen is None:
+        print(f"[visual] carrete sin imagen en idx={idx}: no hay nada que "
+              f"dibujar, no se publica petición (D52).")
+        return
+
+    epoca = estados.app.epoca
+
+    entradas = []
+    efectivas = {}
+    for modelo_dict in motor.modelos:
+        id_modelo = modelo_dict["id"]
+        snapshots = modelo_dict["snapshots"]
+
+        # Guarda dura de D48. Todo modelo nace con snapshots[0] (_crear_modelo,
+        # enjambre.py:61), así que llegar aquí con el dict vacío significa que
+        # alguien lo vació y hay un bug aguas arriba. Sin esta guarda el max()
+        # de abajo lanzaría ValueError("max() arg is an empty sequence"), que
+        # no dice de QUÉ modelo se trata — inservible con ocho celdas en
+        # pantalla.
+        if not snapshots:
+            raise RuntimeError(
+                f"solicitar_visual: el modelo id={id_modelo} "
+                f"({modelo_dict['etiqueta']!r}) no tiene ni un snapshot. Todo "
+                f"modelo nace con snapshots[0] (D22), así que esto es un bug "
+                f"de quien los purgó, no un estado alcanzable.")
+
+        # El generador no puede quedar vacío: la clave 0 solo desaparece si
+        # desaparecen todas (el corte de _purgar_snapshots_posteriores borra
+        # k >= corte, nunca un hueco intermedio), y ese caso lo atrapa la
+        # guarda de arriba. Con snapshots[0] presente y epoca >= 0, siempre
+        # hay al menos un candidato.
+        epoca_efectiva = max(k for k in snapshots if k <= epoca)
+        efectivas[id_modelo] = epoca_efectiva
+
+        entradas.append(visualizador.EntradaModelo(
+            id=id_modelo,
+            arquitectura=modelo_dict["arquitectura"],
+            # Referencia al snapshot, no copia: son clones en CPU creados una
+            # vez y nunca mutados (D41), y copiarlos aquí duplicaría el
+            # enjambre entero en cada época.
+            state_dict=snapshots[epoca_efectiva],
+        ))
+
+    # Sustitución completa, nunca update(): ver el comentario de
+    # _ultima_epoca_efectiva. Se escribe aquí, con todas las entradas ya
+    # construidas, para que una petición abortada por la guarda de arriba no
+    # deje el caché a medias describiendo un enjambre que nunca se publicó.
+    _ultima_epoca_efectiva = efectivas
+
+    peticion = visualizador.PeticionVisual(
+        epoca=epoca,
+        imagen=imagen,
+        imagen_idx=idx,
+        # D35 — etiqueta VERDADERA de la imagen, una sola para todo el
+        # enjambre. etiquetas_carrete es list(range(n_clases)) y hoy coincide
+        # con el índice, pero se lee de ahí en vez de asumirlo: el día que el
+        # carrete deje de ser una imagen por clase, esto sigue siendo cierto.
+        clase_objetivo=motor.etiquetas_carrete[idx],
+        modelo_seleccionado=motor.modelo_seleccionado,
+        modelos=tuple(entradas),
+    )
+
+    # El token se lee AQUÍ, en el último momento, y no al principio de la
+    # función: entre la lectura y el put() no hay nada que pueda invalidarlo,
+    # porque solicitar_visual corre entera en el hilo principal, que es el
+    # único que escribe el token.
+    visualizador.cola_peticiones.put((estados.app.token_visual, peticion))
 
 
 def cerrar():

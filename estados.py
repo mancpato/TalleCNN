@@ -48,6 +48,15 @@ class EstadoApp:
         self.notificacion_texto = ""
         self.notificacion_hasta = 0.0  # time.time() en que debe ocultarse
 
+        # D47(d)/D50 — token de vigencia del canal visual. Entero monótono que
+        # viaja FUERA de la PeticionVisual, en tuplas (token, peticion), y que
+        # el hilo visual devuelve sin interpretarlo: el hilo transporta la
+        # etiqueta, no decide qué caduca. Vive aquí y no en app.py porque
+        # ui.py ya llama a estados.py directamente para cosas simples (D44), y
+        # un envoltorio en app.py no cubriría los callbacks futuros que
+        # resetearan sin pasar por el motor.
+        self.token_visual = 0
+
     def transicionar(self, nuevo_estado: str):
         anterior = self.estado
         self.estado = nuevo_estado
@@ -98,7 +107,34 @@ def resetear():
     """Cualquier estado → IDLE. Llamado al cambiar config. de barra global
     o módulo activo."""
     app.epoca = 0
+    # D50: poner la época a cero deja obsoleto todo lo que viaje por el canal
+    # visual — un paquete de la época 7 aplicado tras un reset pintaría un
+    # enjambre que ya no es el que hay.
+    incrementar_token_visual()
     app.transicionar(IDLE)
+
+
+# ── Vigencia del canal visual (D49, D50) ────────────────────────────────────
+
+def incrementar_token_visual():
+    """Invalida todo paquete visual en tránsito (D50). Se llama desde los dos
+    puntos en que el enjambre que originó esas peticiones deja de ser el
+    vigente: app.regenerar_enjambre() y resetear(), justo arriba.
+
+    NO para ni rearranca el hilo visual (D49): el hilo es único por sesión y
+    sobrevive a los cambios de enjambre. Lo que caduca es el CONTENIDO en
+    vuelo, no el canal. Descartar por token evita tener que vaciar colas y
+    sincronizarse con un hilo que puede estar a media época, que es la clase
+    de coordinación que produce carreras.
+
+    Monótono y sin techo: solo se compara por igualdad, así que no hay orden
+    que interpretar ni aritmética que pueda desbordar. Que un mismo camino lo
+    incremente dos veces (app.reiniciar_enjambre llama a regenerar_enjambre y
+    después aquí, vía reiniciar()) es correcto y deliberado: cada función
+    tiene que ser válida por sí sola sin depender de quién la llame, y dos
+    saltos invalidan exactamente lo mismo que uno.
+    """
+    app.token_visual += 1
 
 
 # ── Sistema de notificaciones (§9.4) ────────────────────────────────────────
