@@ -72,7 +72,45 @@ cola_eventos = queue.Queue()
 # construcción el correcto. Un histórico por token solo añadiría memoria que
 # puede desincronizarse y una pregunta más que responder al depurar.
 # Lo consume §4.2.c.3, no §4.2.c.2.
+#
+# D63 — corrección del RAZONAMIENTO de arriba, no de su código. La frase "un
+# paquete cuyo token no es el vigente se descarta, así que el caché vigente es
+# el correcto" es FALSA: el token NO cambia por época, así que dos peticiones
+# consecutivas lo comparten mientras este caché se sobrescribe entero en cada
+# una. Un paquete de la época 3 aplicado con el caché de la 4 rotularía las
+# imágenes con la época equivocada — el rótulo mentiroso bajo la celda, que es
+# justo lo que D23 y §5.2 prohíben. Lo que salva al caché de un slot es
+# comparar la CLAVE COMPLETA (token, epoca) en procesar_paquetes: con esa
+# comparación el caché vuelve a ser correcto por construcción, y sigue sin
+# hacer falta ningún histórico.
 _ultima_epoca_efectiva = {}
+
+# D54 — clave de la última petición publicada, (token_visual, epoca). None
+# antes de la primera. Es también la clave que un paquete tiene que traer para
+# ser aplicado (D57 + D63).
+_ultima_clave_visual = None
+
+# D60(1) — I13 hecho código. D49 fija arranque ÚNICO del hilo visual por
+# sesión, y la píldora huérfana de I13 es inerte solo mientras ese invariante
+# se respete. Esto lo convierte de promesa en prosa a guarda ejecutable.
+_visual_activo = False
+
+# D60(2) — el aviso de hilo visual muerto se emite UNA SOLA VEZ. Sin bandera
+# saldría en cada frame, 60 veces por segundo.
+_aviso_visual_muerto = False
+
+# D62 — paquetes tirados por no traer la clave vigente. Se CUENTAN y no se
+# avisa: ocurre justo después de una acción del estudiante (Reiniciar, cambio
+# de dataset), y D54 republica en el mismo frame porque la clave cambió, así
+# que se cura solo. Avisar ahí enseñaría a ignorar los avisos. El contador se
+# imprime en cerrar().
+_paquetes_superados = 0
+
+# Paquetes rechazados por la GUARDA de D47 (algún id sin época efectiva). Es
+# un contador APARTE del de D62 a propósito: aquel cuenta información caducada
+# que se cura sola y no se avisa; éste cuenta una incoherencia que sí se avisa
+# y que no debería ocurrir nunca. Sumarlos haría mentir al número de D62.
+_paquetes_incompletos = 0
 
 
 def cargar_dataset():
@@ -318,6 +356,17 @@ def detener():
         estados.notificar(estados.MSG_HILO_OCUPADO)
         return                     # sigue en RUNNING: refleja la realidad
     procesar_eventos()             # drena un ('terminado',) pendiente
+    # Esta llamada NO está por frescura, está por la máquina de estados: si el
+    # hilo publicó ('terminado',) antes de morir hay que consumirlo MIENTRAS
+    # seguimos en RUNNING, porque estados.converger() solo transiciona desde
+    # ahí; dejarlo al frame siguiente lo encontraría en PAUSED y la app se
+    # quedaría en PAUSED debiendo estar en CONVERGED.
+    #
+    # Que NO estén aquí procesar_paquetes() ni sincronizar_peticion_visual()
+    # es DELIBERADO, no un descuido: D56 rige el render loop y solo el render
+    # loop. El canal visual no tiene esa restricción — la comparación de clave
+    # es idempotente y el frame siguiente drena y publica 16 ms después.
+    # Copiar aquí las otras dos llamadas sería copiar la forma sin la razón.
     estados.detener()              # mientras seguimos en RUNNING
 
 
@@ -507,20 +556,248 @@ def solicitar_visual():
     visualizador.cola_peticiones.put((estados.app.token_visual, peticion))
 
 
+def sincronizar_peticion_visual():
+    """D54 — CADENCIA. Una petición por CLAVE, no una por frame: la clave es
+    (token_visual, epoca) y solo se publica cuando cambia. El render loop llama
+    a esto 60 veces por segundo, pero una época dura segundos, así que sin la
+    clave se publicarían cientos de peticiones idénticas por época y el hilo
+    visual se pasaría la vida drenando y descartando.
+
+    La clave se actualiza SIEMPRE, aunque solicitar_visual aborte sin publicar
+    por D52 (carrete sin imagen en el índice activo). Si solo se actualizara al
+    publicar de verdad, el aviso de consola de D52 saldría 60 veces por segundo
+    en vez de una por época — un fallo legible convertido en ruido ilegible.
+
+    Que la clave lleve el TOKEN y no solo la época es lo que hace que Reiniciar
+    se note: reiniciar no cambia la época (vuelve a 0, que puede ser el valor
+    que ya había), pero sí incrementa el token (D50). Comparar solo por época
+    no detectaría esa invalidación."""
+    global _ultima_clave_visual
+
+    clave = (estados.app.token_visual, estados.app.epoca)
+    if clave == _ultima_clave_visual:
+        return
+    _ultima_clave_visual = clave
+    solicitar_visual()
+
+
+def _vigilar_hilo_visual():
+    """D60(2) — VITALIDAD. Un hilo visual muerto no tiene ningún síntoma: la
+    interfaz responde, el entrenamiento sigue y las celdas simplemente se
+    congelan. El estudiante leería "los modelos dejaron de aprender", que es
+    una conclusión razonable y falsa. Por eso el silencio hay que romperlo
+    explícitamente.
+
+    Solo vigila mientras _visual_activo sea True: cerrar() lo pone a False
+    ANTES de parar nada, para que la parada ordenada no dispare el aviso."""
+    global _aviso_visual_muerto
+
+    if not _visual_activo or _aviso_visual_muerto:
+        return
+    if (visualizador.hilo_visual is not None
+            and visualizador.hilo_visual.is_alive()):
+        return
+
+    _aviso_visual_muerto = True
+    estados.notificar(estados.MSG_VISUAL_DETENIDA)
+    print("[visual] ADVERTENCIA: el hilo visual no está vivo. Las celdas de "
+          "Grad-CAM quedarán congeladas en su última época, y eso NO significa "
+          "que los modelos hayan dejado de aprender: el entrenamiento sigue.")
+
+
+def procesar_paquetes():
+    """D57 + D63 — drena cola_paquetes ENTERA y aplica UN SOLO paquete: aquel
+    cuya (token, paquete.epoca) sea igual a _ultima_clave_visual. Los demás se
+    cuentan (D62) y se tiran sin mirarlos.
+
+    Se compara la clave COMPLETA y no solo el token porque el token no cambia
+    por época (D63): dos paquetes de épocas distintas comparten token, y
+    aplicar el de la época 3 con el caché de épocas efectivas de la 4 pondría
+    un rótulo mentiroso bajo la celda.
+
+    No hay inanición. El hilo visual drena y se queda con la ÚLTIMA petición
+    (D46), así que el paquete de la clave vigente siempre acaba llegando; un
+    paquete superado no es trabajo pendiente, es información caducada. Y no
+    puede haber dos paquetes con la misma clave, porque D54 publica una sola
+    petición por clave."""
+    global _paquetes_superados
+
+    _vigilar_hilo_visual()
+
+    aplicable = None
+    while True:
+        try:
+            token, paquete = visualizador.cola_paquetes.get_nowait()
+        except queue.Empty:
+            break
+        if (token, paquete.epoca) == _ultima_clave_visual:
+            aplicable = paquete
+        else:
+            _paquetes_superados += 1
+
+    if aplicable is not None:
+        _aplicar_paquete(aplicable)
+
+
+def _aplicar_paquete(paquete):
+    """D47 — vuelca un paquete en los diccionarios de modelo. Indexa por
+    motor.modelos[resultado.id] (D25: id == índice)."""
+    global _paquetes_incompletos
+
+    # GUARDA de D47, ANTES de escribir nada: todos los ids tienen que estar en
+    # el caché de épocas efectivas. Un paquete aplicado a medias dejaría unas
+    # celdas rotuladas con una época y otras con otra, que es exactamente la
+    # comparación descontrolada que D23 prohíbe. Mejor no aplicar nada.
+    faltan = [r.id for r in paquete.resultados
+              if r.id not in _ultima_epoca_efectiva]
+    if faltan:
+        _paquetes_incompletos += 1
+        print(f"[visual] paquete de la época {paquete.epoca} NO aplicado: los "
+              f"ids {faltan} no están en _ultima_epoca_efectiva. El paquete se "
+              f"descarta entero; aplicarlo a medias mezclaría épocas en el "
+              f"mismo enjambre.")
+        return
+
+    fallidas = []
+    for r in paquete.resultados:
+        modelo_dict = motor.modelos[r.id]
+        # D51 — la época que se rotula es la EFECTIVA POR MODELO, no
+        # paquete.epoca: un modelo terminado se muestra congelado en su última
+        # época sana, y el rótulo tiene que decir cuál es.
+        epoca_efectiva = _ultima_epoca_efectiva[r.id]
+
+        # (a) el ResultadoGradCAM ENTERO, no solo el array: §4.3 necesita
+        #     degenerada y cam_max_bruto para D39/D40.
+        # (b) celda fallida: r.cam ya viene None, y la época se actualiza
+        #     IGUAL. Conservar la imagen vieja bajo la etiqueta nueva es la
+        #     comparación descontrolada de D23.
+        modelo_dict["grad_cam_actual"] = r.cam
+        modelo_dict["grad_cam_epoca"] = epoca_efectiva
+
+        # (c) feature maps SOLO en el modelo seleccionado.
+        if r.id == paquete.modelo_seleccionado:
+            modelo_dict["feature_maps"] = r.feature_maps
+            modelo_dict["feature_maps_epoca"] = epoca_efectiva
+        else:
+            modelo_dict["feature_maps"] = None
+            # feature_maps_epoca NO se toca: con feature_maps a None su época
+            # no significa nada, y escribirla inventaría un dato.
+
+        if r.cam is None:
+            fallidas.append(r)
+
+    # D61(1) — aviso PERMANENTE. UNA línea por paquete, no una por celda: ocho
+    # celdas rotas por la misma causa no pueden dar ocho líneas idénticas. Los
+    # mensajes se deduplican, así que la causa única sale una sola vez y dos
+    # causas distintas siguen siendo legibles.
+    if fallidas:
+        motivos = " | ".join(sorted({r.error or "sin mensaje"
+                                     for r in fallidas}))
+        print(f"[visual] época {paquete.epoca}: celdas fallidas "
+              f"{[r.id for r in fallidas]} — {motivos}")
+
+    # ── INSTRUMENTACIÓN TEMPORAL DE §4.2.c.3.1 ─────────────────────────────
+    # SE RETIRA EN §4.3, cuando el Panel 1 dibuje esto mismo. Hoy es la ÚNICA
+    # forma de ver que el pipeline visual funciona de punta a punta, porque
+    # esta subtarea deliberadamente no pinta nada. Sin esta marca nadie la
+    # quitará. ───────────────────────────────────────────────────────────────
+    detalle = []
+    for r in paquete.resultados:
+        if r.cam is None:
+            detalle.append(f"[{r.id}]fallo")
+        else:
+            detalle.append(f"[{r.id}]{r.cam.cam_max_bruto:.2e}"
+                           f"{'*' if r.cam.degenerada else ' '}")
+    print(f"[visual] época {paquete.epoca} aplicada  ({len(detalle)} celdas, "
+          f"* = degenerada)  " + " ".join(detalle))
+    # ── FIN DE LA INSTRUMENTACIÓN TEMPORAL ─────────────────────────────────
+
+
 def cerrar():
-    """Llamada desde el exit callback de main.py: pide la parada y espera, para
-    que el proceso no muera con el hilo a media época."""
+    """Llamada desde el exit callback de main.py: para los DOS hilos y espera,
+    para que el proceso no muera con el entrenamiento a media época.
+
+    D55 — las dos paradas se piden EN PARALELO, no en serie. El orden de las
+    tres primeras líneas es lo que hace que el peor caso sea ~2 s y no ~4:
+    evento_parada.set() no espera a nadie, así que el hilo de entrenamiento ya
+    está saliendo del batch mientras detener_hilo_visual hace lo suyo, y el
+    join de después solo consume lo que QUEDE del presupuesto.
+
+    El reloj de TIMEOUT_JOIN_HILO_S arranca en el set(), no en el join(): eso
+    es exactamente lo que su comentario en config.py dice que mide, "margen
+    para que el hilo vea evento_parada y salga del batch". Mover el set()
+    debajo del detener_hilo_visual restauraría la suma de los dos timeouts sin
+    que nada falle visiblemente — el cierre solo sería el doble de lento, y
+    nadie cronometra un cierre."""
+    global _visual_activo
+
+    # ANTES de parar nada (D60): si no, la parada ordenada dispararía el aviso
+    # de hilo visual muerto que _vigilar_hilo_visual existe para dar.
+    _visual_activo = False
+
+    t0 = time.perf_counter()
     if motor.evento_parada is not None:
-        motor.evento_parada.set()
+        motor.evento_parada.set()          # no espera: ver el docstring
+
+    murio_visual = visualizador.detener_hilo_visual(
+        config.TIMEOUT_JOIN_VISUAL_S)
+    t_visual = time.perf_counter() - t0
+
+    t_train = 0.0
+    murio_train = True
     if motor.hilo is not None and motor.hilo.is_alive():
-        motor.hilo.join(timeout=config.TIMEOUT_JOIN_HILO_S)
+        restante = max(0.0, config.TIMEOUT_JOIN_HILO_S -
+                       (time.perf_counter() - t0))
+        t1 = time.perf_counter()
+        motor.hilo.join(timeout=restante)
+        t_train = time.perf_counter() - t1
+        murio_train = not motor.hilo.is_alive()
+
+    total = time.perf_counter() - t0
+    # Milisegundos con DECIMALES, no redondeados: la parada del hilo visual se
+    # midió en 0.09 ms (H2) y con :.0f saldría "0 ms", que se lee como "no
+    # ocurrió" y no como "ocurrió y fue instantánea". Un cero de redondeo donde
+    # se espera una medida es peor que no imprimir nada.
+    print(f"[cierre] visual {t_visual * 1000:.3f} ms (murió={murio_visual})  "
+          f"entrenamiento {t_train * 1000:.3f} ms (murió={murio_train})  "
+          f"total {total * 1000:.3f} ms")
+    # D62 — aquí es donde se leen los dos contadores del canal visual, que
+    # durante la sesión no interrumpen a nadie. descartadas() son peticiones
+    # que el hilo tiró por ir por detrás; superados son paquetes que llegaron
+    # tarde para una clave ya cambiada.
+    print(f"[cierre] peticiones descartadas por el hilo visual: "
+          f"{visualizador.descartadas()}   paquetes superados: "
+          f"{_paquetes_superados}   paquetes incompletos: "
+          f"{_paquetes_incompletos}")
 
 
 def arrancar():
-    """Punto de entrada único de arranque del motor: carga el dataset y
-    genera el enjambre. La llama main.py tras show_viewport()."""
+    """Punto de entrada único de arranque del motor: carga el dataset, genera
+    el enjambre y arranca el hilo visual. La llama main.py tras show_viewport().
+
+    D59 — el hilo visual se arranca AQUÍ, al final, y nunca desde main.py: la
+    dirección de dependencia del proyecto es ui → app → estados, y main.py no
+    debe conocer a visualizador. Al final, y no al principio, porque el hilo
+    empieza a consumir peticiones que hablan de un enjambre que hasta
+    regenerar_enjambre() no existe.
+
+    D60(1) — la guarda de doble arranque es I13 hecho código. D49 fija arranque
+    ÚNICO por sesión; visualizador.arrancar_hilo_visual() es idempotente y
+    volvería en silencio, así que sin esta guarda un segundo arranque no dejaría
+    ni rastro. Y la píldora huérfana de I13 solo es inerte mientras ese
+    invariante se cumpla."""
+    global _visual_activo
+
+    if _visual_activo:
+        raise RuntimeError(
+            "app.arrancar(): el hilo visual ya está activo. D49 fija arranque "
+            "ÚNICO por sesión — si hace falta rearrancar el motor, la vía es "
+            "cerrar() y un proceso nuevo, no una segunda llamada aquí.")
+
     cargar_dataset()
     regenerar_enjambre()
+    visualizador.arrancar_hilo_visual()
+    _visual_activo = True
 
 
 if __name__ == "__main__":

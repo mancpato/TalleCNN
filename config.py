@@ -138,6 +138,15 @@ MAX_MODELOS_GPU = 8
 # batch en curso. D19 midió ~112 ms en CPU: 2.0 s es holgura, no expectativa.
 TIMEOUT_JOIN_HILO_S = 2.0
 
+# Constante PROPIA del hilo visual, y no una reutilización de la de arriba:
+# los perfiles de coste no se parecen. El hilo visual solo puede estar dentro
+# de calcular_paquete —el Event corta entre el drenaje y el cálculo—, y su
+# muerte se midió en 0.09 ms (H2) y la píldora en 0.062 ms (H4). El de
+# entrenamiento, en cambio, puede estar desmontando cuatro workers del
+# DataLoader (I12), que es un orden de magnitud distinto. 0.5 s son ~5000
+# veces lo medido: holgura, no expectativa.
+TIMEOUT_JOIN_VISUAL_S = 0.5
+
 
 def detectar_dispositivo():
     """Detecta si CUDA está disponible. Import de torch diferido para que
