@@ -58,7 +58,7 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 - Crear un hilo (`threading.Thread`) que genera números aleatorios cada 0.5s y los mete en una `queue.Queue`
 - El render loop consume la cola en un `set_frame_callback` y actualiza un `add_text` en la UI
 - Verificar que: (a) el hilo no bloquea la UI, (b) la cola no crece sin límite si el render loop es más lento que el productor, (c) cerrar la ventana también termina el hilo limpiamente (flag de parada compartido)
-- Este patrón es exactamente el del hilo de Grad-CAM (§13.3). Dominarlo aquí evita el peor bug posible en Etapa 4.
+- Este patrón es el **antecedente** del hilo de Grad-CAM, no su forma final: §13.3 acabó con **dos** colas, `get()` bloqueante en vez de sondeo, parada doble (`Event` + píldora envenenada) y drenaje en `app.procesar_paquetes()`, no en un `set_frame_callback`. Dominarlo aquí evitó el peor bug posible en Etapa 4.
 
 ### 0.5 Controles interactivos básicos
 
@@ -356,7 +356,7 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 >   3, D26), obtenida con un SOLO forward bajo `torch.no_grad()` (hooks en
 >   todos los puntos de captura a la vez, no N forwards).
 
-### 4.2 Hilo asíncrono de visualización
+### 4.2 Hilo asíncrono de visualización ✅ CERRADA
 
 > ⚠️ **Corregido — D41 (§4.2.a).** La primera viñeta de esta sección pone
 > `HiloVisual` en `gradcam.py`. Es incorrecto: ese archivo declara autocontención
@@ -367,21 +367,63 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 > motor: recibe peticiones autocontenidas desde el hilo principal (ver D41 en
 > `PROGRESO.md`).
 
-- `gradcam.py`: clase `HiloVisual(threading.Thread)` con `cola_ui: queue.Queue` y `señal_epoca: threading.Event`
-- El hilo espera `señal_epoca.wait()`, calcula Grad-CAMs y feature maps de todos los modelos activos, mete resultados en `cola_ui` como tuplas `('grad_cam', modelo_id, array)` y `('feature_maps', modelo_id, arrays)`
-- El render loop de Dear PyGui consume `cola_ui` en el frame callback y actualiza las texturas correspondientes
-- Flag de parada `_detener: threading.Event` — el hilo sale limpiamente cuando se cierra la ventana
+> ⚠️ **Corregido — D41, D45–D63 (§4.2.b a §4.2.c.3).** Las cuatro viñetas
+> originales describían un diseño que **no se implementó**: `HiloVisual` en
+> `gradcam.py` con una `cola_ui` y una `señal_epoca`, resultados publicados
+> celda a celda como tuplas `('grad_cam', id, array)`, Dear PyGui consumiendo
+> esa cola en un frame callback, y un flag `_detener` como única parada. **No
+> queda nada de eso en pie.** Lo vigente es lo de abajo; el porqué de cada
+> pieza vive en `PROGRESO.md` y la descripción del sistema, en
+> `TalleCNNspec.md` §13.3–§13.6.
+
+- El hilo vive en `visualizador.py` a nivel de módulo (`hilo_visual`), no como clase. **Dos** colas y ninguna acotada: `cola_peticiones` lleva `(token, PeticionVisual)` del hilo principal al visual, `cola_paquetes` lleva `(token, PaqueteVisual)` de vuelta (D46).
+- El hilo **no espera ninguna señal**: se bloquea en `cola_peticiones.get()`, drena quedándose con la petición más reciente y calcula **un paquete por época entera** —Grad-CAM de todos los modelos y feature maps del seleccionado—, nunca celda a celda (D41, D41b, D46).
+- El hilo **no escribe en ninguna estructura de la aplicación**: devuelve un `PaqueteVisual` inmutable. Quien lo aplica al dict de cada modelo es el hilo principal, en `app.procesar_paquetes()`, y solo si la **clave completa** `(token, paquete.epoca)` es la vigente (D47, D57, D63).
+- La parada es **doble**: `evento_parada_visual` más una píldora envenenada (`None` en `cola_peticiones`). Un `Event` no despierta a un hilo bloqueado en `get()`, y la píldora sola no corta un cálculo ya empezado (D45).
 - Verificar el patrón aisladamente antes de integrar: un hilo que simula cálculos lentos (0.5s sleep) y actualiza texturas en la UI sin bloquear el render loop
 
+**Split en subtareas** (todas cerradas; detalle y evidencia en `PROGRESO.md`):
+
+- **§4.2.a — frontera de `visualizador.py` y modelo PUSH (D41)** ✅. El hilo no lee el estado del motor: recibe peticiones autocontenidas.
+- **§4.2.b — `visualizador.py`, paquete visual verificado sin hilos (D41–D43)** ✅. `PeticionVisual`, `PaqueteVisual`, `calcular_paquete` y la captura por modelo de D42, todo sin arrancar ningún hilo.
+- **§4.2.b.1 — corrección: la proyección de V8 era correcta** ✅.
+- **§4.2.c.0 — D44: `estados.py` sin Dear PyGui** ✅. El pintado sale de las transiciones y pasa a `ui.sincronizar_*`, lo que permite ejercer la máquina de estados sin ventana.
+- **§4.2.c.1 — el hilo visual y su canal de dos colas (D45–D48)** ✅.
+- **§4.2.c.2 — ensamblado de la petición, token de vigencia y clamp (D49–D53)** ✅. `app.solicitar_visual()` escrita, sin llamador todavía.
+- **§4.2.c.3.0 — la carrera del ensamblado: I14 y D58** ✅. La iteración del clamp recorría el dict vivo de snapshots mientras el hilo de entrenamiento lo mutaba; se cierra copiando el **índice**. Arnés de regresión permanente en `experimentos/verificar_carrera_snapshots.py`.
+- **§4.2.c.3.1 — cableado del hilo visual (D54–D63)** ✅. Cadencia por clave, orden del render loop, aplicación del paquete vigente, arranque y cierre. Piloto re-ejecutable en `experimentos/piloto_42c31.py`.
+
+**Criterio de verificación**: ✅ Cumplido en §4.2.c.3.1. La aplicación arranca, entrena y escupe por consola una línea por época con el Grad-CAM real de cada modelo del enjambre, **sin pintar nada todavía**; la UI se mantuvo a ~59 fps con el enjambre entrenando, y el cierre con el entrenamiento en marcha tardó 61.6 ms sobre un presupuesto de 2000 ms. Ver `PROGRESO.md`, §4.2.c.3.
+
 ### 4.3 Nivel superior de Panel 1 — Enjambre de Grad-CAMs
+
+**Punto de partida**: los datos ya están ahí. Desde §4.2.c.3.1 el hilo
+principal escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y
+`feature_maps_epoca` en el dict de cada modelo, época a época, y hoy eso solo se
+ve por consola. §4.3 **no toca el canal visual**: solo lee esos cuatro campos y
+los pinta.
 
 - Una celda por modelo: imagen de muestra como textura + Grad-CAM superpuesto como textura semitransparente
 - Colormap `inferno` aplicado al heatmap antes de subir a textura
 - Borde de color del modelo (§11): 3px normal, 5px si seleccionado, rojo `#E24B4A` si divergente
 - Etiqueta del modelo debajo de la celda: nombre del hiperparámetro
-- Predicción actual: clase + probabilidad, actualizada desde `cola_ui`
-- Epoch tag: "Grad-CAM @ época N" debajo de la predicción
+- Predicción actual: clase + probabilidad, leídas de `grad_cam_actual` (`clase_predicha` y `prob` del `ResultadoGradCAM`)
+- Epoch tag: "Grad-CAM @ época N" debajo de la predicción, con `grad_cam_epoca` — la época **efectiva de ese modelo**, que en un modelo terminado no es la del enjambre
 - Click en celda → `modelo_seleccionado = modelo_id` → actualizar nivel inferior
+
+**Split en subtareas**, partido por lo que el estudiante ve y no por capas
+técnicas:
+
+- **§4.3.a — una sola celda pintada.** La imagen del carrete como textura con el CAM encima. Es el primer píxel y prueba el camino entero de texturas: desnormalizar, aplicar el colormap, subir la textura, componer las dos capas. Una celda que se pinta bien vuelve triviales las ocho; ocho celdas mal compuestas no dicen dónde está el fallo.
+- **§4.3.b — la rejilla del enjambre completo**, con su layout y los colores de §11. Aquí aparecen el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
+- **§4.3.c — los adornos por celda**: predicción, rótulo de época, anillo de estado y el tooltip de normalización de D39/D40.
+
+**Deudas que §4.3 hereda, ya marcadas en el código y en `PROGRESO.md`:**
+
+- **Retirar la instrumentación de consola de D61(2)**, la línea por paquete con `cam_max_bruto` y `degenerada`. Está marcada como tal en `app.py` y su razón de ser desaparece en cuanto el panel dibuje lo mismo. El aviso de celdas fallidas de D61(1) **se queda**: es permanente.
+- **Medir la duración real de `calcular_paquete`**, instrumentándola. Hoy solo hay una **cota inferior de 32.784 ms** —lo que tardó el hilo visual en morir estando dentro del cálculo, con tres modelos del módulo kernel—, que no es una duración y no se extrapola. Con ocho modelos del módulo Variantes será varias veces esa cota, y ahí el margen contra los ~1.6 s de época deja de ser obvio.
+- **RP04**: un panel que solo mirara `degenerada` no distinguiría la época 0 de una época entrenada. Lo que delata a una red sin entrenar es `cam_max_bruto`. Ver `PROGRESO.md`, OBSERVACIONES DE RIESGO PEDAGÓGICO.
+- **Nombres de clase por dataset**: siguen sin existir en el código. §7.2 los exige en pantalla y `etiquetas_carrete` son índices. Bloquean §4.3.c. Ver `PROGRESO.md`, NOTAS DIFERIDAS.
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 
@@ -630,10 +672,10 @@ Registradas aquí para referencia al escribir prompts de Claude Code:
   > didáctico, no un óptimo medido.** Evidencia, criterio de elección y
   > barrido pendiente: `PROGRESO.md`, entrada "§4.1.b — inspección visual de
   > heatmaps a PNG (D39–D40)".
-- **`queue.Queue(maxsize=N_modelos)`**: limitar el tamaño de la cola previene que el hilo de visualización se adelante demasiado al entrenamiento. Si la cola está llena, el hilo espera — comportamiento correcto.
+- ⚠️ **`queue.Queue(maxsize=N_modelos)` — DESCARTADO (D46).** Se implementó lo contrario: **ninguna de las dos colas tiene límite**. Una cola acotada bloquearía al **publicador**, y el publicador es el hilo principal en el camino del render loop; el entrenamiento no puede quedarse esperando a que el visualizador se ponga al día. El crecimiento lo controla el **drenaje del consumidor** —el hilo se queda con la última petición y tira el resto en una pasada—, no una capacidad máxima.
 - **`model.state_dict()` para snapshots**: llamar `{k: v.cpu().clone() for k, v in model.state_dict().items()}` para garantizar que el snapshot está en CPU y no comparte memoria con el modelo activo en GPU.
 - **`torch.no_grad()` para Grad-CAM**: el Grad-CAM requiere gradientes respecto a las activaciones, no respecto a los parámetros. Usar `torch.enable_grad()` dentro del hilo de visualización aunque el contexto exterior esté en `no_grad`.
-- **Separación estricta de hilos**: el hilo de visualización nunca modifica `config.py` directamente — solo escribe en `cola_ui`. El hilo principal consume la cola y actualiza el estado. Cualquier excepción a esta regla produce condiciones de carrera.
+- **Separación estricta de hilos** (D20, D41, D47): el hilo de visualización **no escribe en ninguna estructura de la aplicación** — ni en el dict de un modelo, ni en `estados.app`, ni en una cola de eventos de UI. Publica un `PaqueteVisual` **inmutable** en `cola_paquetes` y ahí se acaba su responsabilidad. El hilo principal lo drena en `app.procesar_paquetes()` y es el único que escribe el estado. Cualquier excepción a esta regla produce condiciones de carrera.
 - **Colores como tuplas (R, G, B, A) en Dear PyGui**: todas las funciones de color de dpg esperan valores 0–255 en una tupla de 4 elementos. Las constantes de §11 deben definirse como `(R, G, B, 255)`.
 - **Tamaño de ventana — constantes en `config.py`**: `VIEWPORT_MIN_W = 1100`, `VIEWPORT_MIN_H = 720`, `VIEWPORT_DEF_W = 1280`, `VIEWPORT_DEF_H = 800`. El mínimo está determinado por tres elementos con ancho fijo no negociable: carrete de 10 clases (~400px), enjambre de 4 celdas Grad-CAM (~480px) y galería de 16 feature maps de Conv2. La ventana es redimensionable entre el mínimo y el tamaño que el monitor permita.
 - **Slider temporal en RUNNING — `enabled=False` explícito**: en Dear
