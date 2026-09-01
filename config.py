@@ -46,6 +46,17 @@ COLOR_DIVERGENTE = (226, 75,  74,  255)  # #E24B4A
 COLOR_J_ESTRELLA = (204, 0,   0,   255)  # #cc0000
 COLOR_CONVERGIDO = (29,  158, 117, 255)  # #1D9E75 — verde, anillo de estado
 
+# ── §4.3 Composición de la celda Grad-CAM ───────────────────────────────────
+# D39 — el alfa de composición es MODULADO por el propio mapa, no constante:
+# alfa(x,y) = ALFA_CAM_MAX * cam(x,y). Esta constante es solo el TECHO, el
+# valor que alcanza el alfa donde el mapa vale 1.0; donde el mapa vale 0 el
+# alfa es 0 y se ve la imagen limpia.
+#
+# 0.85 es un punto de partida DIDÁCTICO, elegido entre cuatro variantes en UNA
+# SOLA corrida — NO es un óptimo medido, y la calificación es deliberada: un
+# valor anotado como óptimo se hereda sin revisar.
+ALFA_CAM_MAX = 0.85
+
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A

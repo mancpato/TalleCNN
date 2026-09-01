@@ -82,6 +82,72 @@ def textura_negra(n: int) -> np.ndarray:
     return datos.flatten()
 
 
+def componer_celda(imagen: np.ndarray, cam: np.ndarray, lut: np.ndarray,
+                   alfa_max: float) -> np.ndarray:
+    """Compone una celda del enjambre: la imagen del carrete con el mapa de
+    activación encima, en RGBA float32 aplanado listo para una textura.
+
+    Entradas. `imagen` es float32 YA desnormalizada y YA recortada a [0,1], de
+    forma (H,W) para un canal o (H,W,3) para tres — un (H,W) se replica a los
+    tres canales aquí. El recorte NO se hace en esta función ni en
+    datos.desnormalizar (que deliberadamente no recorta, para que un mu/sigma
+    equivocado se note): es responsabilidad de quien escribe a la textura, y
+    ya viene hecho. `cam` es float32 (H,W) en [0,1], tal cual lo entrega
+    gradcam.ResultadoGradCAM. `lut` es una tabla (256,4), y se recibe COMO
+    PARÁMETRO en vez de fijar "inferno" por dentro: la decisión de marcar
+    visualmente la época cero usará otra tabla, y esta función no debe tener
+    que cambiar para eso.
+
+    Fórmula, por píxel:
+        alfa   = alfa_max * cam
+        salida = imagen * (1 - alfa) + color_cam * alfa
+
+    D39 — el alfa es MODULADO por el propio mapa, no constante, y el argumento
+    que cerró la decisión es el caso degenerado: con un alfa constante, un mapa
+    idénticamente cero produciría un velo uniforme sobre toda la celda y el
+    alumno vería algo donde no hay NADA que ver. Con alfa = alfa_max * 0 = 0 la
+    celda muestra la imagen limpia, que es la lectura verdadera. Ese caso no es
+    hipotético: es lo observado en SVHN época 0 (cam_max_bruto = 0.0).
+
+    Devuelve RGBA float32 APLANADO, de longitud H*W*4, con el canal alfa a 1.0
+    en todos los píxeles: la celda es opaca, la modulación ya está aplicada
+    dentro del RGB.
+    """
+    # Guarda explícita, y RuntimeError en vez de assert porque los assert
+    # desaparecen con `python -O` (misma razón que D36 y que la guarda de
+    # datos.desnormalizar). Un cam de tamaño distinto no dejaría rastro: o
+    # broadcastearía en silencio, o compondría una imagen perfectamente
+    # plausible con el mapa mal alineado sobre los píxeles.
+    if imagen.shape[:2] != cam.shape:
+        raise RuntimeError(
+            f"componer_celda: la imagen y el mapa deben cubrir los mismos "
+            f"píxeles — imagen.shape={imagen.shape} (plano espacial "
+            f"{imagen.shape[:2]}) frente a cam.shape={cam.shape}.")
+
+    alto, ancho = cam.shape
+
+    base = imagen.astype(np.float32, copy=False)
+    if base.ndim == 2:
+        base = np.stack([base, base, base], axis=-1)
+
+    # aplicar_lut devuelve el RGBA ya APLANADO, de ahí el reshape de vuelta.
+    #
+    # El cuarto canal se DESCARTA a propósito. La LUT trae su alfa fijo a 1.0
+    # (_construir_lut, `lut[:, 3] = 1.0`) y ese NO es el alfa de composición:
+    # son dos cosas distintas con el mismo nombre. El de la LUT dice "este
+    # color es opaco"; el de aquí dice "cuánto pesa el mapa frente a la imagen
+    # en este píxel". Usar el de la LUT daría un mapa opaco tapando la imagen
+    # entera — exactamente el fallo que D39 existe para evitar.
+    color_cam = aplicar_lut(cam, lut).reshape(alto, ancho, 4)[:, :, :3]
+
+    alfa = (alfa_max * cam).astype(np.float32)[:, :, np.newaxis]
+
+    salida = np.empty((alto, ancho, 4), dtype=np.float32)
+    salida[:, :, :3] = base * (1.0 - alfa) + color_cam * alfa
+    salida[:, :, 3] = 1.0
+    return salida.flatten()
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):
