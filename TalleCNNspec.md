@@ -264,6 +264,30 @@ Los modelos del enjambre se entrenan en paralelo usando `torch.multiprocessing` 
 
 Al generar el enjambre en IDLE (antes de entrenar), se calculan los Grad-CAMs y feature maps iniciales de todos los modelos sobre la imagen de muestra activa del carrete. El alumno observa el estado aleatorio antes de que comience el entrenamiento.
 
+> ⚠️ **Ampliado — D67 (§4.3.a; se decide ahí, se APLICA en §4.3.c).** "Observa
+> el estado aleatorio" es justo lo que hoy **no** ocurre. `calcular_grad_cam`
+> normaliza con `(cam − min)/(max − min + EPS)`, que **estira siempre a [0,1]**
+> salvo rango literalmente cero, y RP04 midió que la bandera `degenerada`
+> **no se disparó en ninguna celda, tampoco en época cero**. Resultado: el mapa
+> de época 0 llega al alfa **a plena intensidad** y se pinta **tan vistoso como
+> uno entrenado**, con una amplitud bruta **cien veces menor** — el alumno ve
+> estructura donde solo hay ruido reescalado.
+>
+> **Decisión: marcado visual CATEGÓRICO en época cero** — **tabla de color
+> distinta**, disparada **estructuralmente por `epoca == 0`**, sin umbral ni
+> constante calibrada. Es la razón por la que D65 pasa la LUT por parámetro.
+>
+> Descartadas: **no pintar hasta la primera época** (tira el "antes" que D22 y
+> D54 colocaron a propósito); **atenuar por amplitud bruta** (respuesta correcta
+> a largo plazo, pero **no hay datos para calibrarla** —solo Fashion-MNIST y un
+> caso de SVHN con `cam_max_bruto = 0.0`— y confundiría a un modelo *entrenado
+> pero flojo* con uno sin entrenar); **plena intensidad con rótulo de texto**
+> (la imagen grita y el texto susurra).
+>
+> **Deja abierto**: el caso general *"esta celda no tiene lectura que valga"*
+> **no queda resuelto**, solo la época cero. Un modelo **divergente en la época
+> cinco** puede tener amplitud igual de pobre y este criterio no lo atrapa.
+
 ---
 
 ## 6. MÓDULOS
@@ -425,6 +449,54 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > sobre cuatro variantes en una corrida y el barrido fino queda abierto.
 > Evidencia y criterio: `PROGRESO.md`, entrada "§4.1.b — inspección visual de
 > heatmaps a PNG (D39–D40)".
+
+> ⚠️ **Implementado — D64 y D65 (§4.3.a, la primera celda pintada).** La
+> composición de una celda vive en **`visual.componer_celda(imagen, cam, lut,
+> alfa_max)`**, función pura de solo numpy — `visual.py` no importa `torch` ni
+> `dearpygui`. Contrato: `imagen` es float32 **ya desnormalizada y ya recortada
+> a [0,1]**, de forma `(H,W)` (se replica a tres canales) o `(H,W,3)`; `cam` es
+> float32 `(H,W)` en [0,1], tal cual lo entrega `gradcam.ResultadoGradCAM`;
+> `lut` es la tabla `(256,4)`; devuelve **RGBA float32 aplanado** de longitud
+> `H·W·4` con el **canal alfa a 1.0 en todos los píxeles**. Por píxel:
+>
+> ```
+> alfa   = alfa_max · cam
+> salida = imagen · (1 − alfa) + color_cam · alfa
+> ```
+>
+> El techo del alfa es **`config.ALFA_CAM_MAX = 0.85`**, no un literal: D39 lo
+> califica de punto de partida didáctico y no de óptimo, así que tiene que ser
+> localizable. Guarda dura: si `imagen.shape[:2] != cam.shape` lanza
+> `RuntimeError` con **ambas formas** — un `cam` de otro tamaño compondría una
+> imagen plausible con el mapa mal alineado, sin error visible.
+>
+> **D65 — la LUT se pasa POR PARÁMETRO**, la función no fija `"inferno"` por
+> dentro: D67 usará otra tabla para la época cero y esta función no debe
+> cambiar por ello.
+>
+> **⚠️ Los dos alfas homónimos.** La LUT trae su **cuarto canal fijo a 1.0**
+> (`_construir_lut`, `lut[:, 3] = 1.0`), y **ése no es el alfa de
+> composición**: dice "este color es opaco", no "cuánto pesa el mapa aquí".
+> `componer_celda` lo **descarta** (`reshape(H,W,4)[:, :, :3]`); usarlo daría
+> un mapa opaco tapando la imagen — el fallo que D39 existe para evitar.
+>
+> **D64 — resolución nativa.** Se compone a **28×28** (Fashion-MNIST) y el
+> escalado a los ≈112 px lo hace el widget de Dear PyGui, no la composición:
+> un remuestreo dentro de este camino haría imposible atribuir un fallo a la
+> composición o al escalado.
+
+> ⚠️ **D66 — ANDAMIO, NO ARQUITECTURA. §4.3.a, con fecha de muerte en §4.3.b.**
+> Hoy la celda la monta `app._andamio_celda_43a()` + `ui.montar_celda_43a()`:
+> entrena **una época del modelo `id=0` de forma síncrona** justo después de
+> `app.arrancar()` —con la ventana ya visible y la interfaz congelada, avisada
+> por consola—, llama a `visualizador.calcular_paquete` **en el hilo
+> principal**, y sube **una textura ESTÁTICA** que **no se refresca nunca**.
+> Nada de esto es el camino de producción: el camino de producción es
+> `solicitar_visual` → hilo visual → `procesar_paquetes` (§13.5), que §4.3.a
+> **no toca**. **Que el enjambre entrene sin que la celda cambie es correcto**
+> mientras el andamio viva. **§4.3.b lo retira** y pone la rejilla real. Su
+> coste está registrado en `PROGRESO.md` como **RP05** (desincroniza el
+> enjambre: el modelo 0 queda una época por delante toda la sesión).
 
 - **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.

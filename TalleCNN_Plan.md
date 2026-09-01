@@ -414,7 +414,8 @@ los pinta.
 **Split en subtareas**, partido por lo que el estudiante ve y no por capas
 técnicas:
 
-- **§4.3.a — una sola celda pintada.** La imagen del carrete como textura con el CAM encima. Es el primer píxel y prueba el camino entero de texturas: desnormalizar, aplicar el colormap, subir la textura, componer las dos capas. Una celda que se pinta bien vuelve triviales las ocho; ocho celdas mal compuestas no dicen dónde está el fallo.
+- **§4.3.a — una sola celda pintada (D64–D67)** ✅ **CERRADA**. La imagen del carrete como textura con el CAM encima. Es el primer píxel y prueba el camino entero de texturas: desnormalizar, aplicar el colormap, subir la textura, componer las dos capas. Una celda que se pinta bien vuelve triviales las ocho; ocho celdas mal compuestas no dicen dónde está el fallo.
+  **Criterio de verificación**: ✅ cumplido. **Corrida de `main.py` con pantalla en la PCU**: la celda aparece en Panel 1 a **≈110 px**, con el mapa concentrado en el **contorno** de la prenda —RP03 deja de ser una tabla y se ve—. **`experimentos/verificar_43a.py` pasa 7/7** sin Dear PyGui y sin entrenar, con **control negativo**: sustituida `componer_celda` por una versión que ignora el mapa, cae a **4/7 y salida 1** (V2, V4, V7). La composición vive en `visual.componer_celda` (numpy puro) y el alfa máximo en `config.ALFA_CAM_MAX`. **La celda no se refresca**: es una textura estática montada por un **andamio** (`app._andamio_celda_43a`) que **§4.3.b retira**. Ver `PROGRESO.md`, §4.3.a.
 - **§4.3.b — la rejilla del enjambre completo**, con su layout y los colores de §11. Aquí aparecen el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
 - **§4.3.c — los adornos por celda**: predicción, rótulo de época, anillo de estado y el tooltip de normalización de D39/D40.
 
@@ -424,6 +425,15 @@ técnicas:
 - **Medir la duración real de `calcular_paquete`**, instrumentándola. Hoy solo hay una **cota inferior de 32.784 ms** —lo que tardó el hilo visual en morir estando dentro del cálculo, con tres modelos del módulo kernel—, que no es una duración y no se extrapola. Con ocho modelos del módulo Variantes será varias veces esa cota, y ahí el margen contra los ~1.6 s de época deja de ser obvio.
 - **RP04**: un panel que solo mirara `degenerada` no distinguiría la época 0 de una época entrenada. Lo que delata a una red sin entrenar es `cam_max_bruto`. Ver `PROGRESO.md`, OBSERVACIONES DE RIESGO PEDAGÓGICO.
 - **Nombres de clase por dataset**: siguen sin existir en el código. §7.2 los exige en pantalla y `etiquetas_carrete` son índices. Bloquean §4.3.c. Ver `PROGRESO.md`, NOTAS DIFERIDAS.
+
+**Deudas añadidas por §4.3.a — las cuatro de arriba siguen abiertas, y se suman estas:**
+
+- **Retirar el ANDAMIO de §4.3.a** (`app._andamio_celda_43a`, `ui.montar_celda_43a` y la llamada de `main.py`), los tres marcados en el código. **Es trabajo de §4.3.b**, no opcional: mientras viva, la celda no se refresca y el enjambre queda desincronizado.
+- **RP05 — el andamio desincroniza el enjambre.** Entrena una época del modelo `id=0` antes de que el usuario pulse nada, así que ese modelo queda **una época por delante toda la sesión** y el generador del `DataLoader` avanza — **RP01 al pie de la letra**, donde se midieron **1.2 pp** de divergencia entre arquitecturas idénticas solo por el orden de los lotes. Aceptado hasta §4.3.b, pero **cualquier número medido mientras viva arrastra el sesgo**.
+- **I15 — la rama de tres canales nunca se ha ejecutado.** La conversión `(3,H,W)→(H,W,3)` del andamio solo se ha corrido con Fashion-MNIST, de un canal. **V6 no la cubre**: prueba `componer_celda` recibiendo ya un `(H,W,3)`. Se pisa al primer arranque con **SVHN**.
+- **I16 — la verificación extra del andamio no discrimina.** La varianza espacial del RGB la pasaría también una composición que ignorase el mapa. Lo que sí discriminaría: componer dos veces, con el mapa real y con ceros, y medir la diferencia máxima.
+- **I17 — la raya larga (`—`) no renderiza en Dear PyGui**, sale como `?`. Anterior a §4.3.a, pero **bloquea los rótulos de §4.3.c**.
+- **I18 — citas `archivo:línea` stale**, quince ocurrencias de `app.py:NNN` con derivas de 39 a 72 líneas. §4.3.a añade **una** sobre deriva preexistente. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio anterior y renumerarlas lo falsearía.
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 
