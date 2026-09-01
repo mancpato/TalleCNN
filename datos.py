@@ -347,6 +347,83 @@ def desnormalizar(tensor, mu, sigma):
     return tensor * t_sigma + t_mu
 
 
+def tensor_a_fondo(tensor, mu, sigma) -> np.ndarray:
+    """Convierte un tensor del carrete en el FONDO de una celda: deshace la
+    normalización, recorta a [0,1] y devuelve el array de numpy con la forma
+    que espera `visual.componer_celda` — (H,W) para un canal, (H,W,3) para
+    tres. Float32, contiguo, desprendido del grafo y en CPU.
+
+    D72 — esta función existe para que la rama de TRES CANALES sea
+    verificable sin un dataset. Nació dentro del andamio de §4.3.a
+    (`app._andamio_celda_43a`, apartado (f)), donde solo podía ejercitarse
+    arrancando la aplicación entera, y allí solo llegó a correrse con
+    Fashion-MNIST, de un canal: la rama de tres quedó escrita y nunca
+    ejecutada (I15). Sacada aquí como función pura, un tensor sintético de
+    (3,H,W) la recorre en milisegundos y sin descargar nada.
+
+    EL RECORTE SE HACE AQUÍ Y NO EN `desnormalizar`. Aquella función no
+    recorta a propósito: un clamp enmascararía exactamente el fallo que ella
+    puede introducir —con un mu/sigma equivocado el resultado se sale del
+    rango, y esa salida ES la señal de que algo está mal—. Recortar es
+    responsabilidad de quien escribe a una textura, y eso es esta función,
+    que sí sabe que su destino son valores en [0,1].
+
+    LA GUARDA, Y QUÉ FALLO MUDO PREVIENE. Un número de canales que no sea 1 ni
+    3 no tiene representación en una textura RGBA, y el modo de fallo no es
+    una excepción sino una imagen plausible. `visual.componer_celda` comprueba
+    únicamente el plano ESPACIAL (`imagen.shape[:2] != cam.shape`), así que un
+    (H,W,4) PASARÍA esa guarda: se compondría contra un base de cuatro
+    canales y saldría difusión silenciosa entre canales, o una imagen creíble
+    con los canales mal repartidos — nunca un error. Por eso la guarda vive
+    aquí, donde todavía se conoce el número de canales, y por eso lanza
+    RuntimeError y no un assert: los assert desaparecen con `python -O`, misma
+    razón que D36 y que la guarda de longitud de `desnormalizar`.
+
+    ESTA GUARDA ES LA QUE AL ANDAMIO LE FALTABA, y la diferencia es
+    deliberada. El apartado (f) de `_andamio_celda_43a` usa un `if
+    tensor.shape[0] == 1: ... else: permute(1,2,0)`, de modo que CUALQUIER
+    número de canales distinto de 1 cae en el `else` y se transpone sin
+    protestar. Sustituir ese `else` por un `elif canales == 3` más un fallo
+    ruidoso es un cambio de comportamiento, y va a favor: convierte un
+    (H,W,2) o un (H,W,4) silenciosos en un error que nombra la forma
+    recibida.
+
+    Acepta (C,H,W) y (1,C,H,W), igual que `desnormalizar` — que es quien
+    valida la dimensión y la longitud de mu/sigma, y a quien se delega esa
+    parte para no duplicar sus guardas aquí. El batch se descarta DESPUÉS de
+    llamarla: leer el número de canales de `shape[0]` sobre un tensor 4D daría
+    1 en un tensor de tres canales, pasaría la guarda y devolvería un array
+    con la forma equivocada, que es justo la clase de fallo que este bloque
+    entero existe para no cometer.
+    """
+    crudo = desnormalizar(tensor, mu, sigma)
+
+    # desnormalizar ya garantizó batch == 1 en el caso 4D; aquí solo se retira
+    # esa dimensión para que shape[0] sea de verdad el número de canales.
+    if crudo.dim() == 4:
+        crudo = crudo[0]
+
+    crudo = crudo.clamp(0.0, 1.0)
+
+    canales = crudo.shape[0]
+    if canales == 1:
+        fondo = crudo.squeeze(0)
+    elif canales == 3:
+        fondo = crudo.permute(1, 2, 0)
+    else:
+        raise RuntimeError(
+            f"tensor_a_fondo: {canales} canales — solo 1 (escala de grises) o "
+            f"3 (RGB) tienen representación en una textura RGBA. Forma "
+            f"recibida: {tuple(tensor.shape)}. No se recorta ni se adapta a "
+            f"la brava: componer_celda solo compara el plano espacial, así "
+            f"que un (H,W,{canales}) pasaría su guarda y se compondría sin "
+            f"error, dando una imagen plausible con los canales mal "
+            f"repartidos.")
+
+    salida = fondo.detach().cpu().contiguous().numpy()
+    return salida.astype(np.float32, copy=False)
+
+
 # ── Información de datasets (para barra global / notificación §2.4) ────────
 
 def info_dataset(dataset_train, dataset_test) -> str:
