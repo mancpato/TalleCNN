@@ -1084,7 +1084,7 @@ while True:
 
 `calcular_paquete` produce **un solo paquete por época**, con el Grad-CAM de todos los modelos y los feature maps del seleccionado. La unidad de trabajo es el **enjambre completo**, no la celda suelta (D41b): publicar celda a celda dejaría durante unos milisegundos unas celdas en la época nueva y otras en la vieja, que es la comparación descontrolada que §5.2 y D23 existen para impedir.
 
-Quien aplica el paquete al dict de cada modelo es el **hilo principal**, en `app.procesar_paquetes()`, drenada desde el render loop de `main.py` junto a `procesar_eventos()` — no el hilo visual, y no Dear PyGui consumiendo eventos sueltos. Un paquete cuyo `token` no coincide con el vigente se descarta sin aplicarlo (D47d).
+Quien aplica el paquete al dict de cada modelo es el **hilo principal**, en `app.procesar_paquetes()`, drenada desde el render loop de `main.py` junto a `procesar_eventos()` — no el hilo visual, y no Dear PyGui consumiendo eventos sueltos. El criterio de aplicación es la **clave completa `(token, paquete.epoca)`**: se aplica el paquete cuya clave coincide con la de la última petición publicada, y todos los demás se cuentan y se descartan sin mirarlos (D57, D63). **El token solo no basta**, y por eso la clave lleva las dos mitades: el token no cambia de una época a otra, así que un paquete de una época anterior lo pasaría y se aplicaría con el caché de épocas efectivas de la época siguiente, rotulando las imágenes con una época que no es la suya. El razonamiento completo, en `PROGRESO.md` (D63).
 
 > ⚠️ **Corregido — D41, D45–D47 (§4.2.c.1, §4.2.c.2). Un paquete por época, no un evento por celda.** El pseudocódigo original esperaba una señal (`señal_epoca`) y publicaba una tupla por modelo —`('grad_cam', id, heatmap)`, `('feature_maps', id, mapas)`— en una única `cola_ui` que Dear PyGui consumía en el render loop. Nada de eso queda en pie: no hay señal, porque el hilo principal **publica una petición autocontenida** y el visual la espera bloqueado en `get()`; no hay una cola sino **dos**, `cola_peticiones` y `cola_paquetes`, ambas transportando tuplas `(token, …)`; y el hilo visual **no escribe en ninguna estructura de la aplicación**, ni siquiera en una cola de eventos de UI — devuelve un `PaqueteVisual` inmutable y es el hilo principal quien lo aplica.
 >
@@ -1103,9 +1103,135 @@ Dos hilos, con responsabilidades disjuntas:
 1. **Contaminación de BatchNorm.** `paso_modelo` (`enjambre.py:270`) llama `red.train()` y mantiene la red en modo entrenamiento durante toda la fase de train de la época — `red.eval()` solo se activa después, para la fase de test (`enjambre.py:306`). Si el hilo visual hiciera un forward directamente sobre esa misma instancia mientras está en `.train()`, y el modelo tiene `usar_bn=True` (las capas `nn.BatchNorm2d` se insertan en `modelo.py:62`), ese forward actualizaría `running_mean`/`running_var` de las BatchNorm con las estadísticas de una sola imagen del carrete — contaminando las estadísticas que el modelo usa para inferencia real, de forma silenciosa e irreversible.
 2. **Contaminación de `.grad`.** Un Grad-CAM calculado con `.backward()` completo (la implementación original de §7.2, ya corregida por D21) escribe gradientes en `.grad` de todos los parámetros de la red. Si eso ocurre en la ventana entre `optimizador.zero_grad()` (`enjambre.py:280`) y `optimizador.step()` (`enjambre.py:291`) del hilo de entrenamiento — perfectamente posible, porque los dos hilos corren en paralelo sin coordinación explícita sobre esa ventana —, el `.step()` subsiguiente aplicaría una actualización de pesos corrompida por gradientes que no vienen del batch de entrenamiento, sin lanzar ningún error. D21 elimina este modo de fallo por construcción: `torch.autograd.grad(logit_c, activaciones)` devuelve el gradiente respecto a las activaciones capturadas por `register_forward_hook`, sin tocar `.grad` de ningún parámetro, así que ya no importa si el hilo visual se solapa con `zero_grad → step` — no hay `.grad` que ensuciar.
 
-Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y **no escribe en ninguna estructura de la aplicación** — ni en el dict de un modelo, ni en `estado_actual`/`estados.app`. Publica un `PaqueteVisual` **inmutable** en `cola_paquetes`, como tupla `(token, paquete)`, y ahí se acaba su responsabilidad. El hilo principal drena esa cola en `app.procesar_paquetes()` desde el render loop de `main.py`, y es la única sección que escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y `feature_maps_epoca`.
+Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y **no escribe en ninguna estructura de la aplicación** — ni en el dict de un modelo, ni en `estado_actual`/`estados.app`. Publica un `PaqueteVisual` **inmutable** en `cola_paquetes`, como tupla `(token, paquete)`, y ahí se acaba su responsabilidad. El hilo principal drena esa cola en `app.procesar_paquetes()` desde el render loop de `main.py`, y es la única sección que escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y `feature_maps_epoca` — las dos épocas con el valor **efectivo por modelo**, no con la del paquete (§13.5).
 
 > ⚠️ **Corregido — D47 (§4.2.c.1). `cola_ui` no existe.** La versión original decía que el hilo visual escribía "únicamente en `cola_ui`" y que consumir esa cola en el render loop era lo que actualizaba la UI. Hay **dos** colas, no una, y el hilo visual escribe solo en la de vuelta: `cola_peticiones` va del hilo principal al visual, `cola_paquetes` del visual al principal. La distinción no es cosmética — el diseño anterior tenía al hilo visual empujando **fragmentos ya digeridos para la UI**, y el vigente lo tiene devolviendo un **resultado inmutable** que otro aplica, que es lo que hace cierta por construcción la frase "el hilo visual solo lee".
+
+---
+
+### 13.5 Ciclo completo de una petición visual
+
+Una vuelta entera, desde que el hilo principal decide publicar hasta que las
+celdas quedan escritas. Las cuatro fases ocurren en frames distintos: entre la
+publicación y la aplicación pasa al menos un frame, y normalmente varios.
+
+**1 — Cadencia (D54).** `app.sincronizar_peticion_visual()` corre una vez por
+frame y calcula la clave `(estados.app.token_visual, estados.app.epoca)`. Si no
+ha cambiado, vuelve sin hacer nada; si ha cambiado, la guarda en
+`app._ultima_clave_visual` y llama a `app.solicitar_visual()`. La clave se
+actualiza **siempre**, también cuando `solicitar_visual` aborta sin publicar por
+carrete vacío (D52). Que la clave lleve el **token** y no solo la época es lo
+que hace que "Reiniciar" republique: reiniciar devuelve la época a 0, que puede
+ser el valor que ya había.
+
+**2 — Ensamblado (D48, D51, D58).** `app.solicitar_visual()` recorre
+`motor.modelos` y por cada uno liga `snapshots = modelo_dict["snapshots"].copy()`
+— una **copia del ÍNDICE**, no de los pesos: los valores siguen siendo
+referencias a los mismos `state_dict` ya clonados en CPU, así que la copia es un
+puntero por snapshot y no duplica el enjambre. Sobre esa copia calcula la
+**época efectiva** del modelo, `max(k for k in snapshots if k <= epoca)`, y lee
+el `state_dict` correspondiente. La copia no es defensa opcional: el hilo de
+entrenamiento inserta y borra claves en ese mismo diccionario mientras el
+principal lo recorre (I14 y D58 en `PROGRESO.md`). Las épocas efectivas quedan
+en `app._ultima_epoca_efectiva`, un dict `{modelo_id: epoca}` sobrescrito entero
+en cada llamada (D51). La petición se publica como tupla
+`(token_visual, PeticionVisual)` en `cola_peticiones`.
+
+**3 — Cálculo.** El hilo visual, tal como describe §13.3.
+
+**4 — Aplicación (D47, D57, D63).** `app.procesar_paquetes()` drena
+`cola_paquetes` **entera** y aplica **un solo** paquete: aquel cuya
+`(token, paquete.epoca)` es igual a la clave vigente. Antes de escribir nada
+comprueba que todos los `resultado.id` estén en `_ultima_epoca_efectiva`; si
+falta alguno **el paquete no se aplica**, se avisa por consola y se sigue, para
+no dejar unas celdas en una época y otras en otra.
+
+**Qué escribe la aplicación**, por resultado e indexando `motor.modelos[id]`
+(D25: `id` == índice):
+
+| campo | valor |
+|---|---|
+| `grad_cam_actual` | el `ResultadoGradCAM` **entero** —no solo el array—, o `None` si la celda falló (D42) |
+| `grad_cam_epoca` | `_ultima_epoca_efectiva[id]`, **siempre**, también en celda fallida |
+| `feature_maps` | los mapas **solo** en el modelo seleccionado; `None` en todos los demás |
+| `feature_maps_epoca` | `_ultima_epoca_efectiva[id]`, y **solo** en el seleccionado |
+
+La época que se rotula es la **efectiva por modelo**, no `paquete.epoca`: un
+modelo ya terminado se muestra congelado en su última época sana, y el rótulo
+tiene que decir cuál es. En los modelos no seleccionados `feature_maps_epoca`
+**no se toca**, porque con `feature_maps` a `None` su época no significaría
+nada.
+
+**Orden en el render loop (D56).** El frame se compone en dos tiempos: primero
+se mueve el estado, después se pinta (D44). Dentro del primer tiempo el orden
+también está fijado:
+
+```python
+while dpg.is_dearpygui_running():
+    estados.actualizar_notificacion()
+    app.procesar_eventos()              # mueve estados.app.epoca
+    app.procesar_paquetes()             # aplica el paquete de la clave vigente
+    app.sincronizar_peticion_visual()   # publica la siguiente, con la clave más fresca
+    ui.sincronizar_controles()
+    ui.sincronizar_notificacion()
+    dpg.render_dearpygui_frame()
+```
+
+`procesar_paquetes()` va **después** de mover la época y **antes** de publicar la
+siguiente petición; `sincronizar_peticion_visual()` va la **última** para que la
+clave sea la más fresca del frame. Cambiar este orden no rompe nada
+visiblemente: solo desfasa un frame lo que se aplica o lo que se publica.
+
+> **Omisión deliberada en `app.detener()`.** Es el único punto del programa
+> donde este orden no se cumple, y está documentado en el propio código para que
+> no parezca un descuido. `detener()` llama a `procesar_eventos()` **por la
+> máquina de estados**, no por frescura: un `('terminado',)` publicado antes de
+> morir el hilo hay que consumirlo mientras se sigue en RUNNING, porque
+> `estados.converger()` solo transiciona desde ahí. El canal visual no tiene esa
+> restricción —la comparación de clave es idempotente y el frame siguiente drena
+> y publica—, así que `procesar_paquetes()` y `sincronizar_peticion_visual()`
+> **no** se llaman ahí.
+
+> ⚠️ **Instrumentación temporal.** Mientras el Panel 1 no dibuje, cada paquete
+> aplicado imprime por consola una línea con la época y, por modelo,
+> `cam_max_bruto` y `degenerada`. Está marcada en `app.py` como propia de
+> §4.2.c.3.1 y **se retira en §4.3**, cuando el panel la sustituya. El aviso de
+> celdas fallidas, en cambio, es **permanente**: una línea por paquete con la
+> época, los ids fallidos y los mensajes de error deduplicados.
+
+### 13.6 Cierre ordenado de los dos hilos
+
+`app.cerrar()`, llamada desde el exit callback de `main.py`, para los **dos**
+hilos. Las dos señales se emiten **primero** y los dos joins van **después**:
+
+1. `motor.evento_parada.set()` — no espera a nadie, así que el hilo de
+   entrenamiento ya está saliendo del batch mientras ocurre el paso 2.
+2. `visualizador.detener_hilo_visual(config.TIMEOUT_JOIN_VISUAL_S)` — parada
+   doble: `evento_parada_visual` más la píldora envenenada (§13.3, D45).
+3. `motor.hilo.join(timeout=max(0.0, config.TIMEOUT_JOIN_HILO_S - transcurrido))`
+   — con lo que **quede** del presupuesto, contado **desde el `set()` del paso
+   1**, no desde el join.
+
+Ese orden es lo que hace que el peor caso sea ~2 s y no ~4: los dos timeouts se
+**solapan** en vez de sumarse. Mover el `set()` debajo del paso 2 restauraría la
+suma sin que nada falle visiblemente — el cierre solo sería el doble de lento.
+
+**Son dos constantes de timeout y no una** porque los perfiles de coste no se
+parecen. `TIMEOUT_JOIN_VISUAL_S = 0.5`: el hilo visual solo puede estar dentro
+de `calcular_paquete`, ya que el `Event` corta entre el drenaje y el cálculo.
+`TIMEOUT_JOIN_HILO_S = 2.0`: el de entrenamiento puede estar desmontando los
+workers del `DataLoader`, que es un orden de magnitud distinto (I12 en
+`PROGRESO.md`). `cerrar()` imprime los dos tiempos reales, el total, y los
+contadores del canal visual — peticiones descartadas por el hilo y paquetes
+descartados por clave no vigente.
+
+**Vitalidad (D60).** Mientras la aplicación está activa, `procesar_paquetes()`
+comprueba en cada frame que el hilo visual siga vivo y, si no lo está, notifica
+`MSG_VISUAL_DETENIDA` y lo dice por consola **una sola vez**. Un hilo visual
+muerto no tiene ningún síntoma —la interfaz responde, el entrenamiento sigue y
+las celdas simplemente se congelan—, así que el silencio hay que romperlo
+explícitamente. `cerrar()` desactiva esa vigilancia **antes** de parar nada,
+para que la parada ordenada no dispare el aviso.
 
 ---
 
@@ -1225,8 +1351,10 @@ token_visual:         int                  # monótono, arranca en 0
 > - **El token viaja FUERA de los `NamedTuple`** (D47d), en la tupla que los
 >   envuelve, para que el hilo pueda devolverlo sin interpretarlo. Es un
 >   entero monótono que **vive en `estados.EstadoApp`** (D50), lo incrementan
->   `app.regenerar_enjambre()` y `estados.resetear()`, y el hilo principal
->   solo aplica un paquete si el token coincide con el vigente.
+>   `app.regenerar_enjambre()` y `estados.resetear()`. El token es **una de las
+>   dos mitades** del criterio de aplicación: el hilo principal aplica un
+>   paquete solo si su **clave completa** `(token, paquete.epoca)` coincide con
+>   la de la última petición publicada (D57, D63) — ver §13.5.
 > - **El hilo no escribe en el dict de modelo** (D47). Devuelve un paquete
 >   inmutable y lo aplica el hilo principal en `app.procesar_paquetes()`.
 
