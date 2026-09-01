@@ -150,6 +150,79 @@ def componer_celda(imagen: np.ndarray, cam: np.ndarray, lut: np.ndarray,
     return salida.flatten()
 
 
+def rgba_celda(fondo: np.ndarray, cam, lut: np.ndarray, alfa_max: float,
+               calculado: bool) -> np.ndarray:
+    """Devuelve el RGBA aplanado que va a la textura de UNA celda del
+    enjambre, eligiendo entre los TRES ESTADOS en que una celda puede estar.
+    Es D74 hecho código, y el reparto es éste:
+
+    (1) `calculado` es False — todavía NO ha llegado ningún paquete visual
+        para esta celda en esta vida del enjambre. Se pinta NEGRO OPACO. Dura
+        décimas de segundo, porque la cadencia de D54 publica ya en el primer
+        frame; es el hueco entre que la rejilla existe y que el hilo visual
+        contesta, no un estado en el que nadie se vaya a quedar mirando.
+
+    (2) `calculado` es True y `cam` es None — la celda FALLÓ (D42). Se pinta
+        la imagen LIMPIA, componiéndola con un mapa de ceros. Componer en vez
+        de saltarse la composición es deliberado: deja UN SOLO camino de
+        código, y V3 de `experimentos/verificar_43a.py` ya demuestra que con
+        un mapa de ceros la salida es la imagen exacta BIT A BIT, así que no
+        se paga nada por esa uniformidad. Un hueco negro aquí se leería como
+        avería permanente, que es una cosa distinta de "aún no" — y el estado
+        (1) ya usa el negro para decir precisamente "aún no".
+
+    (3) `calculado` es True y hay `cam` — la composición normal de
+        `componer_celda`, con su alfa modulado de D39.
+
+    `fondo` es lo que devuelve `datos.tensor_a_fondo`: float32 ya
+    desnormalizado y ya recortado a [0,1], de forma (H,W) o (H,W,3). `cam` es
+    el array 2D que trae `gradcam.ResultadoGradCAM`, o None.
+
+    NO SE ACEPTA `fondo` None. Sin él no se sabe ni el lado de la textura, así
+    que no hay nada que devolver — ni siquiera un negro del tamaño correcto.
+    Ese caso, el del carrete sin imagen (D52), lo resuelve quien llama
+    decidiendo si dibuja la celda o no; esta función no puede inventárselo.
+
+    ⚠️ GUARDA DE FONDO CUADRADO, y es guarda y no generalización. El estado
+    (1) se pinta con `textura_negra`, que construye un array **n×n**, mientras
+    que `componer_celda` y `datos.tensor_a_fondo` son generales en (H,W). Con
+    un fondo NO cuadrado saldría una textura de longitud H·H·4 en vez de
+    H·W·4, y Dear PyGui la aceptaría sin quejarse para pintarla como basura —
+    fallo mudo, no excepción. Hoy los cuatro datasets dan imágenes cuadradas
+    (28×28 los tres de un canal, 32×32 SVHN), así que la guarda no se dispara:
+    existe para que el día que eso deje de ser cierto se sepa por qué, en vez
+    de descubrirlo mirando una celda rota.
+    """
+    if fondo is None:
+        raise RuntimeError(
+            "rgba_celda: fondo es None. Sin él no se sabe ni el lado de la "
+            "textura, así que no hay nada que devolver. El caso del carrete "
+            "sin imagen (D52) lo decide quien llama —dibujando la celda o "
+            "no—, no esta función.")
+
+    alto, ancho = fondo.shape[:2]
+    if alto != ancho:
+        raise RuntimeError(
+            f"rgba_celda: el fondo debe ser cuadrado y llegó {fondo.shape} "
+            f"(H={alto}, W={ancho}). No es una limitación de la composición "
+            f"—componer_celda y datos.tensor_a_fondo son generales en (H,W)— "
+            f"sino de textura_negra, que construye n×n: con este fondo "
+            f"devolvería {alto * alto * 4} valores en vez de "
+            f"{alto * ancho * 4}, y Dear PyGui pintaría esa textura sin "
+            f"protestar. Los cuatro datasets de hoy dan imágenes cuadradas.")
+
+    # (1) Aún no ha llegado paquete: negro opaco.
+    if not calculado:
+        return textura_negra(alto)
+
+    # (2) Celda fallida (D42): imagen limpia, por el mismo camino de código.
+    if cam is None:
+        cam = np.zeros((alto, ancho), dtype=np.float32)
+
+    # (3) Composición normal — y (2) cae aquí también, a propósito.
+    return componer_celda(fondo, cam, lut, alfa_max)
+
+
 # ── Geometría de la rejilla del enjambre (§4.3.b) ────────────────────────────
 
 class CeldaRejilla(NamedTuple):

@@ -57,6 +57,51 @@ COLOR_CONVERGIDO = (29,  158, 117, 255)  # #1D9E75 — verde, anillo de estado
 # valor anotado como óptimo se hereda sin revisar.
 ALFA_CAM_MAX = 0.85
 
+# ── §4.3.b Rejilla del enjambre ─────────────────────────────────────────────
+# Las CUATRO son PROVISIONALES y revisables en cuanto la rejilla se vea en
+# pantalla — mismo trato que ALFA_CAM_MAX, y por la misma razón: un valor
+# anotado como definitivo se hereda sin revisar.
+#
+# Las tres primeras vienen de experimentos/verificar_43b_geometria.py, donde
+# eran valores de PRUEBA elegidos para ejercitar la aritmética. Aquí dejan de
+# serlo y pasan a ser parámetros del aula: lo que cambia no es el número, es
+# quién responde por él.
+SEPARACION_CELDA  = 8      # px entre celdas contiguas de la fila
+LADO_CELDA_MAX    = 160    # techo del lado, en px
+
+# Se descuenta AUNQUE §4.3.b no dibuje ningún rótulo. Es deliberado: los
+# rótulos llegan en §4.3.c, y si la franja se repartiera ahora sin reservar su
+# banda, las celdas encogerían al añadirlos. Todo juicio visual hecho entre
+# medias —¿se distingue el mapa?, ¿cabe el enjambre de ocho?— habría quedado
+# hecho al tamaño equivocado, y esa clase de conclusión no se revisa: se
+# hereda.
+ALTO_ROTULO_CELDA = 34     # px reservados bajo cada celda para §4.3.c
+
+# ⚠️ ESTA NO SE HA PROBADO NUNCA, a diferencia de las tres de arriba. Sale de
+# esta aritmética, y LOS TRES SUMANDOS SON SUPUESTOS SIN MEDIR: del alto de
+# Panel 1 (479 px por defecto) se descuentan ~35 del título y el separador,
+# ~60 del carrete de clases (§7.4) y ~40 del deslizador temporal (§7.5); los
+# ~344 restantes se reparten con la galería del modelo seleccionado (§7.3), lo
+# que deja ~172 para la franja del enjambre — 0.36 del alto de Panel 1.
+FRACCION_FRANJA_ENJAMBRE = 0.36
+
+# Consecuencia medida sobre el viewport por defecto (1280×800), que da
+# ancho_izq = 768 y alto_sup = 479, y por tanto una franja de 172 px con 138
+# de alto disponible tras el rótulo:
+#
+#     n=3 → lado 138     n=4 → lado 138     n=6 → lado 121     n=8 → lado 89
+#
+# EL TECHO NO SE DISPARA en ninguno de los cuatro: el alto corta antes en n=3
+# y n=4, y el ancho corta en n=6 y n=8. LADO_CELDA_MAX se conserva como guarda
+# para una franja más alta, no porque hoy llegue a actuar.
+#
+# ⚠️ ESOS CUATRO LADOS SON UNA ESTIMACIÓN SUPERIOR, no una predicción de lo
+# que se verá en pantalla. Salen del ancho del PANEL COMPLETO, y el ancho que
+# la rejilla recibirá de verdad es el INTERIOR del child_window, menor en el
+# relleno y el borde. Ese descuento todavía NO está medido: se medirá con
+# get_item_rect_size en §4.3.b(4b), igual que ya hace _ajustar_spacer_barra
+# con el grupo de la barra. Y cambian, además, con el tamaño de la ventana.
+
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A
