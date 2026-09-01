@@ -5,6 +5,8 @@ de Dear PyGui. Funciones de cálculo puro (sin efectos secundarios sobre dpg)
 separadas de las funciones que sí registran texturas.
 """
 
+from typing import NamedTuple
+
 import numpy as np
 from PIL import Image
 
@@ -146,6 +148,150 @@ def componer_celda(imagen: np.ndarray, cam: np.ndarray, lut: np.ndarray,
     salida[:, :, :3] = base * (1.0 - alfa) + color_cam * alfa
     salida[:, :, 3] = 1.0
     return salida.flatten()
+
+
+# ── Geometría de la rejilla del enjambre (§4.3.b) ────────────────────────────
+
+class CeldaRejilla(NamedTuple):
+    """Rectángulo de UNA celda del enjambre, en píxeles y relativo al origen
+    de la franja. `indice` es la posición del modelo en el enjambre y coincide
+    con la posición de esta tupla dentro de RejillaCeldas.celdas."""
+    indice: int
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+
+
+class RejillaCeldas(NamedTuple):
+    """Geometría completa de la fila de celdas: el lado común, la separación
+    que las llevó a esas posiciones, y los rectángulos ya resueltos."""
+    lado: int
+    separacion: int
+    celdas: tuple            # tuple[CeldaRejilla, ...], en orden de índice
+
+
+def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
+                     separacion: int, lado_max: int,
+                     alto_rotulo: int) -> RejillaCeldas:
+    """Reparte `n_celdas` celdas cuadradas en una FILA ÚNICA dentro de una
+    franja de `ancho_util` × `alto_franja` píxeles, y devuelve el rectángulo
+    de cada una.
+
+    Aritmética de enteros de principio a fin — ni numpy ni floats. Un píxel
+    fraccionario no existe en una textura, y arrastrar float hasta el final
+    solo cambia dónde se pierde el resto.
+
+    FILA ÚNICA SIEMPRE, sin excepción por módulo (D69). La alternativa era
+    partir el enjambre en dos filas cuando hay muchos modelos, y no compensa:
+    partir en dos NO libera ancho —las celdas de una fila de cuatro caben
+    igual de anchas que las de una fila de ocho solo si el ancho sobraba, y
+    entonces no había problema que resolver—, mientras que sí paga DOS VECES
+    el alto de celda y DOS VECES la banda de rótulo. El umbral en que dos
+    filas ganarían está por encima de los ~240 px de franja, y Panel 1 no los
+    tiene. Además una fila única mantiene el orden de lectura del enjambre
+    alineado con el eje del hiperparámetro que el módulo hace variar, que es
+    lo que §5.2 pide comparar.
+
+    QUIÉN MANDA SOBRE EL LADO (D70). El lado es el MENOR de tres cosas: lo que
+    permite el ancho una vez descontadas las separaciones, lo que permite el
+    alto una vez descontado el rótulo, y el techo `lado_max`. Los tres términos
+    son necesarios y ninguno es decorativo: con pocos modelos el ancho sobra a
+    espuertas y sin techo la celda crecería hasta ocupar la franja entera, y
+    sin el término del alto una fila de tres celdas se saldría por abajo. Las
+    celdas quedan CENTRADAS en los dos ejes, con el resto de la división
+    entera cayendo, como mucho, en un píxel de diferencia entre el margen
+    izquierdo y el derecho.
+
+    `alto_rotulo` SE DESCUENTA AUNQUE §4.3.b NO DIBUJE NINGÚN RÓTULO. Es
+    deliberado y no un descuido: los rótulos llegan en §4.3.c, y si la franja
+    se repartiera ahora sin reservar su banda, las celdas encogerían al
+    añadirlos. Todo juicio visual hecho entre medias —¿se distingue el mapa?,
+    ¿cabe el enjambre de ocho?— habría quedado hecho al tamaño equivocado, y
+    esa clase de conclusión no se revisa: se hereda.
+
+    ⚠️ EL TECHO NO SE DISPARA EN PRODUCCIÓN, y por eso hay que ejercitarlo a
+    mano. Con los valores provisionales de Panel 1 el término del alto de
+    franja corta SIEMPRE antes que `lado_max`, de modo que una implementación
+    que se hubiera olvidado del techo daría exactamente los mismos números en
+    toda corrida real. El arnés
+    (`experimentos/verificar_43b_geometria.py`) fabrica a propósito una franja
+    más alta que ninguna que Panel 1 vaya a tener, porque es el único modo de
+    que ese término llegue a mandar y la verificación signifique algo.
+
+    Las celdas se devuelven en orden de índice creciente, de izquierda a
+    derecha, y el índice ES la posición en la tupla — de eso depende
+    `celda_en_punto` y depende D71.
+    """
+    # Guardas explícitas, con RuntimeError y NUNCA con assert: los assert
+    # desaparecen con `python -O`, y estas existen justo contra un fallo mudo
+    # (misma razón que D36 y que la guarda de datos.desnormalizar).
+    if n_celdas < 1:
+        raise RuntimeError(
+            f"calcular_rejilla: n_celdas={n_celdas} — no hay rejilla que "
+            f"calcular. Un enjambre vacío es un bug de quien lo generó, no un "
+            f"estado que esta función deba representar con una tupla vacía.")
+
+    alto_disponible = alto_franja - alto_rotulo
+    lado = min((ancho_util - (n_celdas - 1) * separacion) // n_celdas,
+               alto_disponible,
+               lado_max)
+
+    # Por qué esto lanza en vez de recortar en silencio a un lado mínimo:
+    # Panel 1 se construye con no_scrollbar=True y no_scroll_with_mouse=True,
+    # así que una rejilla que no cabe NO produce error ni barra de
+    # desplazamiento — las celdas sobrantes se recortan y desaparecen sin más.
+    # Ese es el fallo mudo, y esta guarda existe para que no lo sea. El mensaje
+    # lleva TODOS los argumentos y el lado calculado porque sin ellos no se
+    # puede saber si lo que falta es alto o es ancho.
+    if lado < 1:
+        raise RuntimeError(
+            f"calcular_rejilla: no cabe ni un píxel por celda — lado={lado}. "
+            f"Entradas: ancho_util={ancho_util}, alto_franja={alto_franja}, "
+            f"n_celdas={n_celdas}, separacion={separacion}, "
+            f"lado_max={lado_max}, alto_rotulo={alto_rotulo} "
+            f"(alto_disponible={alto_disponible}, término de ancho="
+            f"{(ancho_util - (n_celdas - 1) * separacion) // n_celdas}).")
+
+    ancho_ocupado = n_celdas * lado + (n_celdas - 1) * separacion
+    alto_ocupado = lado + alto_rotulo
+    x_origen = (ancho_util - ancho_ocupado) // 2
+    y_origen = (alto_franja - alto_ocupado) // 2
+
+    celdas = []
+    for i in range(n_celdas):
+        x0 = x_origen + i * (lado + separacion)
+        y0 = y_origen
+        celdas.append(CeldaRejilla(indice=i, x0=x0, y0=y0,
+                                   x1=x0 + lado, y1=y0 + lado))
+
+    return RejillaCeldas(lado=lado, separacion=separacion,
+                         celdas=tuple(celdas))
+
+
+def celda_en_punto(rejilla: RejillaCeldas, x: int, y: int) -> int | None:
+    """Devuelve el índice de la celda que contiene el punto (x, y), o None si
+    no lo contiene ninguna — el hueco entre celdas, la banda del rótulo y todo
+    lo de fuera de la franja dan None.
+
+    D71 — NO RECALCULA LA GEOMETRÍA. Recorre los MISMOS rectángulos que se
+    dibujaron, y ahí está el contenido entero de la decisión: si el clic
+    resolviera su propia versión de la fórmula, un error de colocación podría
+    esconderse detrás de un dibujo correcto (o al revés) y las dos mitades
+    discreparían sin que nadie lo notase, porque cada una funcionaría de
+    manera consistente consigo misma. Con una sola fuente de rectángulos ese
+    modo de fallo no existe: si el dibujo está mal, el clic está mal en el
+    mismo sitio y se ve.
+
+    Intervalos SEMIABIERTOS, x0 <= x < x1 y y0 <= y < y1. Con intervalos
+    cerrados la columna x1 pertenecería a la vez a una celda y —cuando la
+    separación fuese 0— a la siguiente, y la primera que ganase dependería del
+    orden del recorrido.
+    """
+    for celda in rejilla.celdas:
+        if celda.x0 <= x < celda.x1 and celda.y0 <= y < celda.y1:
+            return celda.indice
+    return None
 
 
 # ── Logo ──────────────────────────────────────────────────────────────────────
