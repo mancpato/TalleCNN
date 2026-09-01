@@ -39,12 +39,6 @@ def main():
     app.arrancar()
     dpg.set_exit_callback(lambda: app.cerrar())
 
-    # ANDAMIO DE §4.3.a — SE RETIRA EN §4.3.b, cuando la rejilla real del
-    # enjambre sustituya a esta celda única. Entrena una época a mano y pinta
-    # UNA celda; el `or` cubre el caso de que el andamio no pueda componer
-    # (ya avisó por consola de la causa) sin partir esto en dos sentencias.
-    ui.montar_celda_43a(*(app._andamio_celda_43a() or (None, 0, 0)))
-
     # Render loop manual: en cada frame se actualiza la notificación y se
     # drena cola_eventos con lo que el hilo de entrenamiento haya publicado.
     # El entrenamiento NO se trocea aquí (D19 descartó ese diseño): corre en

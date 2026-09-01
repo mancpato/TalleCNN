@@ -258,38 +258,6 @@ def construir_panel_vacio(tag: str, ancho: int, alto: int, titulo: str):
         dpg.add_separator()
 
 
-# ── ANDAMIO DE §4.3.a ──────────────────────────────────────────────────────
-# SE RETIRA EN §4.3.b, cuando la rejilla real del enjambre sustituya a esta
-# celda única. ─────────────────────────────────────────────────────────────
-
-def montar_celda_43a(datos_rgba, ancho, alto):
-    """Registra la celda ya compuesta como textura ESTÁTICA y la añade dentro
-    de Panel 1. Mismo patrón que el logo: add_static_texture dentro de un
-    texture_registry, y el tag que devuelve va al add_image.
-
-    ESTÁTICA a propósito: §4.3.a sube la textura UNA vez y no la vuelve a
-    tocar. El refresco por época es §4.3.b y pedirá una textura dinámica; hoy
-    una dinámica solo añadiría una pieza que esta subtarea no ejercita.
-
-    Se muestra a 112 px de lado y el escalado lo hace el widget, NO la
-    composición: componemos a resolución nativa (28×28 en Fashion-MNIST) para
-    que el camino de composición quede probado sin un remuestreo de por medio.
-
-    Si datos_rgba es None no monta nada y vuelve sin error: el andamio de
-    app.py ya avisó por consola de la causa, y esta función no tiene nada que
-    añadir a eso.
-    """
-    if datos_rgba is None:
-        return
-
-    with dpg.texture_registry():
-        tex_celda = dpg.add_static_texture(ancho, alto, datos_rgba)
-    dpg.add_image(tex_celda, width=112, height=112,
-                  parent=config.TAG_PANEL1)
-
-# ── FIN DEL ANDAMIO DE §4.3.a ──────────────────────────────────────────────
-
-
 # Último texto pintado en la zona de notificación (D44). None = todavía sin
 # sincronizar; "" = notificación oculta.
 _ultimo_texto_notif = None
