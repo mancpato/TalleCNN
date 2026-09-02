@@ -416,7 +416,11 @@ técnicas:
 
 - **§4.3.a — una sola celda pintada (D64–D67)** ✅ **CERRADA**. La imagen del carrete como textura con el CAM encima. Es el primer píxel y prueba el camino entero de texturas: desnormalizar, aplicar el colormap, subir la textura, componer las dos capas. Una celda que se pinta bien vuelve triviales las ocho; ocho celdas mal compuestas no dicen dónde está el fallo.
   **Criterio de verificación**: ✅ cumplido. **Corrida de `main.py` con pantalla en la PCU**: la celda aparece en Panel 1 a **≈110 px**, con el mapa concentrado en el **contorno** de la prenda —RP03 deja de ser una tabla y se ve—. **`experimentos/verificar_43a.py` pasa 7/7** sin Dear PyGui y sin entrenar, con **control negativo**: sustituida `componer_celda` por una versión que ignora el mapa, cae a **4/7 y salida 1** (V2, V4, V7). La composición vive en `visual.componer_celda` (numpy puro) y el alfa máximo en `config.ALFA_CAM_MAX`. **La celda no se refresca**: es una textura estática montada por un **andamio** (`app._andamio_celda_43a`) que **§4.3.b retira**. Ver `PROGRESO.md`, §4.3.a.
-- **§4.3.b — la rejilla del enjambre completo**, con su layout y los colores de §11. Aquí aparecen el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
+- **§4.3.b — la rejilla del enjambre completo (D68–D74)** 🔄 **EN CURSO**, con su layout y los colores de §11. Aquí aparecen el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
+  **Hecho — cuatro commits, todas las piezas PURAS verificadas por consola:** `1a4fb34` la geometría (`visual.calcular_rejilla`, `visual.celda_en_punto`, arnés 7/7 con **tres** controles negativos); `d236c49` el fondo (`datos.tensor_a_fondo`, arnés 6/6 con **dos**, **cierra I15**); `f5f7f49` la retirada del andamio (178 borradas, **cero añadidas**, **cierra RP05 e I16**); `4673fee` las cuatro constantes y `visual.rgba_celda` (arnés 7/7 con control negativo). **27 verificaciones en cuatro arneses.**
+  **⚠️ Falta — los píxeles todavía no existen y Panel 1 sigue VACÍO:**
+    - **(4b) el cableado.** Medir el interior del `child_window` con `get_item_rect_size` para sustituir la **estimación superior** por el ancho real; añadir el **campo booleano** que D74 necesita para separar "aún no ha llegado nada" de "celda fallida" —la época del mapa no sirve, su valor inicial es 0—; montar las texturas dinámicas y refrescarlas con la **clave triple** de D73 (token, época, índice del carrete). `config.ALFA_CAM_MAX` recupera ahí el consumidor de producción que perdió en `f5f7f49`.
+    - **(4c)** los colores de §11 por celda, el **clic** de selección sobre `celda_en_punto`, y **retirar la instrumentación de consola de D61(2)**.
 - **§4.3.c — los adornos por celda**: predicción, rótulo de época, anillo de estado y el tooltip de normalización de D39/D40.
 
 **Deudas que §4.3 hereda, ya marcadas en el código y en `PROGRESO.md`:**
@@ -428,12 +432,22 @@ técnicas:
 
 **Deudas añadidas por §4.3.a — las cuatro de arriba siguen abiertas, y se suman estas:**
 
-- **Retirar el ANDAMIO de §4.3.a** (`app._andamio_celda_43a`, `ui.montar_celda_43a` y la llamada de `main.py`), los tres marcados en el código. **Es trabajo de §4.3.b**, no opcional: mientras viva, la celda no se refresca y el enjambre queda desincronizado.
-- **RP05 — el andamio desincroniza el enjambre.** Entrena una época del modelo `id=0` antes de que el usuario pulse nada, así que ese modelo queda **una época por delante toda la sesión** y el generador del `DataLoader` avanza — **RP01 al pie de la letra**, donde se midieron **1.2 pp** de divergencia entre arquitecturas idénticas solo por el orden de los lotes. Aceptado hasta §4.3.b, pero **cualquier número medido mientras viva arrastra el sesgo**.
-- **I15 — la rama de tres canales nunca se ha ejecutado.** La conversión `(3,H,W)→(H,W,3)` del andamio solo se ha corrido con Fashion-MNIST, de un canal. **V6 no la cubre**: prueba `componer_celda` recibiendo ya un `(H,W,3)`. Se pisa al primer arranque con **SVHN**.
-- **I16 — la verificación extra del andamio no discrimina.** La varianza espacial del RGB la pasaría también una composición que ignorase el mapa. Lo que sí discriminaría: componer dos veces, con el mapa real y con ceros, y medir la diferencia máxima.
+- **Retirar el ANDAMIO de §4.3.a** (`app._andamio_celda_43a`, `ui.montar_celda_43a` y la llamada de `main.py`), los tres marcados en el código. **Es trabajo de §4.3.b**, no opcional: mientras viva, la celda no se refresca y el enjambre queda desincronizado. ✅ **HECHO en `f5f7f49`**: 178 líneas borradas y ninguna añadida; los tres archivos quedaron byte a byte idénticos a su estado previo a §4.3.a.
+- **RP05 — el andamio desincroniza el enjambre.** Entrena una época del modelo `id=0` antes de que el usuario pulse nada, así que ese modelo queda **una época por delante toda la sesión** y el generador del `DataLoader` avanza — **RP01 al pie de la letra**, donde se midieron **1.2 pp** de divergencia entre arquitecturas idénticas solo por el orden de los lotes. Aceptado hasta §4.3.b, pero **cualquier número medido mientras viva arrastra el sesgo**. ✅ **CERRADA en `f5f7f49`**: el enjambre vuelve a arrancar alineado. Cualquier medición tomada entre `89107ad` y `f5f7f49` sigue llevando el sesgo dentro.
+- **I15 — la rama de tres canales nunca se ha ejecutado.** La conversión `(3,H,W)→(H,W,3)` del andamio solo se ha corrido con Fashion-MNIST, de un canal. **V6 no la cubre**: prueba `componer_celda` recibiendo ya un `(H,W,3)`. Se pisa al primer arranque con **SVHN**. ✅ **CERRADA en `f5f7f49`**. La rama nueva y verificada entró en `d236c49`, pero hasta la retirada del andamio **convivían dos ramas** y la vieja seguía sin ejecutarse: esto no se cerraba escribiendo la buena, sino borrando la mala.
+- **I16 — la verificación extra del andamio no discrimina.** La varianza espacial del RGB la pasaría también una composición que ignorase el mapa. Lo que sí discriminaría: componer dos veces, con el mapa real y con ceros, y medir la diferencia máxima. ✅ **CERRADA en `f5f7f49`, por desaparición de su objeto**: la verificación era del andamio.
 - **I17 — la raya larga (`—`) no renderiza en Dear PyGui**, sale como `?`. Anterior a §4.3.a, pero **bloquea los rótulos de §4.3.c**.
 - **I18 — citas `archivo:línea` stale**, quince ocurrencias de `app.py:NNN` con derivas de 39 a 72 líneas. §4.3.a añade **una** sobre deriva preexistente. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio anterior y renumerarlas lo falsearía.
+
+**Deudas VIVAS al entrar en §4.3.b(4b) — lo que sigue abierto, en un solo sitio:**
+
+- **Medir la duración real de `calcular_paquete`.** Sigue sin instrumentar; hoy solo hay la cota inferior de 32.784 ms, que no es una duración. **I19** la vuelve más urgente: si el denominador —la duración de época— puede variar ×8 sin aviso, el margen que se calcule contra él no significa lo que parece.
+- **Retirar la instrumentación de consola de D61(2).** **NO se hizo al retirar el andamio, y fue a propósito**: con Panel 1 vacío es la **única** evidencia de que el canal visual sigue vivo de punta a punta. Se retira en (4c), cuando la rejilla pinte eso mismo.
+- **I17** — la raya larga sale como `?`; **se repitió** en la corrida de verificación de `f5f7f49`. Bloquea los rótulos de §4.3.c.
+- **I18** — las quince citas siguen con su número; lo que sí se saneó es la **propia entrada I18**, que pasó a anclas simbólicas tras pudrirse a sí misma en dos commits.
+- **I19** — una época ×8 más lenta en un solo modelo y una sola vez, no reproducida y sin causa. n=1.
+- **RP04** — lo que delata a una red sin entrenar es `cam_max_bruto`, no `degenerada`. Su respuesta es **D67**, que se aplica en **§4.3.c**.
+- **Nombres de clase por dataset** — siguen sin existir. Bloquean §4.3.c.
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 

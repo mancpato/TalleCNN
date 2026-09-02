@@ -485,18 +485,94 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > un remuestreo dentro de este camino haría imposible atribuir un fallo a la
 > composición o al escalado.
 
-> ⚠️ **D66 — ANDAMIO, NO ARQUITECTURA. §4.3.a, con fecha de muerte en §4.3.b.**
-> Hoy la celda la monta `app._andamio_celda_43a()` + `ui.montar_celda_43a()`:
-> entrena **una época del modelo `id=0` de forma síncrona** justo después de
+> ⚠️ **D66 — ANDAMIO, YA RETIRADO. Vivió en §4.3.a y murió en §4.3.b, commit
+> `f5f7f49`.** Con él se cerraron **RP05** —el enjambre volvió a arrancar
+> alineado— e **I16** —la verificación que no discriminaba era suya—. No se
+> borra esta nota: el registro de que existió, de qué hacía y de por qué se
+> aceptó su coste es parte del relato, y sin él la retirada no se entiende. Lo
+> que sigue está en **PASADO**.
+>
+> La celda la montaban `app._andamio_celda_43a()` + `ui.montar_celda_43a()`:
+> entrenaban **una época del modelo `id=0` de forma síncrona** justo después de
 > `app.arrancar()` —con la ventana ya visible y la interfaz congelada, avisada
-> por consola—, llama a `visualizador.calcular_paquete` **en el hilo
-> principal**, y sube **una textura ESTÁTICA** que **no se refresca nunca**.
-> Nada de esto es el camino de producción: el camino de producción es
+> por consola—, llamaban a `visualizador.calcular_paquete` **en el hilo
+> principal**, y subían **una textura ESTÁTICA** que **no se refrescaba nunca**.
+> Nada de eso era el camino de producción: el camino de producción es
 > `solicitar_visual` → hilo visual → `procesar_paquetes` (§13.5), que §4.3.a
-> **no toca**. **Que el enjambre entrene sin que la celda cambie es correcto**
-> mientras el andamio viva. **§4.3.b lo retira** y pone la rejilla real. Su
-> coste está registrado en `PROGRESO.md` como **RP05** (desincroniza el
-> enjambre: el modelo 0 queda una época por delante toda la sesión).
+> **no tocó**. Su coste quedó registrado en `PROGRESO.md` como **RP05**
+> (desincronizaba el enjambre: el modelo 0 quedaba una época por delante toda
+> la sesión).
+>
+> **Entre `f5f7f49` y el cableado de §4.3.b(4b), Panel 1 está VACÍO**, y esa es
+> la conducta correcta durante ese tramo. La única evidencia de que el canal
+> visual sigue vivo es la instrumentación de consola de D61(2), que **por eso
+> no se retiró** junto con el andamio.
+
+> ⚠️ **Implementado — D69, D70, D71 y D72 (§4.3.b, la rejilla del enjambre).**
+> El bullet de arriba dice "dispuestas en fila horizontal" sin fijar cómo se
+> reparte el espacio ni qué pasa cuando no cabe. Esto lo fija.
+>
+> **D69 — FILA ÚNICA SIEMPRE**, sin excepción por módulo, con 3 a 8 celdas
+> según el módulo y el cap de hardware. El motivo es un umbral aritmético: en
+> una fila el lado lo limita el ANCHO, y partir en dos filas **no libera
+> ancho**, solo lo duplica, mientras el alto y la banda de rótulo se pagan dos
+> veces. Dos filas solo compensarían con una franja de más de ~240 px, más de
+> la mitad del alto útil de Panel 1.
+>
+> **D70 — EL LADO DE CELDA** lo calcula `visual.calcular_rejilla`, función pura
+> de aritmética de enteros, como el **menor** de tres términos: lo que permite
+> el ancho una vez descontadas las separaciones, lo que permite el alto una vez
+> descontada la banda de rótulo, y el techo `config.LADO_CELDA_MAX`. Las celdas
+> quedan **centradas** en los dos ejes. El término del alto **no es
+> decorativo**: Panel 1 se construye con `no_scrollbar=True`, así que una fila
+> que no cupiese se recortaría **en silencio**, sin error ni barra.
+>
+> La banda de `config.ALTO_ROTULO_CELDA` se descuenta **aunque §4.3.b no
+> dibuje ningún rótulo** — llegan en §4.3.c, y sin reservarla las celdas
+> encogerían entonces, dejando al tamaño equivocado todo juicio visual hecho
+> antes.
+>
+> **D71 — UNA SOLA LISTA DE DIBUJO**, y la geometría **compartida entre el
+> dibujo y el clic**: `visual.celda_en_punto` recorre los **mismos**
+> rectángulos que devolvió `calcular_rejilla`, no recalcula nada. Un error de
+> colocación no puede esconderse detrás de un dibujo correcto porque no son dos
+> datos que puedan discrepar, son el mismo. La alternativa —una lista de dibujo
+> por celda— daba las zonas de clic gratis pero delegaba la colocación a Dear
+> PyGui y la volvía inverificable sin abrir ventana.
+>
+> **D72 — EL CAMINO DE LA IMAGEN DEL CARRETE A LA TEXTURA** pasa por
+> `datos.tensor_a_fondo(tensor, mu, sigma)`, que deshace la normalización
+> llamando a `datos.desnormalizar`, **recorta a [0,1]** y devuelve float32
+> contiguo con la forma que espera `visual.componer_celda` — (H,W) para un
+> canal, (H,W,3) para tres. El recorte se hace **ahí y no en `desnormalizar`**,
+> que deliberadamente no recorta para que un mu/sigma equivocado se note.
+> Guarda dura de canales: cualquier recuento que no sea 1 ni 3 lanza
+> `RuntimeError`, porque `componer_celda` compara **solo el plano espacial** y
+> un (H,W,4) pasaría su guarda para componerse sin error.
+
+> ⚠️ **Implementado — D74 (§4.3.b): TRES ESTADOS POR CELDA.** El bullet de
+> arriba describe la celda pintada, pero una celda puede no tener nada que
+> pintar por dos razones distintas, y confundirlas engaña.
+> `visual.rgba_celda(fondo, cam, lut, alfa_max, calculado)` las separa:
+>
+> 1. **`calculado` es False** — todavía no ha llegado ningún paquete visual
+>    para esa celda en esta vida del enjambre: **negro opaco**. Dura décimas de
+>    segundo, porque la cadencia de D54 publica ya en el primer frame.
+> 2. **`calculado` es True y `cam` es None** — la celda **falló** (D42): la
+>    imagen **limpia**. Se compone con un mapa de ceros en vez de saltarse la
+>    composición, para dejar un solo camino de código; V3 de
+>    `experimentos/verificar_43a.py` demuestra que eso da la imagen exacta bit
+>    a bit. Un hueco negro aquí se leería como **avería permanente**, que es
+>    distinto de "aún no" — y el estado 1 ya usa el negro para decir eso.
+> 3. **`calculado` es True y hay `cam`** — la composición normal, con el alfa
+>    modulado de D39.
+>
+> ⚠️ **Distinguir (1) de (2) exige un campo booleano en el diccionario de cada
+> modelo que TODAVÍA NO EXISTE**: la época del mapa no sirve, porque su valor
+> inicial es 0 y una celda fallida en la época 0 sería indistinguible de una
+> que aún no ha recibido nada. Ese campo llega en **§4.3.b(4b)** y **hasta
+> entonces no está en la §14** de este documento — documentar un campo que no
+> existe es la clase de deriva que `PROGRESO.md` registra como I18.
 
 - **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.

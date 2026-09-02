@@ -2594,6 +2594,218 @@ preparada en vez de improvisarla.
 
 ---
 
+### §4.3.b — la rejilla del enjambre (D68–D74) 🔄 EN CURSO
+
+**⚠️ NO ESTÁ CERRADA.** Las piezas **puras** están escritas, verificadas y
+comprometidas; **los píxeles todavía no existen**. Falta el **cableado a Dear
+PyGui** —§4.3.b(4b)— y los adornos de interacción de §4.3.b(4c). Panel 1 sigue
+**vacío**, y esa es hoy la conducta correcta.
+
+#### Los cuatro commits, y qué aporta cada uno
+
+| Commit | Qué entra |
+|---|---|
+| `1a4fb34` | **La geometría.** `visual.calcular_rejilla` y `visual.celda_en_punto`, aritmética de enteros pura, más `experimentos/verificar_43b_geometria.py` con **7/7** y **tres** controles negativos. |
+| `d236c49` | **El fondo de la celda.** `datos.tensor_a_fondo`, y `experimentos/verificar_43b_fondo.py` con **6/6** y **dos** controles negativos. **Cierra I15.** |
+| `f5f7f49` | **La retirada del andamio.** 178 líneas borradas, **ninguna añadida**, en `app.py`, `ui.py` y `main.py`. **Cierra RP05 e I16.** |
+| `4673fee` | **Las constantes y el contenido de la celda.** Cuatro constantes en `config.py`, `visual.rgba_celda`, y `experimentos/verificar_43b_celda.py` con **7/7** y control negativo. |
+
+Los tres archivos que tocó `f5f7f49` quedaron **byte a byte idénticos a su
+estado previo a §4.3.a**: el andamio no dejó ni un espaciado ni un comentario
+huérfano. Es la comprobación que convierte "lo borré" en "no queda nada".
+
+#### D68 — presupuesto vertical de Panel 1
+
+La franja del enjambre ocupa una **fracción declarada y provisional** del alto
+del panel (`config.FRACCION_FRANJA_ENJAMBRE`), y el resto queda **vacío** hasta
+§4.4, §4.5 y §4.6.
+
+**Alternativa descartada**: que la rejilla tome **todo** Panel 1 ahora y encoja
+cuando lleguen la galería, el carrete y el deslizador. **Por qué**: todo juicio
+visual hecho hoy quedaría hecho a un tamaño que **no es el definitivo**, y el
+alfa de D39 está calibrado **por tamaño de celda** —su justificación habla de
+≈112 px—, así que un tamaño provisional grande falsearía también esa lectura.
+Un panel medio vacío durante tres subtareas es feo; una conclusión sobre
+legibilidad tomada al tamaño equivocado no se revisa, se hereda.
+
+#### D69 — fila única siempre, sin excepción por módulo
+
+**El motivo es un umbral aritmético, no una preferencia.** En una fila el lado
+lo limita el **ancho**; partir en dos filas **no libera ancho**, solo lo
+duplica —las mismas celdas repartidas en dos pasadas—, mientras que el **alto**
+y la **banda de rótulo** se pagan **dos veces**. Dos filas solo compensarían
+con una franja de **más de unos 240 px**, es decir **más de la mitad del alto
+útil de Panel 1**, que es justo lo que D68 evita.
+
+**Alternativas descartadas**: dos filas a partir de cinco modelos; y una
+**excepción para el módulo Variantes**, donde las dos filas sí tendrían sentido
+propio —separarían la base y los tres toggles sueltos de los tres pares y el
+triple—. Se descarta aun reconociendo ese mérito: una disposición que cambia
+con el módulo obliga al alumno a reaprender a leer el panel al cambiar de
+pestaña, y §5.2 existe para que la comparación sea la misma en todas.
+
+#### D70 — el lado de celda, el menor de tres términos
+
+`lado = min(lo que permite el ancho, lo que permite el alto, un techo)`, con
+las celdas **centradas** en los dos ejes.
+
+**Alternativas descartadas**: un **lado constante**, que con ocho modelos no
+cabe y se recorta **EN SILENCIO**, porque Panel 1 se construye con
+`no_scrollbar=True, no_scroll_with_mouse=True` y las celdas sobrantes
+simplemente desaparecen sin error ni barra; y un lado **sin techo**, que con
+tres modelos daría una ampliación de **casi ocho aumentos** sobre una fuente de
+28×28 — píxeles del tamaño de un dedo, que no enseñan más y sugieren una
+resolución que no existe.
+
+#### D71 — una sola lista de dibujo, y la geometría compartida con el clic
+
+Toda la rejilla se dibuja en **una** lista de dibujo, y la geometría vive en
+**una función pura** que sirve **a la vez** para dibujar y para localizar el
+clic. Las dos caras leen los **MISMOS rectángulos**, así que un error de
+colocación **no puede esconderse** detrás de un dibujo correcto: no son dos
+datos que puedan discrepar, son **el mismo dato**.
+
+**Alternativa descartada**: una lista de dibujo **por celda**, que daría las
+zonas de clic gratis —cada widget sabe dónde está— pero **delegaría la
+colocación a Dear PyGui** y la volvería **inverificable sin abrir ventana**. Con
+la función pura, `experimentos/verificar_43b_geometria.py` comprueba 40
+combinaciones y tres casos calculados a mano **por consola y en un segundo**.
+
+#### D72 — la conversión del tensor al fondo, función pura en `datos.py`
+
+`datos.tensor_a_fondo` deshace la normalización, recorta a [0,1] y devuelve el
+array con la forma que espera `visual.componer_celda`.
+
+**Alternativa descartada**: moverla a `app.py`. **Por qué**: dejaba **I15
+durmiendo** hasta una corrida real con SVHN. Como función pura en `datos.py`,
+un tensor sintético de (3,H,W) recorre la rama de tres canales en milisegundos.
+
+**La guarda de canales es la que al andamio le faltaba.** Su rama `else`
+mandaba **cualquier** recuento distinto de 1 al `permute`. El caso peligroso es
+el de **cuatro canales**: `componer_celda` compara **solo el plano espacial**
+(`imagen.shape[:2] != cam.shape`), así que un (H,W,4) **pasaría su guarda** y se
+compondría **sin error** contra un base de cuatro canales — difusión silenciosa
+o una imagen creíble con los canales mal repartidos, nunca una excepción.
+
+#### D73 — el refresco se sincroniza una vez por frame, desde `ui.py`
+
+Con una **clave triple**: token de vigencia visual, época del mapa e índice de
+la imagen activa del carrete.
+
+**Por qué las tres, y ninguna sobra.** La **época sola no basta**: tras
+*Reiniciar*, los modelos nuevos vuelven a **época 0** y la clave **no
+cambiaría**, de modo que la rejilla seguiría mostrando los mapas del enjambre
+anterior. El **token** cubre eso. Y el **índice del carrete** cubre el cambio de
+imagen activa, que **no mueve** ni el token ni la época y sin embargo cambia
+por completo lo que hay que pintar.
+
+**Alternativa descartada**: que `app.py` **avise a la interfaz por un
+callback**. Es el patrón que **D44 desmontó** — `estados.py` dejó de pintar
+justamente para que la dirección fuese `ui → app → estados` y nunca al revés.
+
+#### D74 — tres estados por celda
+
+**(1)** Negro opaco mientras **no haya llegado ningún paquete visual** para esa
+celda en esta vida del enjambre. **(2)** Imagen **limpia** en la celda fallida
+(D42). **(3)** Composición normal cuando hay mapa.
+
+La imagen limpia **se COMPONE** con un mapa de ceros, dejando **un solo camino
+de código**; la verificación **V3 de `verificar_43a.py`** demuestra que eso da
+la imagen **exacta bit a bit**, así que la uniformidad no cuesta nada.
+
+**Alternativas descartadas**: **negro también en la celda fallida**, que se
+leería como **avería permanente** —y el argumento contrario ya estaba escrito
+en `solicitar_visual`, donde D48 razona que un hueco negro se lee como "esta
+celda falló" y no como "este modelo terminó antes"—; e **imagen limpia en los
+dos estados**, que no distinguiría **"aún no"** de nada.
+
+**⚠️ D74 NECESITA UN CAMPO QUE TODAVÍA NO EXISTE.** Para distinguir (1) de (2)
+hace falta un **booleano nuevo** en el diccionario de cada modelo. La época del
+mapa **no sirve**: su valor inicial es **cero**, y una celda fallida en la época
+cero sería **indistinguible** de una que aún no ha recibido nada. Ese campo
+llega en **§4.3.b(4b)**, y hasta entonces **no se documenta en la §14 de la
+spec** — documentar un campo que no existe es exactamente la clase de deriva
+que I18 registra.
+
+#### D68 y D73 NO están en la spec, y no es un olvido
+
+De las siete, **cinco** quedaron registradas en `TalleCNNspec.md` §7.2 —D69,
+D70, D71, D72 y D74—. **D68 y D73 se dejaron fuera a propósito.** La spec manda
+sobre **cómo funciona el sistema HOY**, y ni el presupuesto vertical de Panel 1
+ni el refresco por clave triple **existen en código**: entran en
+**§4.3.b(4b)**, y ahí es cuando se documentan. Escribirlas ahora sería
+documentar comportamiento inexistente, que es exactamente la deriva que **I18**
+registra — información correcta en un sitio que no dice lo que el código dice.
+Mientras tanto viven aquí, que es donde este documento manda: en las decisiones
+y su porqué.
+
+#### Las cuatro constantes, y por qué su procedencia no es la misma
+
+Las cuatro son **PROVISIONALES**, con el mismo trato que `ALFA_CAM_MAX` y por
+la misma razón: un valor anotado como definitivo se hereda sin revisar.
+
+- `SEPARACION_CELDA`, `LADO_CELDA_MAX` y `ALTO_ROTULO_CELDA` son los valores
+  con los que **se verificó la geometría** en `verificar_43b_geometria.py`.
+  Allí eran valores de **prueba**; aquí pasan a ser **parámetros del aula**. Lo
+  que cambia no es el número, es **quién responde por él**.
+- `FRACCION_FRANJA_ENJAMBRE = 0.36` **no se ha probado nunca**. Sale de
+  descontar del alto de Panel 1 unos **35 px** de título y separador, unos
+  **60** del carrete (§7.4) y unos **40** del deslizador (§7.5), y repartir los
+  ~344 restantes a medias con la galería (§7.3). **Los tres sumandos son
+  SUPUESTOS SIN MEDIR.**
+
+**⚠️ Los lados anotados son ESTIMACIÓN SUPERIOR, no predicción.** Con el
+viewport por defecto —`ancho_izq = 768`, `alto_sup = 479`— salen **138** con
+tres o cuatro modelos, **121** con seis y **89** con ocho, y el techo
+`LADO_CELDA_MAX` **no se dispara** en ninguno: el alto corta con tres y cuatro,
+el ancho con seis y ocho. Pero esos números salen del ancho del **PANEL
+COMPLETO**, y el que la rejilla recibirá de verdad es el **INTERIOR del
+`child_window`**, menor en el relleno y el borde. Ese descuento **no está
+medido**: se mide en §4.3.b(4b) con `get_item_rect_size`, igual que ya hace
+`ui._ajustar_spacer_barra` con el grupo de la barra.
+
+#### Evidencia
+
+Cuatro arneses, **27 verificaciones**, todas por consola y sin ventana:
+
+| Arnés | Veredicto | Controles negativos |
+|---|---|---|
+| `verificar_43b_geometria.py` | 7/7 | **tres**, uno por unidad mutada |
+| `verificar_43b_fondo.py` | 6/6 | **dos** — el segundo hizo falta |
+| `verificar_43b_celda.py` | 7/7 | uno |
+| `verificar_43a.py` (regresión) | 7/7 | el suyo, de §4.3.a |
+
+Y los **nueve arneses sin ventana** pasan tras la retirada del andamio, seis de
+ellos importando `app`, que es el archivo que perdió 140 líneas.
+`verificar_ui_sync.py` queda fuera porque llama a `show_viewport` y exige
+pantalla.
+
+Lo que esos controles negativos enseñaron **no se queda aquí**: ver la sección
+transversal **APRENDIZAJES SOBRE VERIFICACIÓN Y CONTROLES NEGATIVOS**.
+
+#### Lo observado en la corrida de verificación de `f5f7f49`
+
+**I17 se repitió**: los títulos de panel siguen saliendo como `Panel 1 ?`. La
+retirada del andamio no lo toca ni podía tocarlo —es anterior—, pero confirma
+que sigue vivo de cara a los rótulos de §4.3.c.
+
+Y apareció una anomalía de tiempos que **no está explicada** y queda registrada
+como **I19**.
+
+#### Qué falta para cerrar §4.3.b
+
+- **§4.3.b(4b) — el cableado.** Medir el interior del `child_window` con
+  `get_item_rect_size` para sustituir la estimación superior por el ancho real,
+  añadir el campo booleano que D74 necesita, montar las texturas dinámicas de
+  la rejilla y refrescarlas con la clave triple de D73. `ALFA_CAM_MAX` recupera
+  ahí su consumidor de producción, que perdió en `f5f7f49`.
+- **§4.3.b(4c)** — los colores de §11 por celda, el clic de selección sobre
+  `celda_en_punto`, y **retirar la instrumentación de consola de D61(2)**, que
+  **NO se retiró** al quitar el andamio **a propósito**: con Panel 1 vacío era
+  la única evidencia de que el canal visual seguía vivo.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **[§4.3] La caché de idempotencia de `ui.sincronizar_*` no sobrevive a la
@@ -2991,6 +3203,74 @@ cualquier número medido o enseñado mientras el andamio viva **arrastra este
 sesgo**, y **no se ve en pantalla** — la celda se pinta igual de bien con el
 enjambre desincronizado que con él alineado.
 
+> ✅ **CERRADA en `f5f7f49`** (§4.3.b, retirada del andamio). Ya no se entrena
+> ninguna época antes de que el usuario pulse: el enjambre arranca **alineado**,
+> los modelos con el historial vacío y el generador del `DataLoader` sin
+> avanzar. A partir de ahí **ningún número medido arrastra el sesgo del orden
+> de los lotes** que RP01 midió en **1.2 pp** entre arquitecturas idénticas. Se
+> conserva el texto de arriba porque el riesgo fue **real durante cuatro
+> commits**, y cualquier medición tomada en esa ventana lo lleva dentro.
+
+---
+
+## APRENDIZAJES SOBRE VERIFICACIÓN Y CONTROLES NEGATIVOS
+
+**Por qué esto es transversal y no vive dentro de una subtarea.** Los cuatro
+aprendizajes de abajo no dicen nada sobre la rejilla del enjambre: dicen cómo
+se escribe **cualquier arnés futuro**, empezando por los de §4.3.c y §4.4. Un
+aprendizaje enterrado en el relato de una subtarea solo lo encuentra quien vaya
+a leer **esa** subtarea, que es precisamente quien ya no lo necesita. **La
+sección está pensada para crecer**: cada vez que un control negativo enseñe
+algo que sobreviva a su subtarea, su sitio es aquí.
+
+Queda un candidato a migrar que **hoy no se mueve**: el subapartado *"Una
+lección de método"* de la entrada de §4.2.c.3, sobre medir dentro del proyecto
+y con su instrumento en vez de en otro contenedor. Mover es reescribir, y no
+tocaba en el commit que abrió esta sección.
+
+**A1 — Un control negativo debe mutar LA UNIDAD QUE LA VERIFICACIÓN CUBRE.**
+En §4.3.b el criterio de aceptación original exigía que la verificación del
+**clic** cayera al mutar la **geometría**. Es **imposible por construcción**:
+los puntos de prueba se derivan de los rectángulos que devuelve
+`calcular_rejilla`, y `celda_en_punto` lee **esos mismos** rectángulos, así que
+al mutar la geometría **las dos caras se mueven juntas** y el resultado sigue
+siendo consistente. Esa invarianza **no es debilidad de la prueba: ES D71
+funcionando**. El control negativo correcto para esa verificación muta
+`celda_en_punto`, y entonces sí cae. Regla: antes de escribir un control
+negativo, preguntarse **de qué función es** la propiedad que se quiere
+demostrar.
+
+**A2 — Un control negativo no vale si hace caer la prueba POR UN CAMINO
+DISTINTO del que la prueba dice ejercitar.** El mutante que cambiaba la forma
+—`permute(2,1,0)`— hacía caer **tres** verificaciones del arnés del fondo, y
+parecía un éxito. Las tres cayeron en la **comprobación de forma**: las
+comparaciones de **píxeles concretos**, que son el mecanismo por el que esa
+verificación existe, **nunca llegaron a correr**. **El delator fue un número**:
+el peor desvío salió `0.000e+00`, es decir, la prueba **no midió nada**. Hizo
+falta un segundo mutante que **conservara la forma** —un volteo de filas— para
+demostrar que la comparación por píxeles discrimina. Regla: cuando una prueba
+cae, mirar **por dónde** cayó, no solo que cayó.
+
+**A3 — Una tolerancia que nunca se gasta es un veredicto que no puede
+fallar.** El arnés de geometría admitía **1 px** de diferencia entre el margen
+izquierdo y el derecho, por el resto de la división entera. En las 32
+combinaciones del barrido esa diferencia salía **siempre 0**: la tolerancia
+**jamás se ejercitaba**. La razón es de **paridad** —con anchos pares y
+separaciones pares, la diferencia solo puede valer 1 con un número **impar** de
+celdas y un lado **impar**—, y de los cuatro recuentos del barrido solo el 3
+era impar, con lados todos pares. Se cerró **añadiendo una altura** que produce
+lado 111. Regla: si una rama de una condición no se ha ejecutado nunca, esa
+rama **no está verificada**, esté escrita como esté.
+
+**A4 — Hay casos que DISCRIMINAN y casos que CUBREN, y no son lo mismo.** En el
+arnés de geometría, el caso de **ocho celdas** no atrapa a **ninguno** de los
+tres mutantes: su origen horizontal es de 3 px sobre un paso de 94, y todos los
+olvidos de centrado pasan inadvertidos ahí. Y aun así **tiene que estar**: es
+el único que ejercita el **recuento máximo del enjambre**, que es el caso real
+más exigente. Confundir las dos cosas lleva a podar el caso "inútil" y perder
+cobertura. Regla: al documentar por qué un caso está en un arnés, decir si está
+por lo que **atrapa** o por lo que **cubre**.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -3113,16 +3393,17 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 |----|-------------|
 | I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. |
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
-| I15 | **Rama de tres canales escrita y NUNCA ejecutada.** La conversión de `(3,H,W)` a `(H,W,3)` en `_andamio_celda_43a` (`app.py`, rama `else` del `if tensor.shape[0] == 1`) **no se ha corrido ni una vez**: la única corrida fue **Fashion-MNIST, de un canal**. **Que V6 pase NO cubre esto** — V6 prueba `componer_celda` recibiendo **ya** un `(H,W,3)` bien formado, no la conversión que se lo entrega, que es la pieza sin ejercitar. Es exactamente el modo de fallo que atrapó **V2 en §4.1.b**, donde la variante rota con `.reshape(H,W,3)` daba las tres medias **casi idénticas** y hubo que **medirlas** para verlo: a ojo, la celda era plausible. **Se pisa al primer arranque con SVHN.** |
-| I16 | **La verificación extra del andamio NO discrimina.** La cifra ofrecida como evidencia de que la celda no era un cuadro plano fue `varianza espacial del RGB: 0.056898 (0.0 sería un cuadro plano)`. **No sirve**: una imagen de Fashion-MNIST **sin ningún mapa encima** también tiene varianza espacial, así que una `componer_celda` que **ignorase el mapa** pasaría esa comprobación — precisamente lo que el **control negativo** del arnés demuestra que hay que poder detectar. Un reshape equivocado en la conversión `(C,H,W)→(H,W)` **tampoco** se detectaría. **LO QUE SÍ DISCRIMINARÍA, y sin montar ventana**: componer **dos veces**, una con el mapa real y otra con un mapa de ceros, y medir la **diferencia máxima entre ambas salidas** — distinta de cero, y con su **posición** donde el mapa es alto. Muere con el andamio en §4.3.b, pero **mientras viva, su verificación no vale como evidencia**. |
 | I17 | **La raya larga no renderiza en Dear PyGui.** Los títulos de panel salen como `Panel 1 ? Enjambre Grad-CAM`: el carácter `—` (raya larga) **no está en la fuente por defecto**. Los acentos y la `×` **sí** se ven (`pérdida`, `Épocas máx.`), así que el hueco es de **puntuación general** y **no** de Latin-1. **NO viene de §4.3.a**, es anterior — se registra ahora porque **los rótulos de §4.3.c usarán ese carácter** y saldría el mismo `?` bajo cada celda del enjambre. |
-| I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`. Derivas medidas, con el ancla real de hoy y **verificadas contra el commit que las escribió**: (a) **`app.py:479`, AUTOCITA dentro de `solicitar_visual`**, cita `app.py:242`; el ancla, `del modelo_dict["snapshots"][e]`, está hoy en **`app.py:281`** — deriva de **39 líneas**, y en `51c6503` `app.py:242` **SÍ era** esa línea. (b) **`PROGRESO.md:1196`, `PROGRESO.md:2522` y `TalleCNNspec.md:405`** citan `app.py:91`; el ancla, `etiquetas_carrete = list(range(n_clases))`, está hoy en **`app.py:163`** — deriva de **72 líneas**. (c) **`PROGRESO.md:1294`, `:1353` y `:2670`** citan `app.py:65`; el ancla, la llamada a `datos.obtener_dataset`, está hoy en **`app.py:134`** — deriva de **~69 líneas**. (d) **`PROGRESO.md:1336`** cita `app.py:89-90` (mu/sigma en `cargar_dataset`). (e) **`PROGRESO.md:2463`** cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las de `PROGRESO.md:1596-1601` — NO SON CITAS VIVAS.** Son el **registro histórico** del episodio de deriva de §4.1.b, donde los números son los valores **VIEJOS** de un mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…). **Renumerarlas falsearía el registro.** Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas **siguen sin corregir y han acumulado MÁS deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso ahora lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto. **NO se corrige aquí.** |
+| I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. |
+| I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. |
 
 
 ## BUGS / ISSUES RESUELTOS
 
 | ID | Descripción |
 |----|-------------|
+| I16 | **La verificación extra del andamio NO discrimina.** La cifra ofrecida como evidencia de que la celda no era un cuadro plano fue `varianza espacial del RGB: 0.056898 (0.0 sería un cuadro plano)`. **No sirve**: una imagen de Fashion-MNIST **sin ningún mapa encima** también tiene varianza espacial, así que una `componer_celda` que **ignorase el mapa** pasaría esa comprobación — precisamente lo que el **control negativo** del arnés demuestra que hay que poder detectar. Un reshape equivocado en la conversión `(C,H,W)→(H,W)` **tampoco** se detectaría. **LO QUE SÍ DISCRIMINARÍA, y sin montar ventana**: componer **dos veces**, una con el mapa real y otra con un mapa de ceros, y medir la **diferencia máxima entre ambas salidas** — distinta de cero, y con su **posición** donde el mapa es alto. Muere con el andamio en §4.3.b, pero **mientras viva, su verificación no vale como evidencia**. **✅ CERRADA en `f5f7f49`, por desaparición de su objeto.** La verificación que no discriminaba era del andamio y murió con él. No se "arregló": dejó de existir, que para una prueba que no probaba nada es el desenlace correcto. |
+| I15 | **Rama de tres canales escrita y NUNCA ejecutada.** La conversión de `(3,H,W)` a `(H,W,3)` en `_andamio_celda_43a` (`app.py`, rama `else` del `if tensor.shape[0] == 1`) **no se ha corrido ni una vez**: la única corrida fue **Fashion-MNIST, de un canal**. **Que V6 pase NO cubre esto** — V6 prueba `componer_celda` recibiendo **ya** un `(H,W,3)` bien formado, no la conversión que se lo entrega, que es la pieza sin ejercitar. Es exactamente el modo de fallo que atrapó **V2 en §4.1.b**, donde la variante rota con `.reshape(H,W,3)` daba las tres medias **casi idénticas** y hubo que **medirlas** para verlo: a ojo, la celda era plausible. **Se pisa al primer arranque con SVHN.** **✅ CERRADA DEL TODO en `f5f7f49`.** La rama nueva y verificada entró en `d236c49` (`datos.tensor_a_fondo`, V2 del arnés la ejercita con valor, mu y sigma distintos por canal), pero hasta `f5f7f49` **convivían dos ramas**: la nueva y la vieja del andamio, que seguía sin ejecutarse. La incidencia no era "falta una función" sino "hay código no ejecutado", y eso no se cierra escribiendo la buena: se cierra borrando la mala. |
 | I14 | **Carrera del dict de snapshots en el ensamblado de la petición visual.** `app.solicitar_visual()` iteraba `modelo_dict["snapshots"]` a nivel de Python en el **hilo principal** mientras el hilo de entrenamiento inserta claves (`enjambre.paso_modelo`) y las borra (`enjambre._purgar_snapshots_posteriores`, `app._revertir_epoca_abortada`). Dos ventanas con una sola causa —`snapshots` era un **alias** del dict vivo—: **(a1)** `RuntimeError` durante la iteración del clamp de D48, **(a2)** `KeyError` entre el clamp y la lectura del `state_dict`. **Ninguna capturada**: el render loop no envuelve nada, así que cualquiera de las dos mataba la aplicación. **Por qué sobrevivió a D41**: el modelo PUSH eliminó la carrera para el **hilo visual**, que recibe la petición ya ensamblada, pero no para el **ensamblador** — la carrera no desapareció, se **mudó**, y D41 se leyó como si la hubiera cerrado del todo. **Era inalcanzable** mientras nadie llamara a `solicitar_visual()`; el cableado de §4.2.c.3.1 la habría hecho alcanzable. **CORREGIDO por D58** (`51c6503`): la ligadura pasa a `modelo_dict["snapshots"].copy()`, copia del **índice** y no de los pesos. **Evidencia en las dos direcciones**, con `experimentos/verificar_carrera_snapshots.py`: sin D58 (`8867e98`) C2 dio **119 y 11389** `RuntimeError` de iteración y **2 y 148** `KeyError`, y C3 un `KeyError` determinista; con D58, **0 en las cuatro cubetas** y bajo **más presión** (~133 M y ~141 M mutaciones contra ~107 M), y C3 en silencio. Coste **+9.0 %** en C4, ≈244 ns por copia. **Guardián**: ese mismo arnés, convertido de diagnóstico a **regresión**, con la referencia medida fijada en `REF_COMMIT = "8867e98"`. **Residuo declarado**: la copia no elimina el desfase temporal, lo vuelve inofensivo — ver §4.2.c.3.0. |
 | I06 | **REABIERTO tras auditoría de verificación previa a Etapa 4** (2026-08-14), **RESUELTO en §4.0.b** (2026-08-17). La entrada I06 original afirmaba que `reiniciar()` se había corregido para transicionar a IDLE, pero el código real transicionaba a RUNNING — el fix reportado no había aterrizado en disco. **Corrección real aplicada en §4.0.b (D16)**: `reiniciar()` ahora delega en `resetear()` y va a IDLE. Verificado contra disco: `grep -n "transicionar(RUNNING)" estados.py` → solo en `iniciar_entrenamiento()` y `continuar()`, nunca en `reiniciar()`; y prueba programática con contexto DPG: `estados.app.estado='PAUSED'; estados.reiniciar()` → `IDLE 0`. **Lección que se mantiene**: un cambio reportado por CC no está aplicado hasta verificarlo contra disco; el resumen de una sesión no es evidencia. |
 | I01 | `bind_item_theme` sobre `group` no aplica `ChildBg` — corregido moviendo el bind al `child_window` contenedor |
