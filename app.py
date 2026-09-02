@@ -429,6 +429,109 @@ def _motivo_terminacion():
     return None
 
 
+# ── Lo que el motor expone a la rejilla (§4.3.b(4b)) ────────────────────────
+# Dos lecturas, ninguna escritura. Viven aquí y no en ui.py porque la frontera
+# del proyecto es ui → app → estados: la interfaz pregunta, el motor responde.
+
+# Caché del fondo del carrete. La CLAVE ES LA PAREJA (dataset, índice), nunca
+# el índice a secas — ver el porqué en el docstring de fondo_carrete.
+_fondo_cache_clave = None
+_fondo_cache_valor = None
+
+
+def fondo_carrete():
+    """Devuelve el fondo de la imagen ACTIVA del carrete, ya desnormalizado y
+    recortado a [0,1], listo para `visual.rgba_celda`: float32 contiguo, (H,W)
+    en los datasets de un canal y (H,W,3) en SVHN.
+
+    Devuelve **None**, sin lanzar, cuando la entrada del carrete en el índice
+    activo es None. Eso no es un error: es D52 —`generar_carrete` deja None en
+    la clase que se quedó sin candidatos— y la decisión de qué pintar entonces
+    es de quien pinta, no de esta función.
+
+    CACHÉ, y por qué hace falta. La conversión es idéntica para las OCHO celdas
+    del enjambre —todas comparten la misma imagen— y se repetiría en cada
+    frame mientras la imagen no cambie. Sin caché, eso son ocho
+    desnormalizaciones por frame de una imagen que no se ha movido.
+
+    ⚠️ LA CLAVE ES (dataset, índice), NO el índice a secas. Cachear solo por el
+    índice tiene un fallo MUDO: al cambiar de dataset conservando el índice
+    activo —que es lo normal, porque `regenerar_enjambre` lo deja en 0— la
+    caché devolvería el fondo del dataset ANTERIOR. Y no se notaría: sería una
+    imagen perfectamente plausible, del tamaño correcto, simplemente de otro
+    conjunto. El dataset se lee de `estados.app`, que es su única fuente de
+    verdad.
+    """
+    global _fondo_cache_clave, _fondo_cache_valor
+
+    if motor.imagenes_carrete is None:
+        return None
+
+    idx = motor.imagen_activa_idx
+    imagen = motor.imagenes_carrete[idx]
+    if imagen is None:
+        return None
+
+    clave = (estados.app.dataset, idx)
+    if clave == _fondo_cache_clave:
+        return _fondo_cache_valor
+
+    _fondo_cache_valor = datos.tensor_a_fondo(imagen, motor.mu, motor.sigma)
+    _fondo_cache_clave = clave
+    return _fondo_cache_valor
+
+
+def firma_enjambre():
+    """Identidad ESTRUCTURAL del enjambre, como tupla, o None si todavía no hay
+    enjambre. La rejilla la compara contra la que tenía para saber cuándo hay
+    que **reconstruirse** —rehacer texturas y rectángulos—, frente a cuándo
+    basta con **repintar**, que es lo que decide la clave triple de D73.
+
+    Los cuatro campos, y para qué sirve cada uno:
+
+    - **módulo activo**. Entra aunque dos módulos puedan tener el mismo número
+      de modelos: el color de cada celda sale del esquema de §11, que es POR
+      MÓDULO, y §4.3.b(4c) lo va a necesitar. Sin este campo, pasar de
+      `pooling` a `kernel` —tres modelos los dos— dejaría los colores del
+      módulo anterior.
+    - **número de modelos**. Cambia con el módulo y con el cap de hardware, y
+      es lo que determina cuántas celdas hay.
+    - **tupla de ids**. Redundante con el número solo mientras los ids sean
+      0..n-1 (D25); se incluye para que deje de ser una suposición el día que
+      un módulo no los numere así.
+    - **lado nativo de las imágenes del carrete**. Cambia con el DATASET —28 en
+      Fashion-MNIST, MNIST y EMNIST-Letters; 32 en SVHN— y obliga a rehacer las
+      texturas dinámicas, cuyas dimensiones **quedan fijas al crearlas**. Sin
+      este campo, cambiar de Fashion-MNIST a SVHN dejaría texturas de 28×28
+      recibiendo 32×32 valores.
+
+    El lado se toma de la PRIMERA entrada NO None del carrete, no de la activa:
+    la activa puede ser None por D52, y la firma no puede depender de qué
+    imagen esté seleccionada — sería confundir estructura con contenido.
+
+    ⚠️ REINICIAR **NO** CAMBIA LA FIRMA, y es correcto. `regenerar_enjambre`
+    crea modelos NUEVOS pero con los mismos ids, el mismo recuento y el mismo
+    lado, así que la rejilla **no se rehace**. Lo único que cambia es el
+    CONTENIDO de las celdas —los mapas vuelven a no existir—, y de eso se ocupa
+    la clave triple de D73, cuyo token de vigencia visual sí se incrementa al
+    reiniciar.
+    """
+    if not motor.modelos:
+        return None
+
+    lado = None
+    if motor.imagenes_carrete:
+        for imagen in motor.imagenes_carrete:
+            if imagen is not None:
+                lado = int(imagen.shape[-1])
+                break
+
+    return (motor.modulo_activo,
+            len(motor.modelos),
+            tuple(m["id"] for m in motor.modelos),
+            lado)
+
+
 # ── Petición visual (§4.2.c.2 — D47(d), D48, D51, D52) ──────────────────────
 
 def solicitar_visual():
@@ -673,6 +776,20 @@ def _aplicar_paquete(paquete):
         #     comparación descontrolada de D23.
         modelo_dict["grad_cam_actual"] = r.cam
         modelo_dict["grad_cam_epoca"] = epoca_efectiva
+
+        # (b-bis) D74 — la marca se pone AQUÍ, FUERA de cualquier condición, y
+        # por tanto TAMBIÉN en la celda fallida, donde r.cam viene None. Que el
+        # paquete LLEGÓ es un hecho aunque el mapa no se pudiera calcular, y esa
+        # es exactamente la distinción que D74 necesita: negro solo mientras no
+        # haya llegado nada; en cuanto llega algo, aunque venga roto, la celda
+        # pasa a pintar la imagen limpia.
+        #
+        # ⚠️ Meter esta línea dentro de un `if r.cam is not None` es el error
+        # más fácil de cometer aquí y NO SE VE: una celda que falla siempre
+        # seguiría en negro y se leería como "esta celda nunca ha recibido
+        # nada", que es la lectura contraria a la verdadera. V6 de
+        # experimentos/verificar_43b_motor.py existe contra eso.
+        modelo_dict["grad_cam_recibido"] = True
 
         # (c) feature maps SOLO en el modelo seleccionado.
         if r.id == paquete.modelo_seleccionado:

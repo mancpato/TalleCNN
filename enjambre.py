@@ -61,6 +61,20 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
         "snapshots": {0: snapshot_epoca_0},
         "grad_cam_actual": None,
         "grad_cam_epoca": 0,
+        # D74 — ¿ha llegado YA algún paquete visual para esta celda en esta
+        # vida del enjambre? Nace en False y lo pone a True app._aplicar_paquete
+        # en CUANTO llega un paquete, tenga mapa o no.
+        #
+        # NO SE DEDUCE de grad_cam_epoca, y por eso existe: esa época vale 0 al
+        # nacer el modelo, y una celda que FALLA en la época 0 la deja también
+        # en 0. Los dos casos darían el mismo número, y son cosas distintas que
+        # el panel tiene que pintar distinto — negro el "aún no ha llegado
+        # nada", imagen limpia el "llegó y falló". Tampoco sirve
+        # grad_cam_actual is None, que es None en los dos.
+        #
+        # Es cambio de ESQUEMA del diccionario de modelo: la §14 de
+        # TalleCNNspec.md lo registra en el commit de documentación de §4.3.b.
+        "grad_cam_recibido": False,
         # D43: lista de longitud variable — el número de bloques Conv va de 1 a
         # 3 según la arquitectura (D26), no siempre 2. feature_maps_epoca es el
         # hermano de grad_cam_epoca: sin él, al rebobinar con el slider temporal

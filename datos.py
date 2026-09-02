@@ -355,10 +355,11 @@ def tensor_a_fondo(tensor, mu, sigma) -> np.ndarray:
 
     D72 — esta función existe para que la rama de TRES CANALES sea
     verificable sin un dataset. Nació dentro del andamio de §4.3.a
-    (`app._andamio_celda_43a`, apartado (f)), donde solo podía ejercitarse
-    arrancando la aplicación entera, y allí solo llegó a correrse con
-    Fashion-MNIST, de un canal: la rama de tres quedó escrita y nunca
-    ejecutada (I15). Sacada aquí como función pura, un tensor sintético de
+    (`app._andamio_celda_43a`, apartado (f) — ese andamio fue RETIRADO en
+    §4.3.b, commit `f5f7f49`, así que la función ya no existe), donde solo
+    podía ejercitarse arrancando la aplicación entera, y allí solo llegó a
+    correrse con Fashion-MNIST, de un canal: la rama de tres quedó escrita y
+    nunca ejecutada (I15). Sacada aquí como función pura, un tensor sintético de
     (3,H,W) la recorre en milisegundos y sin descargar nada.
 
     EL RECORTE SE HACE AQUÍ Y NO EN `desnormalizar`. Aquella función no
@@ -379,12 +380,12 @@ def tensor_a_fondo(tensor, mu, sigma) -> np.ndarray:
     RuntimeError y no un assert: los assert desaparecen con `python -O`, misma
     razón que D36 y que la guarda de longitud de `desnormalizar`.
 
-    ESTA GUARDA ES LA QUE AL ANDAMIO LE FALTABA, y la diferencia es
-    deliberada. El apartado (f) de `_andamio_celda_43a` usa un `if
+    ESTA GUARDA ES LA QUE AL ANDAMIO LE FALTABA, y la diferencia era
+    deliberada. El apartado (f) de `_andamio_celda_43a` usaba un `if
     tensor.shape[0] == 1: ... else: permute(1,2,0)`, de modo que CUALQUIER
-    número de canales distinto de 1 cae en el `else` y se transpone sin
+    número de canales distinto de 1 caía en el `else` y se transponía sin
     protestar. Sustituir ese `else` por un `elif canales == 3` más un fallo
-    ruidoso es un cambio de comportamiento, y va a favor: convierte un
+    ruidoso fue un cambio de comportamiento, y va a favor: convierte un
     (H,W,2) o un (H,W,4) silenciosos en un error que nombra la forma
     recibida.
 
