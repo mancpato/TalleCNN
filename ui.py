@@ -258,6 +258,228 @@ def construir_panel_vacio(tag: str, ancho: int, alto: int, titulo: str):
         dpg.add_separator()
 
 
+# ── Rejilla del enjambre — Panel 1, nivel superior (§4.3.b(4b)) ────────────
+# Estado privado del módulo, en el mismo estilo que los cachés de idempotencia
+# de D44: la interfaz recuerda qué pintó para no repintarlo, y todo lo que
+# recuerda es reconstruible desde el motor.
+
+_rejilla_actual = None          # RejillaCeldas vigente, o None si no hay
+_firma_montada = None           # firma_enjambre() con la que se montó
+_texturas_celda = {}            # {id_modelo: tag de su textura dinámica}
+_claves_pintadas = {}           # {id_modelo: clave triple de D73 ya pintada}
+_geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
+
+TAG_DRAWLIST_ENJAMBRE = "drawlist_enjambre"
+TAG_REGISTRO_CELDAS = "registro_texturas_celdas"
+
+
+def marcar_geometria_sucia():
+    """Marca que los rectángulos de la rejilla hay que recalcularlos.
+
+    La llama el redimensionado y NADIE más. No recalcula ni redibuja aquí a
+    propósito: el callback de resize se dispara muchas veces por segundo
+    mientras se arrastra el borde, y redibujar en cada disparo haría el trabajo
+    veinte veces para el mismo resultado. Marcando y dejando que el bucle lo
+    recoja, veinte eventos se coalescen en UN redibujado.
+
+    Es la filosofía de D44 aplicada a la rejilla: primero se mueve el estado,
+    después se pinta.
+    """
+    global _geometria_sucia
+    _geometria_sucia = True
+
+
+def _destruir_rejilla():
+    """Borra la lista de dibujo y las texturas de la rejilla anterior."""
+    global _rejilla_actual
+    if dpg.does_item_exist(TAG_DRAWLIST_ENJAMBRE):
+        dpg.delete_item(TAG_DRAWLIST_ENJAMBRE)
+    if dpg.does_item_exist(TAG_REGISTRO_CELDAS):
+        dpg.delete_item(TAG_REGISTRO_CELDAS)
+    _texturas_celda.clear()
+    _claves_pintadas.clear()
+    _rejilla_actual = None
+
+
+def _medir_franja():
+    """Mide Panel 1 y devuelve (ancho_util, alto_franja), o None si todavía no
+    se puede medir.
+
+    El ancho útil NO es el ancho del panel: se le descuenta
+    config.MARGEN_INTERIOR_PANEL por el relleno y el borde del child_window,
+    que es un valor SUPUESTO y no medido — ver su comentario en config.py. El
+    alto de la franja es la fracción de D68 sobre el alto del panel.
+
+    Mismo recurso que ya usa _ajustar_spacer_barra con el grupo de la barra:
+    preguntarle a dpg por el tamaño real en vez de recalcularlo a partir del
+    viewport, que daría el tamaño PEDIDO y no el concedido.
+    """
+    if not dpg.does_item_exist(config.TAG_PANEL1):
+        return None
+    ancho_panel, alto_panel = dpg.get_item_rect_size(config.TAG_PANEL1)
+    if ancho_panel <= 0 or alto_panel <= 0:
+        return None
+    ancho_util = int(ancho_panel) - config.MARGEN_INTERIOR_PANEL
+    alto_franja = int(alto_panel * config.FRACCION_FRANJA_ENJAMBRE)
+    return ancho_util, alto_franja
+
+
+def sincronizar_celdas():
+    """Monta, redimensiona y refresca la rejilla del enjambre. La llama
+    main.py UNA VEZ POR FRAME, en el segundo tiempo — el de pintar.
+
+    Idempotente: si nada ha cambiado, no toca dpg. Los tres motivos por los que
+    sí hace algo están separados a propósito, porque cuestan cosas distintas:
+
+    - cambia la FIRMA del enjambre → reconstrucción completa, texturas
+      incluidas. Es lo caro, y solo pasa al cambiar de módulo o de dataset.
+    - la GEOMETRÍA está sucia → se recalculan rectángulos y se redibuja, pero
+      las texturas NO se tocan: son de resolución nativa y el escalado lo hace
+      el widget, así que redimensionar la ventana no obliga a recrear ninguna.
+    - cambia la CLAVE TRIPLE de un modelo (D73) → se recompone solo esa celda.
+
+    Conserva las guardas does_item_exist, como sincronizar_controles y
+    sincronizar_notificacion: esto puede correr antes de que los tags existan.
+    """
+    global _rejilla_actual, _firma_montada, _geometria_sucia
+
+    if not dpg.does_item_exist(config.TAG_PANEL1):
+        return
+
+    # (1) ¿Hay enjambre? En los primeros frames NO lo hay, y eso es normal:
+    # app.arrancar() se llama con la ventana ya visible.
+    firma = orq.firma_enjambre()
+    if firma is None:
+        return
+
+    lado_nativo = firma[3]
+    if not lado_nativo:
+        return
+
+    # (2) La firma cambió: reconstrucción completa.
+    if firma != _firma_montada:
+        _destruir_rejilla()
+
+        negro = visual.textura_negra(lado_nativo)
+        with dpg.texture_registry(tag=TAG_REGISTRO_CELDAS):
+            for modelo_dict in orq.motor.modelos:
+                tag = f"tex_celda_{modelo_dict['id']}"
+                dpg.add_dynamic_texture(lado_nativo, lado_nativo, negro,
+                                        tag=tag)
+                _texturas_celda[modelo_dict["id"]] = tag
+
+        dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
+                         parent=config.TAG_PANEL1)
+        _firma_montada = firma
+        _geometria_sucia = True
+        _claves_pintadas.clear()
+
+    # (3) Geometría sucia: recalcular rectángulos y redibujar. Las texturas se
+    # conservan; solo cambian los pmin/pmax de cada draw_image.
+    if _geometria_sucia:
+        medida = _medir_franja()
+        if medida is None:
+            return
+        ancho_util, alto_franja = medida
+        n = len(orq.motor.modelos)
+        try:
+            _rejilla_actual = visual.calcular_rejilla(
+                ancho_util, alto_franja, n,
+                config.SEPARACION_CELDA, config.LADO_CELDA_MAX,
+                config.ALTO_ROTULO_CELDA)
+        except RuntimeError as e:
+            # La rejilla no cabe. No se dibuja nada, pero se avisa: Panel 1 va
+            # sin barra de desplazamiento (no_scrollbar), así que sin este
+            # aviso el fallo sería MUDO — las celdas simplemente no estarían.
+            print(f"[rejilla] no se puede montar: {e}")
+            _rejilla_actual = None
+            _geometria_sucia = False
+            return
+
+        dpg.configure_item(TAG_DRAWLIST_ENJAMBRE,
+                           width=ancho_util, height=alto_franja)
+        dpg.delete_item(TAG_DRAWLIST_ENJAMBRE, children_only=True)
+        for celda in _rejilla_actual.celdas:
+            modelo_id = orq.motor.modelos[celda.indice]["id"]
+            dpg.draw_image(_texturas_celda[modelo_id],
+                           (celda.x0, celda.y0), (celda.x1, celda.y1),
+                           parent=TAG_DRAWLIST_ENJAMBRE)
+
+        # ── INSTRUMENTACIÓN TEMPORAL DE §4.3.b(4b) ─────────────────────────
+        # UNA línea POR RECÁLCULO, nunca una por frame. SE RETIRA EN
+        # §4.3.b(4c), junto con la instrumentación de consola de D61(2).
+        #
+        # Existe por un motivo concreto: los lados anotados en config.py —138,
+        # 138, 121 y 89— se calcularon con el ancho del PANEL COMPLETO y están
+        # declarados como ESTIMACIÓN SUPERIOR. Esta línea da el número REAL y
+        # permite corregir MARGEN_INTERIOR_PANEL con un dato en vez de con una
+        # suposición. ────────────────────────────────────────────────────────
+        rect = dpg.get_item_rect_size(config.TAG_PANEL1)
+        ultima = _rejilla_actual.celdas[-1]
+        print(f"[rejilla] Panel 1 {rect[0]:.0f}×{rect[1]:.0f}  →  "
+              f"ancho_util={ancho_util}  franja={alto_franja}  "
+              f"celdas={n}  lado={_rejilla_actual.lado}  "
+              f"última=({ultima.x0},{ultima.y0},{ultima.x1},{ultima.y1})")
+        # ── FIN DE LA INSTRUMENTACIÓN TEMPORAL ─────────────────────────────
+
+        _geometria_sucia = False
+
+    if _rejilla_actual is None:
+        return
+
+    # (4) El fondo. None es D52 —carrete sin imagen en el índice activo— y no
+    # un error: no hay nada que pintar y se vuelve.
+    fondo = orq.fondo_carrete()
+    if fondo is None:
+        return
+
+    lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
+
+    # (5) Refresco por celda, con la clave triple de D73.
+    for modelo_dict in orq.motor.modelos:
+        modelo_id = modelo_dict["id"]
+        clave = (estados.app.token_visual,
+                 modelo_dict["grad_cam_epoca"],
+                 orq.motor.imagen_activa_idx)
+        if _claves_pintadas.get(modelo_id) == clave:
+            continue
+
+        # ⚠️ TRAMPA: `grad_cam_actual` NO es el array del mapa, es el
+        # ResultadoGradCAM ENTERO; el array vive en su atributo `.cam`. El
+        # nombre del campo invita al error y casi lo provoca.
+        resultado = modelo_dict["grad_cam_actual"]
+        if resultado is not None and not hasattr(resultado, "cam"):
+            raise RuntimeError(
+                f"sincronizar_celdas: grad_cam_actual del modelo "
+                f"id={modelo_id} es {type(resultado).__name__} y no un "
+                f"ResultadoGradCAM — se esperaba el objeto entero, cuyo array "
+                f"2D vive en su atributo .cam. Pasarle a rgba_celda el objeto "
+                f"equivocado fallaría DENTRO del bucle de render, que es el "
+                f"peor sitio del programa para depurar.")
+        mapa = resultado.cam if resultado is not None else None
+
+        rgba = visual.rgba_celda(fondo, mapa, lut, config.ALFA_CAM_MAX,
+                                 modelo_dict["grad_cam_recibido"])
+        # ⚠️ RESERVA ABIERTA: numpy no lanza aquí en modo sin ventana —
+        # comprobado en §4.3.b(4b)—, pero eso NO demuestra que el píxel llegue
+        # a la pantalla: sin viewport no hay GPU detrás. Si en la corrida real
+        # las celdas salieran NEGRAS, la conversión a lista (`rgba.tolist()`)
+        # es el primer sospechoso, antes que la composición.
+        dpg.set_value(_texturas_celda[modelo_id], rgba)
+        _claves_pintadas[modelo_id] = clave
+
+
+def al_redimensionar(ancho: int, alto: int):
+    """Callback de resize con nombre, en vez de la lambda que había: reaplica
+    las proporciones de los paneles y MARCA la geometría de la rejilla.
+
+    Las dos cosas, y en este orden. Recalcular la rejilla aquí sería un error:
+    esto se dispara muchas veces por segundo al arrastrar el borde, y el bucle
+    de render coalesce todos esos eventos en un solo redibujado."""
+    recalcular_paneles(ancho, alto)
+    marcar_geometria_sucia()
+
+
 # Último texto pintado en la zona de notificación (D44). None = todavía sin
 # sincronizar; "" = notificación oculta.
 _ultimo_texto_notif = None

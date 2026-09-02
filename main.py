@@ -26,8 +26,11 @@ def main():
         width=config.ANCHO_DEF, height=config.ALTO_DEF,
         min_width=config.ANCHO_MIN, min_height=config.ALTO_MIN,
     )
+    # Función con nombre y no lambda: al redimensionar hay que hacer DOS cosas
+    # —reaplicar las proporciones y marcar sucia la geometría de la rejilla—, y
+    # la rejilla NO se recalcula aquí. Ver ui.al_redimensionar.
     dpg.set_viewport_resize_callback(
-        lambda s, a, u: ui.recalcular_paneles(a[0], a[1])
+        lambda s, a, u: ui.al_redimensionar(a[0], a[1])
     )
 
     dpg.setup_dearpygui()
@@ -74,6 +77,7 @@ def main():
         app.sincronizar_peticion_visual()
         ui.sincronizar_controles()
         ui.sincronizar_notificacion()
+        ui.sincronizar_celdas()
         dpg.render_dearpygui_frame()
 
     dpg.destroy_context()

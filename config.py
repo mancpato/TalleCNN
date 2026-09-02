@@ -85,22 +85,62 @@ ALTO_ROTULO_CELDA = 34     # px reservados bajo cada celda para §4.3.c
 # que deja ~172 para la franja del enjambre — 0.36 del alto de Panel 1.
 FRACCION_FRANJA_ENJAMBRE = 0.36
 
-# Consecuencia medida sobre el viewport por defecto (1280×800), que da
-# ancho_izq = 768 y alto_sup = 479, y por tanto una franja de 172 px con 138
-# de alto disponible tras el rótulo:
+# ⚠️ NO MEDIDO. El ancho que la rejilla puede usar NO es el ancho de Panel 1:
+# hay que descontar el relleno interior y el borde del child_window. Este 18 es
+# una SUPOSICIÓN —dos rellenos de 8 más dos bordes de 1—, no una medición.
 #
-#     n=3 → lado 138     n=4 → lado 138     n=6 → lado 121     n=8 → lado 89
+# ⚠️ Y LA INSTRUMENTACIÓN DE §4.3.b(4b) NO LO VERIFICA, aunque lo parezca: su
+# columna `ancho_util` es el resultado de esta misma resta, no una medición
+# independiente. Lo que esa línea sí dio es el rectángulo del PANEL —768×479 en
+# la PCU—, que es el otro término. Cómo comprobar el descuento de verdad, en
+# §4.3.b(4c): medir la lista de dibujo con get_item_rect_size, que sí es un
+# dato ajeno a esta resta. Si dice otra cosa, manda la medición.
+MARGEN_INTERIOR_PANEL = 18
+
+# El NOMBRE de la clave en visual.LUTS_DISPONIBLES, no la tabla: config.py no
+# importa visual y no debe. ui.py resuelve el nombre a tabla al montar la
+# rejilla.
+#
+# Existe como constante y no como literal porque D65 pasa la tabla POR
+# PARÁMETRO a componer_celda, y lo hace para que D67 pueda usar otra en la
+# época cero. Un "inferno" cableado dentro de ui.py sería lo primero que
+# estorbase al llegar §4.3.c.
+LUT_CAM = "inferno"
+
+# Consecuencia sobre el viewport por defecto (1280×800). La corrida con
+# pantalla en la PCU midió Panel 1 en 768×479, así que con
+# MARGEN_INTERIOR_PANEL = 18 el ancho útil es 750 y la franja 172, lo que deja
+# 138 de alto disponible tras descontar el rótulo:
+#
+#     n=3 → lado 138     n=4 → lado 138     n=6 → lado 118     n=8 → lado 86
 #
 # EL TECHO NO SE DISPARA en ninguno de los cuatro: el alto corta antes en n=3
 # y n=4, y el ancho corta en n=6 y n=8. LADO_CELDA_MAX se conserva como guarda
 # para una franja más alta, no porque hoy llegue a actuar.
 #
-# ⚠️ ESOS CUATRO LADOS SON UNA ESTIMACIÓN SUPERIOR, no una predicción de lo
-# que se verá en pantalla. Salen del ancho del PANEL COMPLETO, y el ancho que
-# la rejilla recibirá de verdad es el INTERIOR del child_window, menor en el
-# relleno y el borde. Ese descuento todavía NO está medido: se medirá con
-# get_item_rect_size en §4.3.b(4b), igual que ya hace _ajustar_spacer_barra
-# con el grupo de la barra. Y cambian, además, con el tamaño de la ventana.
+# ⚠️ LO MEDIDO ES EL PANEL (768×479), NO SU INTERIOR. El descuento de
+# MARGEN_INTERIOR_PANEL SIGUE SIN VERIFICAR, y la instrumentación de §4.3.b(4b)
+# NO lo verifica: su columna `ancho_util` es esa misma resta impresa, así que
+# confirmarla con ella sería preguntarle a la suposición por sí misma.
+#
+# ⚠️ EL CASO APRETADO ES SEIS U OCHO CELDAS, y el margen que sobra es de UN
+# PÍXEL a cada lado — no cero, pero tampoco protección: por defecto n=6 ocupa
+# 748 de 750, y en ventana mínima (1100×720 → panel 660×427, útil 642) tanto
+# n=6 como n=8 ocupan 640 de 642. Si el interior real fuese aunque sea dos
+# píxeles menor que `panel − 18`, la última celda se recortaría EN SILENCIO,
+# porque Panel 1 se construye con `no_scrollbar=True`: no habría error ni
+# barra, la celda simplemente no estaría.
+#
+# CÓMO COMPROBARLO, en §4.3.b(4c): medir el rectángulo real de la lista de
+# dibujo con get_item_rect_size y compararlo con `ancho_util` —que es un dato
+# independiente de la resta—, o poner el módulo Variantes por defecto, que da
+# ocho modelos, y mirar la esquina derecha con la ventana en su tamaño mínimo.
+#
+# HALLAZGO DE LA CORRIDA: con tres celdas el lado NO cambia al ensanchar la
+# ventana, solo se recentra. Manda el alto de la franja, no el ancho. Es decir
+# que el tamaño de celda de los módulos de POCOS modelos lo gobierna
+# FRACCION_FRANJA_ENJAMBRE, no el ancho disponible — y por tanto la palanca
+# para agrandarlas es esa fracción, no ensanchar la ventana.
 
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
