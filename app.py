@@ -886,27 +886,22 @@ def _aplicar_paquete(paquete):
     # celdas rotas por la misma causa no pueden dar ocho líneas idénticas. Los
     # mensajes se deduplican, así que la causa única sale una sola vez y dos
     # causas distintas siguen siendo legibles.
+    #
+    # SU HERMANA D61(2) YA NO EXISTE: era la línea por época con la amplitud
+    # bruta y la bandera de degenerada, temporal desde §4.2.c.3.1, y se retiró
+    # en §4.3.b(4c-2) porque su condición se cumplió — el panel ya dibuja eso
+    # mismo, y la amplitud del mapa se ve en la celda. Quien busque una D61(2)
+    # en el código no la encontrará, y no es que falte: es que cumplió.
+    #
+    # Ésta, en cambio, SE QUEDA. Una celda fallida sigue sin ser distinguible
+    # en pantalla de una que aún no ha recibido nada —las dos acaban pintando
+    # algo plausible—, y hasta que el anillo de estado de §4.3.c las separe,
+    # esta línea es la única señal de que una celda se rompió.
     if fallidas:
         motivos = " | ".join(sorted({r.error or "sin mensaje"
                                      for r in fallidas}))
         print(f"[visual] época {paquete.epoca}: celdas fallidas "
               f"{[r.id for r in fallidas]} — {motivos}")
-
-    # ── INSTRUMENTACIÓN TEMPORAL DE §4.2.c.3.1 ─────────────────────────────
-    # SE RETIRA EN §4.3, cuando el Panel 1 dibuje esto mismo. Hoy es la ÚNICA
-    # forma de ver que el pipeline visual funciona de punta a punta, porque
-    # esta subtarea deliberadamente no pinta nada. Sin esta marca nadie la
-    # quitará. ───────────────────────────────────────────────────────────────
-    detalle = []
-    for r in paquete.resultados:
-        if r.cam is None:
-            detalle.append(f"[{r.id}]fallo")
-        else:
-            detalle.append(f"[{r.id}]{r.cam.cam_max_bruto:.2e}"
-                           f"{'*' if r.cam.degenerada else ' '}")
-    print(f"[visual] época {paquete.epoca} aplicada  ({len(detalle)} celdas, "
-          f"* = degenerada)  " + " ".join(detalle))
-    # ── FIN DE LA INSTRUMENTACIÓN TEMPORAL ─────────────────────────────────
 
 
 def cerrar():

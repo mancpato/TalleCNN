@@ -482,37 +482,6 @@ def sincronizar_celdas():
                                parent=TAG_DRAWLIST_ENJAMBRE)
         _seleccion_pintada = seleccionado
 
-        # ── INSTRUMENTACIÓN TEMPORAL DE §4.3.b(4b) ─────────────────────────
-        # UNA línea POR RECÁLCULO, nunca una por frame. SE RETIRA EN
-        # §4.3.b(4c), junto con la instrumentación de consola de D61(2).
-        #
-        # Existe por un motivo concreto: los lados anotados en config.py —138,
-        # 138, 121 y 89— se calcularon con el ancho del PANEL COMPLETO y están
-        # declarados como ESTIMACIÓN SUPERIOR. Esta línea da el número REAL y
-        # permite corregir MARGEN_INTERIOR_PANEL con un dato en vez de con una
-        # suposición. ────────────────────────────────────────────────────────
-        rect = dpg.get_item_rect_size(config.TAG_PANEL1)
-        # ⚠️ `ancho_util` NO verifica nada: es `panel − MARGEN_INTERIOR_PANEL`
-        # impresa, o sea nuestra propia suposición con otro formato.
-        # `rect_dl` SÍ es una medición INDEPENDIENTE — el ancho que Dear PyGui
-        # le concedió de verdad a la lista de dibujo—, y su comparación con
-        # `ancho_util` es lo que dice si el 18 es correcto, corto o largo.
-        #
-        # Importa porque con seis celdas por defecto la rejilla ocupa 748 de
-        # 750, y con ocho en ventana mínima 640 de 642: un píxel a cada lado no
-        # es protección. Si el interior real fuese dos píxeles menor, la última
-        # celda se recortaría EN SILENCIO — Panel 1 va con no_scrollbar, así
-        # que no habría ni error ni barra.
-        rect_dl = dpg.get_item_rect_size(TAG_DRAWLIST_ENJAMBRE)
-        ultima = _rejilla_actual.celdas[-1]
-        print(f"[rejilla] Panel 1 {rect[0]:.0f}×{rect[1]:.0f}  →  "
-              f"ancho_util={ancho_util} (supuesto)  "
-              f"drawlist={rect_dl[0]:.0f}×{rect_dl[1]:.0f} (medido)  "
-              f"franja={alto_franja}  celdas={n}  "
-              f"lado={_rejilla_actual.lado}  "
-              f"última=({ultima.x0},{ultima.y0},{ultima.x1},{ultima.y1})")
-        # ── FIN DE LA INSTRUMENTACIÓN TEMPORAL ─────────────────────────────
-
         _geometria_sucia = False
 
     if _rejilla_actual is None:

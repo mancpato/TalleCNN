@@ -85,16 +85,17 @@ ALTO_ROTULO_CELDA = 34     # px reservados bajo cada celda para §4.3.c
 # que deja ~172 para la franja del enjambre — 0.36 del alto de Panel 1.
 FRACCION_FRANJA_ENJAMBRE = 0.36
 
-# ⚠️ NO MEDIDO. El ancho que la rejilla puede usar NO es el ancho de Panel 1:
-# hay que descontar el relleno interior y el borde del child_window. Este 18 es
-# una SUPOSICIÓN —dos rellenos de 8 más dos bordes de 1—, no una medición.
+# ✅ VALIDADO EN LA PCU. El ancho que la rejilla puede usar NO es el ancho de
+# Panel 1: hay que descontar el relleno interior y el borde del child_window.
+# Este 18 nació como suposición —dos rellenos de 8 más dos bordes de 1— y
+# §4.3.b(4c) lo comprobó con una medición INDEPENDIENTE: el rectángulo real de
+# la lista de dibujo, que Dear PyGui concede y que no sale de esta resta, midió
+# **750×172** con Panel 1 en 768×479. 768 − 18 = 750. El descuento es exacto.
 #
-# ⚠️ Y LA INSTRUMENTACIÓN DE §4.3.b(4b) NO LO VERIFICA, aunque lo parezca: su
-# columna `ancho_util` es el resultado de esta misma resta, no una medición
-# independiente. Lo que esa línea sí dio es el rectángulo del PANEL —768×479 en
-# la PCU—, que es el otro término. Cómo comprobar el descuento de verdad, en
-# §4.3.b(4c): medir la lista de dibujo con get_item_rect_size, que sí es un
-# dato ajeno a esta resta. Si dice otra cosa, manda la medición.
+# La medición se hizo con una instrumentación temporal que ya se retiró, en
+# §4.3.b(4c-2): cumplió su función y desapareció con ella. Si algún día cambia
+# el tema de Dear PyGui —el relleno y el borde salen de ahí— este número deja
+# de ser cierto y hay que volver a medirlo, no ajustarlo a ojo.
 MARGEN_INTERIOR_PANEL = 18
 
 # El NOMBRE de la clave en visual.LUTS_DISPONIBLES, no la tabla: config.py no
@@ -118,23 +119,24 @@ LUT_CAM = "inferno"
 # y n=4, y el ancho corta en n=6 y n=8. LADO_CELDA_MAX se conserva como guarda
 # para una franja más alta, no porque hoy llegue a actuar.
 #
-# ⚠️ LO MEDIDO ES EL PANEL (768×479), NO SU INTERIOR. El descuento de
-# MARGEN_INTERIOR_PANEL SIGUE SIN VERIFICAR, y la instrumentación de §4.3.b(4b)
-# NO lo verifica: su columna `ancho_util` es esa misma resta impresa, así que
-# confirmarla con ella sería preguntarle a la suposición por sí misma.
+# ✅ ESOS CUATRO LADOS SON EL NÚMERO REAL con el viewport por defecto, no una
+# estimación: §4.3.b(4c) midió el rectángulo de la lista de dibujo en 750×172,
+# exactamente el ancho útil calculado, así que el descuento de
+# MARGEN_INTERIOR_PANEL es correcto y estos lados son los que se ven. Siguen
+# cambiando, eso sí, con el tamaño de la ventana.
 #
-# ⚠️ EL CASO APRETADO ES SEIS U OCHO CELDAS, y el margen que sobra es de UN
-# PÍXEL a cada lado — no cero, pero tampoco protección: por defecto n=6 ocupa
-# 748 de 750, y en ventana mínima (1100×720 → panel 660×427, útil 642) tanto
-# n=6 como n=8 ocupan 640 de 642. Si el interior real fuese aunque sea dos
-# píxeles menor que `panel − 18`, la última celda se recortaría EN SILENCIO,
-# porque Panel 1 se construye con `no_scrollbar=True`: no habría error ni
-# barra, la celda simplemente no estaría.
+# ⚠️ EL MARGEN ES ESTRECHO, y conviene no perderlo de vista: con SEIS celdas la
+# rejilla ocupa 748 de 750, y con OCHO, 744. En ventana mínima (1100×720 →
+# panel 660×427, útil 642) tanto n=6 como n=8 ocupan 640 de 642. Real, pero de
+# un píxel a cada lado.
 #
-# CÓMO COMPROBARLO, en §4.3.b(4c): medir el rectángulo real de la lista de
-# dibujo con get_item_rect_size y compararlo con `ancho_util` —que es un dato
-# independiente de la resta—, o poner el módulo Variantes por defecto, que da
-# ocho modelos, y mirar la esquina derecha con la ventana en su tamaño mínimo.
+# Esos dos recuentos son los que hay que mirar SI ALGUIEN CAMBIA
+# FRACCION_FRANJA_ENJAMBRE, el ancho del panel o el tema de Dear PyGui: si el
+# interior se estrechara aunque fuese dos píxeles, la última celda se
+# recortaría EN SILENCIO, porque Panel 1 se construye con `no_scrollbar=True`
+# — no habría error ni barra, la celda simplemente no estaría. La forma barata
+# de mirarlo es poner el módulo Variantes, que da ocho modelos, y observar la
+# esquina derecha con la ventana en su tamaño mínimo.
 #
 # HALLAZGO DE LA CORRIDA: con tres celdas el lado NO cambia al ensanchar la
 # ventana, solo se recentra. Manda el alto de la franja, no el ancho. Es decir
