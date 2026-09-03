@@ -80,14 +80,16 @@ cola_eventos = queue.Queue()
 # una. Un paquete de la época 3 aplicado con el caché de la 4 rotularía las
 # imágenes con la época equivocada — el rótulo mentiroso bajo la celda, que es
 # justo lo que D23 y §5.2 prohíben. Lo que salva al caché de un slot es
-# comparar la CLAVE COMPLETA (token, epoca) en procesar_paquetes: con esa
-# comparación el caché vuelve a ser correcto por construcción, y sigue sin
-# hacer falta ningún histórico.
+# comparar la CLAVE COMPLETA en procesar_paquetes —hoy una ClaveVisual de
+# tres campos (D75, D76)—: con esa comparación el caché vuelve a ser correcto
+# por construcción, y sigue sin hacer falta ningún histórico.
 _ultima_epoca_efectiva = {}
 
-# D54 — clave de la última petición publicada, (token_visual, epoca). None
-# antes de la primera. Es también la clave que un paquete tiene que traer para
-# ser aplicado (D57 + D63).
+# D54 — clave de la última petición publicada: una visualizador.ClaveVisual
+# de tres campos (token, época, modelo seleccionado — D75). None antes de la
+# primera. Es también la clave que un paquete tiene que TRAER de vuelta para
+# ser aplicado (D57 + D63), y desde D76 se compara tal cual llega, sin
+# reconstruirla.
 _ultima_clave_visual = None
 
 # D60(1) — I13 hecho código. D49 fija arranque ÚNICO del hilo visual por
@@ -652,19 +654,29 @@ def solicitar_visual():
         modelos=tuple(entradas),
     )
 
-    # El token se lee AQUÍ, en el último momento, y no al principio de la
-    # función: entre la lectura y el put() no hay nada que pueda invalidarlo,
+    # La clave se lee AQUÍ, en el último momento, y no al principio de la
+    # función: entre la lectura y el put() no hay nada que pueda invalidarla,
     # porque solicitar_visual corre entera en el hilo principal, que es el
-    # único que escribe el token.
-    visualizador.cola_peticiones.put((estados.app.token_visual, peticion))
+    # único que escribe sus tres campos.
+    #
+    # D76 — se publica la ClaveVisual ENTERA, con los mismos tres valores que
+    # sincronizar_peticion_visual guarda en _ultima_clave_visual. Ésa es la
+    # clave que volverá con el paquete y la que procesar_paquetes comparará.
+    visualizador.cola_peticiones.put((
+        visualizador.ClaveVisual(
+            token=estados.app.token_visual,
+            epoca=estados.app.epoca,
+            modelo_seleccionado=motor.modelo_seleccionado),
+        peticion))
 
 
 def sincronizar_peticion_visual():
     """D54 — CADENCIA. Una petición por CLAVE, no una por frame: la clave es
-    (token_visual, epoca) y solo se publica cuando cambia. El render loop llama
-    a esto 60 veces por segundo, pero una época dura segundos, así que sin la
-    clave se publicarían cientos de peticiones idénticas por época y el hilo
-    visual se pasaría la vida drenando y descartando.
+    (token_visual, epoca, modelo_seleccionado) —el tercer campo lo añade D75,
+    ver el comentario del cuerpo— y solo se publica cuando cambia. El render
+    loop llama a esto 60 veces por segundo, pero una época dura segundos, así
+    que sin la clave se publicarían cientos de peticiones idénticas por época y
+    el hilo visual se pasaría la vida drenando y descartando.
 
     La clave se actualiza SIEMPRE, aunque solicitar_visual aborte sin publicar
     por D52 (carrete sin imagen en el índice activo). Si solo se actualizara al
@@ -677,7 +689,27 @@ def sincronizar_peticion_visual():
     no detectaría esa invalidación."""
     global _ultima_clave_visual
 
-    clave = (estados.app.token_visual, estados.app.epoca)
+    # D75 — el TERCER campo es el modelo seleccionado, y no se puede inferir
+    # de los otros dos: un cambio de selección NO mueve el token ni la época,
+    # así que sin este campo no existe señal ninguna de que hay que pedir un
+    # paquete nuevo. En reposo —sin entrenar— la clave no cambiaría por ningún
+    # otro motivo, y los feature maps se quedarían para siempre en el modelo
+    # anterior mientras la celda marcada dice otra cosa: celda seleccionada y
+    # galería de otro modelo, incoherencia visible y permanente.
+    #
+    # Hasta §4.3.b(4c) nadie escribía modelo_seleccionado, así que el agujero
+    # no existía. Lo abre el clic de esta misma subtarea, y por eso se cierra
+    # aquí y no dos subtareas más tarde.
+    #
+    # ⚠️ ESTA CLAVE NO ES LA CLAVE TRIPLE DE D73, aunque se le parezca y
+    # comparta el token. Aquélla vive en ui.py y decide CUÁNDO SE REPINTA UNA
+    # CELDA —lleva la época del mapa de ESE modelo y el índice del carrete—;
+    # ésta decide QUÉ SE LE PIDE AL HILO VISUAL. Confundirlas lleva a añadirle
+    # campos a la que no era.
+    clave = visualizador.ClaveVisual(
+        token=estados.app.token_visual,
+        epoca=estados.app.epoca,
+        modelo_seleccionado=motor.modelo_seleccionado)
     if clave == _ultima_clave_visual:
         return
     _ultima_clave_visual = clave
@@ -709,14 +741,18 @@ def _vigilar_hilo_visual():
 
 
 def procesar_paquetes():
-    """D57 + D63 — drena cola_paquetes ENTERA y aplica UN SOLO paquete: aquel
-    cuya (token, paquete.epoca) sea igual a _ultima_clave_visual. Los demás se
-    cuentan (D62) y se tiran sin mirarlos.
+    """D57 + D63 + D76 — drena cola_paquetes ENTERA y aplica UN SOLO paquete:
+    aquel cuya ClaveVisual, la que VOLVIÓ con él, sea igual a
+    _ultima_clave_visual. Los demás se cuentan (D62) y se tiran sin mirarlos.
 
     Se compara la clave COMPLETA y no solo el token porque el token no cambia
     por época (D63): dos paquetes de épocas distintas comparten token, y
     aplicar el de la época 3 con el caché de épocas efectivas de la 4 pondría
     un rótulo mentiroso bajo la celda.
+
+    D76 — la clave llega con el paquete y NO se reconstruye aquí. Ver el
+    comentario del bucle: reconstruirla era lo que permitió que D75 rompiese
+    el canal en silencio.
 
     No hay inanición. El hilo visual drena y se queda con la ÚLTIMA petición
     (D46), así que el paquete de la clave vigente siempre acaba llegando; un
@@ -730,10 +766,24 @@ def procesar_paquetes():
     aplicable = None
     while True:
         try:
-            token, paquete = visualizador.cola_paquetes.get_nowait()
+            clave, paquete = visualizador.cola_paquetes.get_nowait()
         except queue.Empty:
             break
-        if (token, paquete.epoca) == _ultima_clave_visual:
+        # D76 — LA CLAVE YA NO SE CONSTRUYE EN DOS SITIOS. Aquí se compara la
+        # que VOLVIÓ con el paquete, tal cual, sin reconstruir nada.
+        #
+        # Antes había un sitio que publicaba la clave y otro que la rehacía al
+        # comparar, y eso rompió el canal entero en silencio: D75 añadió el
+        # modelo seleccionado al que publicaba y no al que rehacía, con lo que
+        # una tupla de dos se comparaba contra una de tres y NUNCA coincidían.
+        # Ningún paquete volvió a aplicarse, las celdas se quedaron negras
+        # porque grad_cam_recibido jamás pasó a True, y no saltó ninguna
+        # excepción: el único rastro era _paquetes_superados, que solo se
+        # imprime al cerrar la aplicación.
+        #
+        # Con la clave viajando como dato, un campo nuevo NO PUEDE
+        # desincronizar nada, porque ya no hay dos sitios que sincronizar.
+        if clave == _ultima_clave_visual:
             aplicable = paquete
         else:
             _paquetes_superados += 1

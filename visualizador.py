@@ -65,6 +65,33 @@ class EntradaModelo(NamedTuple):
     state_dict: dict         # referencia a modelo_dict["snapshots"][epoca]
 
 
+class ClaveVisual(NamedTuple):
+    """D76 — identifica QUÉ estado describe una petición, y viaja con ella de
+    ida y de vuelta por las dos colas.
+
+    Tipo con nombre y no tupla desnuda a propósito. Una tupla anónima que
+    cruza un hilo no documenta qué lleva ni en qué orden: quien añada un
+    cuarto campo dentro de seis meses necesita ver el contrato, no deducirlo
+    del sitio donde se desempaqueta. Y ese fue exactamente el fallo que D76
+    existe para no repetir — ver el comentario de app.procesar_paquetes.
+
+    Vive aquí y no en app.py porque LOS DOS LADOS tienen que verlo, y la
+    dirección de dependencia es app → visualizador, nunca al revés (D41).
+
+    EL HILO VISUAL LA TRANSPORTA SIN INTERPRETARLA. Es lo que D47(d) ya decía
+    del token cuando la clave era un entero suelto: el hilo la desempaqueta,
+    la reenvía con el paquete y, como mucho, la imprime en un aviso. No
+    compara sus campos, no los ordena y no decide nada con ellos. Quien decide
+    qué significa es el hilo principal, que es el único que conoce el
+    enjambre.
+    """
+    token: int               # vigencia visual (D50): se incrementa al
+                             # reiniciar o al regenerar el enjambre
+    epoca: int               # época del enjambre que describe la petición
+    modelo_seleccionado: int # D75: sin este campo, un cambio de selección no
+                             # mueve la clave y en reposo no se pediría nada
+
+
 class PeticionVisual(NamedTuple):
     """
     Descripción autocontenida de "el estado que hay que mostrar ahora" (D41).
@@ -264,8 +291,8 @@ def calcular_paquete(peticion: PeticionVisual) -> PaqueteVisual:
 # el DRENAJE del consumidor, no una capacidad máxima: por muchas peticiones
 # que se acumulen, el hilo se queda con la última y tira el resto en una sola
 # pasada.
-cola_peticiones = queue.Queue()   # (token: int, peticion: PeticionVisual)
-cola_paquetes = queue.Queue()     # (token: int, paquete: PaqueteVisual)
+cola_peticiones = queue.Queue()   # (ClaveVisual, PeticionVisual)
+cola_paquetes = queue.Queue()     # (ClaveVisual, PaqueteVisual)
 
 # Señal de parada. NO basta por sí sola: un hilo bloqueado en get() sin
 # timeout no despierta porque alguien ponga un Event, y ponerle timeout al
@@ -346,7 +373,7 @@ def _bucle_visual() -> None:
         if evento_parada_visual.is_set():
             return
 
-        token, peticion = item
+        clave, peticion = item
         try:
             paquete = calcular_paquete(peticion)
         except Exception as e:
@@ -357,11 +384,14 @@ def _bucle_visual() -> None:
             # cubre el fallo de UN MODELO dentro de calcular_paquete y deja su
             # celda vacía; lo de aquí es que falle la llamada entera —
             # petición mal ensamblada, o un fallo que D42 no atrapó.
-            print(f"[visual] hilo: petición token={token} descartada por "
+            # La clave ENTERA y no solo el token: un número suelto no dice
+            # qué petición se perdió. Con época y modelo seleccionado, el
+            # aviso identifica el estado concreto que se quedó sin pintar.
+            print(f"[visual] hilo: petición {clave} descartada por "
                   f"error en calcular_paquete — {e!r}")
             continue
 
-        cola_paquetes.put((token, paquete))
+        cola_paquetes.put((clave, paquete))
 
 
 def arrancar_hilo_visual() -> None:
