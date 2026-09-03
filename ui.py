@@ -269,8 +269,12 @@ _texturas_celda = {}            # {id_modelo: tag de su textura dinámica}
 _claves_pintadas = {}           # {id_modelo: clave triple de D73 ya pintada}
 _geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
 
+_seleccion_pintada = None       # modelo_seleccionado con el que se dibujaron
+                                # los bordes; None = todavía ninguno
+
 TAG_DRAWLIST_ENJAMBRE = "drawlist_enjambre"
 TAG_REGISTRO_CELDAS = "registro_texturas_celdas"
+TAG_HANDLERS_ENJAMBRE = "handlers_enjambre"
 
 
 def marcar_geometria_sucia():
@@ -289,6 +293,39 @@ def marcar_geometria_sucia():
     _geometria_sucia = True
 
 
+def _cb_clic_enjambre(sender, app_data, user_data):
+    """Clic sobre la lista de dibujo del enjambre: traduce el punto a índice de
+    celda y selecciona ese modelo.
+
+    ESTE ES EL CONSUMIDOR de `visual.celda_en_punto`, escrita y verificada en
+    el primer commit de §4.3.b y sin usar hasta ahora. Y es lo que hace
+    VERDADERA la afirmación de D71: el dibujo y el clic leen LOS MISMOS
+    rectángulos, los que devolvió `calcular_rejilla` y que viven en
+    `_rejilla_actual`. Aquí NO se recalcula geometría — recalcularla sería
+    crear una segunda fuente que puede discrepar de la primera sin que nadie
+    lo note, que es justo el modo de fallo que D71 elimina.
+
+    Un clic que no cae en ninguna celda —el hueco entre dos, la banda del
+    rótulo, o fuera de la fila— devuelve None y NO HACE NADA: ni selecciona ni
+    imprime. Avisar de un clic en el vacío convertiría el uso normal del panel
+    en ruido de consola.
+    """
+    if _rejilla_actual is None:
+        return
+
+    x, y = dpg.get_drawing_mouse_pos()
+    indice = visual.celda_en_punto(_rejilla_actual, int(x), int(y))
+    if indice is None:
+        return
+
+    orq.seleccionar_modelo(orq.motor.modelos[indice]["id"])
+    # El borde grueso tiene que moverse YA, sin esperar a la época siguiente.
+    # Se reusa la marca de geometría sucia en vez de inventar un camino nuevo:
+    # el que existe ya redibuja los rectángulos, y redibujar tres u ocho es
+    # gratis frente a la alternativa de una segunda ruta que mantener.
+    marcar_geometria_sucia()
+
+
 def _destruir_rejilla():
     """Borra la lista de dibujo y las texturas de la rejilla anterior."""
     global _rejilla_actual
@@ -296,6 +333,8 @@ def _destruir_rejilla():
         dpg.delete_item(TAG_DRAWLIST_ENJAMBRE)
     if dpg.does_item_exist(TAG_REGISTRO_CELDAS):
         dpg.delete_item(TAG_REGISTRO_CELDAS)
+    if dpg.does_item_exist(TAG_HANDLERS_ENJAMBRE):
+        dpg.delete_item(TAG_HANDLERS_ENJAMBRE)
     _texturas_celda.clear()
     _claves_pintadas.clear()
     _rejilla_actual = None
@@ -342,6 +381,7 @@ def sincronizar_celdas():
     sincronizar_notificacion: esto puede correr antes de que los tags existan.
     """
     global _rejilla_actual, _firma_montada, _geometria_sucia
+    global _seleccion_pintada
 
     if not dpg.does_item_exist(config.TAG_PANEL1):
         return
@@ -370,9 +410,29 @@ def sincronizar_celdas():
 
         dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
                          parent=config.TAG_PANEL1)
+
+        # El clic va sobre la LISTA DE DIBUJO entera, no sobre cada celda: las
+        # celdas son primitivas de dibujo, no widgets, y no tienen manejadores
+        # propios. Es lo que D71 pedía de todas formas — una sola lista, y la
+        # geometría resuelta por celda_en_punto.
+        with dpg.item_handler_registry(tag=TAG_HANDLERS_ENJAMBRE):
+            dpg.add_item_clicked_handler(callback=_cb_clic_enjambre)
+        dpg.bind_item_handler_registry(TAG_DRAWLIST_ENJAMBRE,
+                                       TAG_HANDLERS_ENJAMBRE)
+
         _firma_montada = firma
         _geometria_sucia = True
         _claves_pintadas.clear()
+        _seleccion_pintada = None
+
+    # (2-bis) La selección cambió sin pasar por el clic. Ocurre al Reiniciar,
+    # que devuelve modelo_seleccionado a 0 (regenerar_enjambre): sin esto, el
+    # borde grueso se quedaría en la celda vieja hasta que otra cosa marcase la
+    # geometría sucia, y podría no ocurrir nunca en reposo. El clic ya marca
+    # por su cuenta; esto cubre a todos los demás escritores, presentes y
+    # futuros, sin que tengan que acordarse.
+    if orq.motor.modelo_seleccionado != _seleccion_pintada:
+        _geometria_sucia = True
 
     # (3) Geometría sucia: recalcular rectángulos y redibujar. Las texturas se
     # conservan; solo cambian los pmin/pmax de cada draw_image.
@@ -399,11 +459,28 @@ def sincronizar_celdas():
         dpg.configure_item(TAG_DRAWLIST_ENJAMBRE,
                            width=ancho_util, height=alto_franja)
         dpg.delete_item(TAG_DRAWLIST_ENJAMBRE, children_only=True)
+        seleccionado = orq.motor.modelo_seleccionado
         for celda in _rejilla_actual.celdas:
-            modelo_id = orq.motor.modelos[celda.indice]["id"]
+            modelo_dict = orq.motor.modelos[celda.indice]
+            modelo_id = modelo_dict["id"]
             dpg.draw_image(_texturas_celda[modelo_id],
                            (celda.x0, celda.y0), (celda.x1, celda.y1),
                            parent=TAG_DRAWLIST_ENJAMBRE)
+            # El color sale del DICCIONARIO DEL MODELO, no de una tabla local:
+            # _crear_modelo ya lo asigna desde la paleta de §11 del módulo, y
+            # duplicarlo aquí crearía dos fuentes que se desincronizan en
+            # cuanto una de las dos cambie. Va tal cual, sin conversión: las
+            # paletas de config.py ya son tuplas RGBA de enteros 0–255, que es
+            # exactamente lo que draw_rectangle espera.
+            #
+            # Grosores de §7.2: 3 px, y 5 si es el seleccionado. El borde rojo
+            # del divergente NO entra aquí — depende del estado del modelo, no
+            # de la selección, y va con el anillo de estado en §4.3.c.
+            grosor = 5 if modelo_id == seleccionado else 3
+            dpg.draw_rectangle((celda.x0, celda.y0), (celda.x1, celda.y1),
+                               color=modelo_dict["color"], thickness=grosor,
+                               parent=TAG_DRAWLIST_ENJAMBRE)
+        _seleccion_pintada = seleccionado
 
         # ── INSTRUMENTACIÓN TEMPORAL DE §4.3.b(4b) ─────────────────────────
         # UNA línea POR RECÁLCULO, nunca una por frame. SE RETIRA EN
@@ -415,10 +492,24 @@ def sincronizar_celdas():
         # permite corregir MARGEN_INTERIOR_PANEL con un dato en vez de con una
         # suposición. ────────────────────────────────────────────────────────
         rect = dpg.get_item_rect_size(config.TAG_PANEL1)
+        # ⚠️ `ancho_util` NO verifica nada: es `panel − MARGEN_INTERIOR_PANEL`
+        # impresa, o sea nuestra propia suposición con otro formato.
+        # `rect_dl` SÍ es una medición INDEPENDIENTE — el ancho que Dear PyGui
+        # le concedió de verdad a la lista de dibujo—, y su comparación con
+        # `ancho_util` es lo que dice si el 18 es correcto, corto o largo.
+        #
+        # Importa porque con seis celdas por defecto la rejilla ocupa 748 de
+        # 750, y con ocho en ventana mínima 640 de 642: un píxel a cada lado no
+        # es protección. Si el interior real fuese dos píxeles menor, la última
+        # celda se recortaría EN SILENCIO — Panel 1 va con no_scrollbar, así
+        # que no habría ni error ni barra.
+        rect_dl = dpg.get_item_rect_size(TAG_DRAWLIST_ENJAMBRE)
         ultima = _rejilla_actual.celdas[-1]
         print(f"[rejilla] Panel 1 {rect[0]:.0f}×{rect[1]:.0f}  →  "
-              f"ancho_util={ancho_util}  franja={alto_franja}  "
-              f"celdas={n}  lado={_rejilla_actual.lado}  "
+              f"ancho_util={ancho_util} (supuesto)  "
+              f"drawlist={rect_dl[0]:.0f}×{rect_dl[1]:.0f} (medido)  "
+              f"franja={alto_franja}  celdas={n}  "
+              f"lado={_rejilla_actual.lado}  "
               f"última=({ultima.x0},{ultima.y0},{ultima.x1},{ultima.y1})")
         # ── FIN DE LA INSTRUMENTACIÓN TEMPORAL ─────────────────────────────
 

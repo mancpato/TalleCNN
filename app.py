@@ -716,6 +716,35 @@ def sincronizar_peticion_visual():
     solicitar_visual()
 
 
+def seleccionar_modelo(idx: int):
+    """Fija el modelo seleccionado del enjambre. La llama ui.py cuando el
+    usuario hace clic en una celda, y es el PRIMER escritor real de
+    `motor.modelo_seleccionado` — hasta §4.3.b(4c) solo se inicializaba a 0.
+
+    La interfaz NO escribe el motor directamente. La frontera del proyecto es
+    ui.py → app.py → estados.py, y saltársela "por una línea" es exactamente
+    como se erosiona: la primera excepción no rompe nada, y la quinta ya hace
+    imposible saber quién movió qué.
+
+    Guarda con RuntimeError, no assert (los assert desaparecen con `python -O`,
+    misma razón que D36). Un índice fuera de rango seleccionaría un modelo que
+    no existe, y el fallo no aparecería aquí sino más tarde y lejos: en
+    `calcular_paquete`, que lanza si el seleccionado no está entre los ids de
+    la petición, o peor, en una galería vacía sin explicación.
+
+    Cambiar la selección mueve la clave de petición visual (D75), así que el
+    hilo visual recalcula el paquete con los feature maps del modelo nuevo.
+    """
+    n = len(motor.modelos) if motor.modelos else 0
+    if not isinstance(idx, int) or idx < 0 or idx >= n:
+        raise RuntimeError(
+            f"seleccionar_modelo: índice {idx!r} fuera del rango del enjambre "
+            f"vigente, que tiene {n} modelo(s) — válidos 0..{n - 1}. Un índice "
+            f"inventado no falla aquí: falla después y lejos, en "
+            f"calcular_paquete o en una galería vacía sin causa visible.")
+    motor.modelo_seleccionado = idx
+
+
 def _vigilar_hilo_visual():
     """D60(2) — VITALIDAD. Un hilo visual muerto no tiene ningún síntoma: la
     interfaz responde, el entrenamiento sigue y las celdas simplemente se
