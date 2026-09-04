@@ -325,6 +325,60 @@ anotar("V6 D74: la marca queda en True en la celda sana Y en la fallida",
        f"sana {antes_sana}→{despues_sana}, fallida {antes_rota}→{despues_rota}")
 
 
+# ── V7 EL TIPO QUE QUEDA EN grad_cam_actual ─────────────────────────────────
+print()
+print("V7 TIPO — qué queda REALMENTE en grad_cam_actual tras aplicar")
+print("  El paquete de V6 sigue aplicado; se le pregunta por el TIPO.")
+print()
+print("  ⚠️ EL NOMBRE DEL CAMPO MIENTE, Y POR ESO ESTO SE VERIFICA. En")
+print("  app._aplicar_paquete la línea es `modelo_dict['grad_cam_actual'] =")
+print("  r.cam`, y leída sola parece guardar el array. No lo hace: `r` es un")
+print("  visualizador.ResultadoModelo, cuyo campo `cam` está declarado")
+print("  Optional[gradcam.ResultadoGradCAM] y contiene el OBJETO ENTERO. El")
+print("  array vive un nivel más abajo, en r.cam.cam.")
+print()
+print("  Ninguna verificación afirmaba esto hasta ahora. Si alguien")
+print("  'arreglara' esa línea a r.cam.cam, V1–V6 seguirían pasando y el")
+print("  único que se quejaría sería ui.sincronizar_celdas EN TIEMPO DE")
+print("  RENDER, con la ventana abierta — el peor sitio del programa para")
+print("  enterarse.")
+
+sana = motor.modelos[0]["grad_cam_actual"]
+rota = motor.modelos[1]["grad_cam_actual"]
+
+# Se comprueba por ATRIBUTOS y no con isinstance a propósito: es exactamente
+# el contrato que ui.py exige (hasattr(resultado, "cam")) y el que
+# visual.texto_rotulo usa (clase_predicha, prob). Un isinstance pasaría con un
+# objeto que tuviera el tipo correcto y los campos vacíos, y fallaría con un
+# doble legítimo — dos veces la respuesta equivocada.
+tiene_cam = hasattr(sana, "cam")
+tiene_pred = hasattr(sana, "clase_predicha")
+tiene_prob = hasattr(sana, "prob")
+es_array = isinstance(sana, np.ndarray)
+rota_es_none = (rota is None)
+
+print()
+print(f"  celda SANA    → {type(sana).__name__}")
+print(f"      hasattr .cam={tiene_cam}  .clase_predicha={tiene_pred}  "
+      f".prob={tiene_prob}   ¿es ndarray? {es_array}")
+if tiene_cam:
+    print(f"      .cam es {type(sana.cam).__name__} de forma "
+          f"{getattr(sana.cam, 'shape', '?')}")
+print(f"  celda FALLIDA → {type(rota).__name__}   (esperado NoneType: cuando")
+print(f"      la celda falla NO hay objeto con cam=None, no hay objeto)")
+
+ok_v7 = (tiene_cam and tiene_pred and tiene_prob and not es_array
+         and rota_es_none)
+if not ok_v7:
+    print("      ← EL CAMPO NO GUARDA EL OBJETO. Si es un ndarray, alguien")
+    print("        cambió _aplicar_paquete a r.cam.cam y el rótulo de §4.3.c")
+    print("        se queda sin clase_predicha ni prob.")
+
+anotar("V7 tipo: la celda sana guarda el OBJETO (con .cam, .clase_predicha y "
+       ".prob) y no el array; la fallida guarda None", ok_v7,
+       f"sana={type(sana).__name__}, fallida={type(rota).__name__}")
+
+
 # ── Resumen ─────────────────────────────────────────────────────────────────
 print()
 print("=" * 78)

@@ -79,9 +79,16 @@ V8   La banda está DONDE DEBE, con valores absolutos: rot_x0 y rot_x1
      idénticos a x0 y x1, rot_y0 idéntico a y1, y rot_y1 - rot_y0 igual al
      alto de rótulo. Sobre los cuatro tamaños de enjambre reales (3, 4, 6 y 8
      modelos) y la geometría MEDIDA en la PCU, 750×172.
-V9   La banda NO SE SALE de la franja: rot_y1 <= alto_franja en el caso peor.
-     No es redundante con V8 aunque se deduzca de la aritmética — deducirla es
-     precisamente lo que hace que nadie la compruebe.
+V9   La banda NO SE SALE de la franja: rot_y1 <= alto_franja, y con la
+     HOLGURA EXACTA, en los cuatro tamaños. No es redundante con V8 aunque se
+     deduzca de la aritmética — deducirla es precisamente lo que hace que
+     nadie la compruebe.
+
+     ⚠️ Nació mirando solo n=8, por leer "caso peor" como el de más modelos.
+     En ALTURA el caso peor es el contrario: con n=3 y n=4 el lado lo corta el
+     alto de franja, el bloque celda+rótulo la llena entera y la holgura es
+     CERO. Mirar solo n=8, con sus 26 px de sobra, dejaba sin comprobar los
+     dos únicos casos donde no sobra nada.
 V10  El clic NO CAMBIÓ: la banda sigue dando None y la imagen sigue dando su
      índice. LAS DOS MITADES. Comprobar solo que la banda da None pasaría con
      una celda_en_punto que devolviera None siempre.
@@ -555,18 +562,48 @@ anotar("V8 banda: lados 138/138/118/86 y rot_* pegados al rectángulo de la "
 
 # ── V9 LA BANDA NO SE SALE ──────────────────────────────────────────────────
 print()
-print("V9 CONTENCIÓN — rot_y1 <= alto_franja en el caso peor (8 celdas)")
+print("V9 CONTENCIÓN — rot_y1 <= alto_franja en LOS CUATRO tamaños")
 print("  Se deduce de la aritmética de calcular_rejilla, y por eso mismo se")
 print("  comprueba: lo que se deduce no lo verifica nadie.")
+print()
+print("  ⚠️ EL CASO PEOR VERTICAL ES EL DE MENOS MODELOS, NO EL DE MÁS. Esta")
+print("  verificación nació mirando solo n=8 porque 'caso peor' se pensó en")
+print("  anchura, y en anchura el peor es el de ocho. En ALTURA es al revés:")
+print("  con pocas celdas el lado lo corta el alto de franja y el bloque")
+print("  celda+rótulo llena la franja ENTERA; con muchas lo corta el ancho y")
+print("  sobra alto. Mirar solo n=8 dejaba sin comprobar justo los dos casos")
+print("  donde la holgura es CERO.")
+print()
 
-r_v9 = rejilla_prod(ANCHO_PCU, ALTO_PCU, 8)
-desbordes = [c for c in r_v9.celdas if c.rot_y1 > ALTO_PCU]
-peor = max(c.rot_y1 for c in r_v9.celdas)
-print(f"  8 celdas, franja de alto {ALTO_PCU}: rot_y1 máximo = {peor}, "
-      f"holgura = {ALTO_PCU - peor} px")
-print(f"  celdas que se salen: {len(desbordes)}")
-anotar("V9 contención: ninguna de las 8 bandas se sale de la franja",
-       not desbordes, f"rot_y1 máx {peor} <= {ALTO_PCU}")
+# Holguras ESCRITAS A MANO, calculadas fuera de este código desde la fórmula:
+# alto_ocupado = lado + 34, y_origen = (172 - alto_ocupado) // 2, y
+# rot_y1 = y_origen + alto_ocupado.
+HOLGURAS_ESPERADAS = {3: 0, 4: 0, 6: 10, 8: 26}
+
+ok_v9 = True
+for n_v9 in (3, 4, 6, 8):
+    r_v9 = rejilla_prod(ANCHO_PCU, ALTO_PCU, n_v9)
+    desbordes = [c for c in r_v9.celdas if c.rot_y1 > ALTO_PCU]
+    peor = max(c.rot_y1 for c in r_v9.celdas)
+    holgura = ALTO_PCU - peor
+    holgura_ok = (holgura == HOLGURAS_ESPERADAS[n_v9])
+    ok_v9 &= (not desbordes) and holgura_ok
+    print(f"  n={n_v9}: lado={r_v9.lado:>3}  rot_y1 máximo={peor:>3}  "
+          f"holgura={holgura:>3} px"
+          f"{'' if holgura_ok else '   ← ESPERADA ' + str(HOLGURAS_ESPERADAS[n_v9])}"
+          f"   celdas que se salen: {len(desbordes)}")
+
+print()
+print("  LA HOLGURA CERO DE n=3 Y n=4 NO ES UN FALLO: la banda termina EXACTO")
+print("  en el borde de la franja. Queda fijada por escrito porque es el")
+print("  margen que se comería cualquier cambio del reparto vertical —")
+print("  FRACCION_FRANJA_ENJAMBRE, ALTO_ROTULO_CELDA o el alto de Panel 1 —,")
+print("  y un píxel de más ahí recorta la banda EN SILENCIO: Panel 1 va con")
+print("  no_scrollbar=True y no habría ni error ni barra.")
+
+anotar("V9 contención: ninguna banda se sale, y las cuatro holguras son "
+       "0/0/10/26", ok_v9,
+       f"holguras {[ALTO_PCU - max(c.rot_y1 for c in rejilla_prod(ANCHO_PCU, ALTO_PCU, n).celdas) for n in (3, 4, 6, 8)]}")
 
 
 # ── V10 EL CLIC NO CAMBIÓ ───────────────────────────────────────────────────
