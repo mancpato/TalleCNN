@@ -69,8 +69,68 @@ verificación cubre.
 La tabla de qué devuelve cada centro en cada caso y bajo cada mutante es lo
 que justifica que los tres casos de V6 estén aquí y que ninguno sobre; por eso
 los índices obtenidos se imprimen SIEMPRE, no solo cuando fallan.
+
+LA BANDA DEL RÓTULO — V8, V9 y V10 (§4.3.c, B2)
+===============================================
+Añadidas al añadir los cuatro campos rot_* a CeldaRejilla. Verifican tres
+cosas distintas, y las tres hacen falta:
+
+V8   La banda está DONDE DEBE, con valores absolutos: rot_x0 y rot_x1
+     idénticos a x0 y x1, rot_y0 idéntico a y1, y rot_y1 - rot_y0 igual al
+     alto de rótulo. Sobre los cuatro tamaños de enjambre reales (3, 4, 6 y 8
+     modelos) y la geometría MEDIDA en la PCU, 750×172.
+V9   La banda NO SE SALE de la franja: rot_y1 <= alto_franja en el caso peor.
+     No es redundante con V8 aunque se deduzca de la aritmética — deducirla es
+     precisamente lo que hace que nadie la compruebe.
+V10  El clic NO CAMBIÓ: la banda sigue dando None y la imagen sigue dando su
+     índice. LAS DOS MITADES. Comprobar solo que la banda da None pasaría con
+     una celda_en_punto que devolviera None siempre.
+
+⚠️ V8, V9 y V10 USAN LAS CONSTANTES DE PRODUCCIÓN, y V1–V7 no. La cabecera de
+abajo declara los valores de prueba como autocontenidos a propósito, para que
+el arnés no cambie de significado cuando config.py cambie, y esa decisión se
+respeta: V1–V7 siguen corriendo contra ellos. Las tres nuevas leen config
+porque lo que verifican son los lados REALES del aula —138, 138, 118 y 86—, y
+esos números solo significan algo si salen de las constantes que gobiernan la
+pantalla. Para que la diferencia no se vuelva una trampa, V8 imprime las dos
+ternas y dice si coinciden: hoy coinciden, y el día que dejen de hacerlo se
+verá ahí en vez de descubrirse porque V3 y V8 discrepen sin explicación.
+
+LOS DOS CONTROLES NEGATIVOS DE LA BANDA
+=======================================
+(4) MUTANTE DE `calcular_rejilla`: rot_y0 = y0 en vez de y1, o sea la banda
+    solapando la imagen en vez de ir debajo. Caen V8 y V10; V9 no.
+
+    V8 cae por lo suyo: la comparación de rot_y0 contra y1.
+
+    V10 CAE TAMBIÉN, y la primera redacción de esta nota predijo que no. El
+    razonamiento era que celda_en_punto no mira los campos rot_*, lo cual es
+    cierto — pero V10 SÍ los mira para decidir DÓNDE PINCHAR: su punto de la
+    banda es el centro de (rot_y0, rot_y1). Con la banda solapando la imagen
+    ese punto cae DENTRO de la imagen, y celda_en_punto devuelve el índice:
+    la respuesta correcta a una pregunta equivocada. V10 no verifica el clic
+    con independencia de la geometría, hereda de ella sus puntos de prueba —
+    lo mismo que le pasa a V6 con el mutante (1), y por el mismo motivo.
+
+    Queda anotado y NO corregido: derivar los puntos de los campos es lo que
+    hace que V10 siga valiendo cuando la geometría cambie de tamaño, y el
+    precio de esa robustez es que un fallo de geometría la arrastre. Lo que no
+    puede pasar es que el precio no esté escrito, porque entonces el día que
+    V10 caiga se buscará el fallo en celda_en_punto, que estará intacta.
+
+    V9 NO cae: rot_y1 no se toca, y la banda sigue cabiendo en la franja
+    aunque empiece donde no debe. Es la que separa "la banda está mal puesta"
+    de "la banda se sale de la franja".
+
+(5) MUTANTE DE `celda_en_punto`: aceptar hasta rot_y1 en vez de hasta y1, es
+    decir tragarse la banda del rótulo. Debe caer V10, por el punto de la
+    banda que deja de dar None, y de paso V6, que ya comprobaba lo mismo desde
+    §4.3.b. Que caigan las DOS no es acoplamiento: es que las dos verifican esa
+    conducta, V6 desde antes de que la banda tuviera coordenadas y V10 ahora
+    con ellas. V8 y V9 no caen, porque calcular_rejilla no se ha tocado.
 """
 
+import config
 import visual
 
 
@@ -94,6 +154,21 @@ def anotar(clave, ok, detalle=""):
 def rejilla(ancho, alto, n):
     """Atajo: siempre con los mismos valores de prueba."""
     return visual.calcular_rejilla(ancho, alto, n, SEP, LADO_MAX, ALTO_ROTULO)
+
+
+# Geometría MEDIDA en la PCU en §4.3.b(4c) — el rectángulo real que Dear PyGui
+# concedió a la lista de dibujo con Panel 1 en 768×479, no una estimación.
+ANCHO_PCU = 750
+ALTO_PCU = 172
+
+
+def rejilla_prod(ancho, alto, n):
+    """Atajo de V8–V10: con las constantes de PRODUCCIÓN, no las de prueba.
+    Ver la nota de la cabecera sobre por qué estas tres verificaciones leen
+    config y las siete primeras no."""
+    return visual.calcular_rejilla(ancho, alto, n, config.SEPARACION_CELDA,
+                                   config.LADO_CELDA_MAX,
+                                   config.ALTO_ROTULO_CELDA)
 
 
 print("=" * 78)
@@ -423,6 +498,107 @@ print(f"  ancho_util=10, n=8 → {det_g2}")
 
 anotar("V7 guardas: las dos lanzan RuntimeError, ninguna otra excepción",
        ok_g1 and ok_g2)
+
+
+# ── V8 BANDA DEL RÓTULO ─────────────────────────────────────────────────────
+print()
+print("V8 BANDA — rot_* contra el rectángulo de la imagen, valores ABSOLUTOS")
+print("  Con las CONSTANTES DE PRODUCCIÓN y la geometría medida en la PCU:")
+print(f"  ancho_util = {ANCHO_PCU}   alto_franja = {ALTO_PCU}")
+print(f"  producción: separacion={config.SEPARACION_CELDA} "
+      f"lado_max={config.LADO_CELDA_MAX} "
+      f"alto_rotulo={config.ALTO_ROTULO_CELDA}")
+print(f"  prueba    : separacion={SEP} lado_max={LADO_MAX} "
+      f"alto_rotulo={ALTO_ROTULO}")
+coinciden_ctes = (config.SEPARACION_CELDA == SEP
+                  and config.LADO_CELDA_MAX == LADO_MAX
+                  and config.ALTO_ROTULO_CELDA == ALTO_ROTULO)
+print(f"  ¿coinciden hoy? {coinciden_ctes}   (si dejan de coincidir, V1–V7 y")
+print("  V8–V10 están midiendo geometrías distintas y hay que decidirlo)")
+print()
+
+# Escritos a mano FUERA de este código, desde la fórmula: alto_disponible es
+# 172 - 34 = 138, y el término de ancho es (750 - (n-1)*8) // n.
+LADOS_ESPERADOS = {3: 138, 4: 138, 6: 118, 8: 86}
+
+ok_v8 = True
+for n_v8 in (3, 4, 6, 8):
+    r = rejilla_prod(ANCHO_PCU, ALTO_PCU, n_v8)
+    lado_ok = (r.lado == LADOS_ESPERADOS[n_v8])
+    ok_v8 &= lado_ok
+    print(f"  n={n_v8}: lado = {r.lado}"
+          f"{'' if lado_ok else '   ← ESPERADO ' + str(LADOS_ESPERADOS[n_v8])}")
+
+    for c in r.celdas:
+        x0_ok = (c.rot_x0 == c.x0)
+        x1_ok = (c.rot_x1 == c.x1)
+        y0_ok = (c.rot_y0 == c.y1)
+        alto_ok = (c.rot_y1 - c.rot_y0 == config.ALTO_ROTULO_CELDA)
+        enteros_ok = all(isinstance(v, int) for v in
+                         (c.rot_x0, c.rot_y0, c.rot_x1, c.rot_y1))
+        celda_ok = x0_ok and x1_ok and y0_ok and alto_ok and enteros_ok
+        ok_v8 &= celda_ok
+        if not celda_ok or c.indice == 0:
+            print(f"      celda {c.indice}: imagen "
+                  f"({c.x0},{c.y0})-({c.x1},{c.y1})  banda "
+                  f"({c.rot_x0},{c.rot_y0})-({c.rot_x1},{c.rot_y1})  "
+                  f"alto banda = {c.rot_y1 - c.rot_y0}"
+                  f"{'' if celda_ok else '   ← NO CUADRA'}")
+        if not celda_ok:
+            print(f"          rot_x0==x0:{x0_ok}  rot_x1==x1:{x1_ok}  "
+                  f"rot_y0==y1:{y0_ok}  alto=={config.ALTO_ROTULO_CELDA}:"
+                  f"{alto_ok}  todos int:{enteros_ok}")
+
+anotar("V8 banda: lados 138/138/118/86 y rot_* pegados al rectángulo de la "
+       "imagen en las cuatro rejillas", ok_v8)
+
+
+# ── V9 LA BANDA NO SE SALE ──────────────────────────────────────────────────
+print()
+print("V9 CONTENCIÓN — rot_y1 <= alto_franja en el caso peor (8 celdas)")
+print("  Se deduce de la aritmética de calcular_rejilla, y por eso mismo se")
+print("  comprueba: lo que se deduce no lo verifica nadie.")
+
+r_v9 = rejilla_prod(ANCHO_PCU, ALTO_PCU, 8)
+desbordes = [c for c in r_v9.celdas if c.rot_y1 > ALTO_PCU]
+peor = max(c.rot_y1 for c in r_v9.celdas)
+print(f"  8 celdas, franja de alto {ALTO_PCU}: rot_y1 máximo = {peor}, "
+      f"holgura = {ALTO_PCU - peor} px")
+print(f"  celdas que se salen: {len(desbordes)}")
+anotar("V9 contención: ninguna de las 8 bandas se sale de la franja",
+       not desbordes, f"rot_y1 máx {peor} <= {ALTO_PCU}")
+
+
+# ── V10 EL CLIC NO CAMBIÓ ───────────────────────────────────────────────────
+print()
+print("V10 CLIC INTACTO — la banda sigue dando None, la imagen sigue dando su")
+print("  índice. LAS DOS MITADES: solo la primera pasaría con una")
+print("  celda_en_punto que devolviera None siempre.")
+
+ok_v10 = True
+for n_v10 in (3, 4, 6, 8):
+    r = rejilla_prod(ANCHO_PCU, ALTO_PCU, n_v10)
+    en_banda, en_imagen = [], []
+    for c in r.celdas:
+        # Centro de la banda de ESA celda, leído de sus propios campos rot_*.
+        bx = (c.rot_x0 + c.rot_x1) // 2
+        by = (c.rot_y0 + c.rot_y1) // 2
+        en_banda.append(visual.celda_en_punto(r, bx, by))
+        # Centro de su imagen.
+        ix = (c.x0 + c.x1) // 2
+        iy = (c.y0 + c.y1) // 2
+        en_imagen.append(visual.celda_en_punto(r, ix, iy))
+
+    banda_ok = all(v is None for v in en_banda)
+    imagen_ok = (en_imagen == [c.indice for c in r.celdas])
+    ok_v10 &= banda_ok and imagen_ok
+    print(f"  n={n_v10}: banda  → {en_banda}"
+          f"{'' if banda_ok else '   ← todos deberían ser None'}")
+    print(f"        imagen → {en_imagen}"
+          f"{'' if imagen_ok else '   ← esperado ' + str([c.indice for c in r.celdas])}")
+
+anotar("V10 clic: la banda da None y la imagen da su índice, en las cuatro "
+       "rejillas", ok_v10)
 
 
 # ── Resumen ─────────────────────────────────────────────────────────────────

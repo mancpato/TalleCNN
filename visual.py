@@ -228,12 +228,31 @@ def rgba_celda(fondo: np.ndarray, cam, lut: np.ndarray, alfa_max: float,
 class CeldaRejilla(NamedTuple):
     """Rectángulo de UNA celda del enjambre, en píxeles y relativo al origen
     de la franja. `indice` es la posición del modelo en el enjambre y coincide
-    con la posición de esta tupla dentro de RejillaCeldas.celdas."""
+    con la posición de esta tupla dentro de RejillaCeldas.celdas.
+
+    DOS rectángulos, no uno: el de la IMAGEN (x0, y0, x1, y1) y el de la BANDA
+    DEL RÓTULO (rot_x0, rot_y0, rot_x1, rot_y1), justo debajo. Los dos en las
+    mismas coordenadas y resueltos por la misma función, que es lo que importa
+    — ver calcular_rejilla.
+
+    La banda comparte los dos bordes verticales con la imagen (rot_x0 es x0 y
+    rot_x1 es x1) y empieza donde la imagen acaba (rot_y0 es y1). Se guardan
+    igualmente, en vez de dejar que quien dibuje los deduzca: un campo que hay
+    que deducir es un campo que alguien deducirá mal.
+
+    El ALTO de la banda no es un campo de nadie: es rot_y1 - rot_y0, y
+    guardarlo sería una tercera copia del mismo dato — la primera está en
+    config.ALTO_ROTULO_CELDA y la segunda en este par de coordenadas.
+    """
     indice: int
     x0: int
     y0: int
     x1: int
     y1: int
+    rot_x0: int
+    rot_y0: int
+    rot_x1: int
+    rot_y1: int
 
 
 class RejillaCeldas(NamedTuple):
@@ -292,6 +311,20 @@ def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
     más alta que ninguna que Panel 1 vaya a tener, porque es el único modo de
     que ese término llegue a mandar y la verificación signifique algo.
 
+    LA BANDA DEL RÓTULO SE RESUELVE AQUÍ, y no donde se dibuje. Es la misma
+    razón que D71 dio para el clic, aplicada a lo que se pinta: derivar el
+    rectángulo del rótulo en el punto de dibujo crearía una SEGUNDA fuente de
+    geometría, y dos fuentes que calculan lo mismo por su cuenta discrepan sin
+    que nadie lo note, porque cada una es consistente consigo misma. Una sola
+    función resuelve rectángulos; los demás los leen.
+
+    Que la banda quepa no es una comprobación aparte, es aritmética: el alto
+    ocupado ya la incluye (`lado + alto_rotulo`) y el origen vertical centra
+    ESE bloque, así que rot_y1 vale y_origen + alto_ocupado y no puede pasarse
+    de alto_franja mientras y_origen no sea negativo — y no lo es, porque si
+    el bloque no cupiera el lado habría salido < 1 y la guarda habría lanzado
+    antes de llegar aquí.
+
     Las celdas se devuelven en orden de índice creciente, de izquierda a
     derecha, y el índice ES la posición en la tupla — de eso depende
     `celda_en_punto` y depende D71.
@@ -335,8 +368,16 @@ def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
     for i in range(n_celdas):
         x0 = x_origen + i * (lado + separacion)
         y0 = y_origen
+        # y1 con nombre y no repetido en dos expresiones: rot_y0 ES y1, y
+        # escribirlo así lo deja dicho en el código. Con `y0 + lado` copiado
+        # dos veces serían dos fórmulas que HOY dan lo mismo, que es
+        # exactamente la forma en que una se queda atrás cuando la otra cambia.
+        y1 = y0 + lado
         celdas.append(CeldaRejilla(indice=i, x0=x0, y0=y0,
-                                   x1=x0 + lado, y1=y0 + lado))
+                                   x1=x0 + lado, y1=y1,
+                                   rot_x0=x0, rot_y0=y1,
+                                   rot_x1=x0 + lado,
+                                   rot_y1=y1 + alto_rotulo))
 
     return RejillaCeldas(lado=lado, separacion=separacion,
                          celdas=tuple(celdas))
@@ -360,6 +401,14 @@ def celda_en_punto(rejilla: RejillaCeldas, x: int, y: int) -> int | None:
     cerrados la columna x1 pertenecería a la vez a una celda y —cuando la
     separación fuese 0— a la siguiente, y la primera que ganase dependería del
     orden del recorrido.
+
+    ⚠️ LOS CAMPOS rot_* NO ENTRAN AQUÍ, Y ES DELIBERADO. Existen para DIBUJAR
+    el rótulo, no para acertar clics: esta función compara contra el
+    rectángulo de la IMAGEN y solo contra él, así que la banda sigue dando
+    None igual que antes de que esos campos existieran. Ampliar la aceptación
+    hasta rot_y1 haría que un clic bajo la celda la seleccionase — un cambio
+    de conducta de la selección, que ya funciona, disfrazado de consecuencia
+    técnica de añadir cuatro enteros.
     """
     for celda in rejilla.celdas:
         if celda.x0 <= x < celda.x1 and celda.y0 <= y < celda.y1:
