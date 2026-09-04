@@ -33,53 +33,58 @@ distinta**, y confundirlos produce auditorías con falsos positivos:
 ## Estado actual
 
 Milestones 1, 2 y 3 cerrados. De la Etapa 4 están **cerradas por completo
-§4.0 (orquestación), §4.1 (Grad-CAM), §4.2 (hilo asíncrono de visualización)
-y §4.3.a (la primera celda pintada, D64–D67)**.
+§4.0 (orquestación), §4.1 (Grad-CAM), §4.2 (hilo asíncrono de visualización),
+§4.3.a (la primera celda pintada, D64–D67) y §4.3.b (la rejilla del enjambre,
+D68–D76)**.
 
-**§4.3.b está EN CURSO.** Sus piezas **puras** están escritas, verificadas y
-comprometidas en cuatro commits —`1a4fb34` la geometría de la rejilla,
-`d236c49` el fondo de la celda, `f5f7f49` la retirada del andamio de §4.3.a,
-`4673fee` las constantes y el contenido de la celda—, con **27 verificaciones
-en cuatro arneses de consola**. **Pero los píxeles todavía no existen: Panel 1
-está VACÍO**, y eso es la conducta correcta hasta que llegue el cableado.
+**Panel 1 pinta el enjambre**: una celda por modelo, el fondo del carrete, el
+Grad-CAM encima, el borde del color del modelo (§11) y la selección por clic.
+§4.3.b se cerró en **nueve commits, de `1a4fb34` a `b429ca4`**, con **37
+verificaciones en seis arneses** de consola más la corrida con pantalla.
 
-Falta **§4.3.b(4b)**, el cableado a Dear PyGui —medir el interior del
-`child_window`, añadir el campo booleano que D74 necesita, montar las texturas
-dinámicas y refrescarlas—, y **§4.3.b(4c)**, los colores de §11, el clic y la
-retirada de la instrumentación de consola.
-
-> La consola imprime una línea por paquete con `cam_max_bruto` y
-> `degenerada`. Es **instrumentación temporal**, marcada como tal en `app.py`.
-> **No se retiró junto con el andamio, y fue a propósito**: con Panel 1 vacío
-> es la ÚNICA evidencia de que el canal visual sigue vivo. Se retira en
-> §4.3.b(4c), cuando la rejilla pinte lo mismo. El aviso de celdas fallidas,
-> en cambio, es permanente y se queda.
+**Lo siguiente es §4.3.c**: los adornos por celda —predicción, rótulo de época,
+anillo de estado y aviso de normalización—, donde se aplica **D67**. Está
+**parcialmente bloqueada** por dos deudas: **I17**, que hace que la raya larga
+salga como `?` justo en los rótulos que esta subtarea necesita, y la **ausencia
+de nombres de clase por dataset**, sin los cuales la predicción solo puede
+rotularse con un índice.
 
 Dónde está cada cosa, para no duplicarla aquí:
 
-- **Decisiones vigentes: D16–D74**, en `PROGRESO.md`. No son material a
+- **Decisiones vigentes: D16–D76**, en `PROGRESO.md`. No son material a
   decidir, son restricciones de partida — leerlas antes de proponer diseño.
-  Las de §4.3.b son **D68–D74**, y la que más condiciona el cableado es
-  **D74**: necesita un campo booleano por modelo que **todavía no existe**,
-  porque la época del mapa no distingue "aún no ha llegado nada" de "celda
-  fallida" —su valor inicial es 0—.
+  Las de §4.3.b son **D68–D76**. **D75 y D76 cruzan una frontera**: §4.3
+  declaraba no tocar el canal visual y lo tocó, como **excepción declarada y
+  autorizada**, no como precedente. Cualquier otro cambio del canal vuelve a
+  necesitar decisión propia.
+- **⚠️ EL PROYECTO TIENE DOS CLAVES DE TRES CAMPOS Y NO SON LA MISMA.**
+  `visualizador.ClaveVisual` —token, época del **ENJAMBRE**, modelo
+  seleccionado— decide **qué se le pide al hilo visual**; es la que D75 amplió
+  y D76 hizo viajar por las colas. La clave de repintado de
+  `ui.sincronizar_celdas` —token, época del **MAPA DE ESE MODELO**, índice del
+  carrete— decide **cuándo se repinta una celda**; es D73 y ni D75 ni D76 la
+  tocaron. Coinciden **solo en el token**, y que ambas tengan tres campos es
+  coincidencia. La tabla comparativa está en `TalleCNNspec.md` §7.2.
 - **Mecanismo del canal visual**: `TalleCNNspec.md` §13.5 (ciclo completo de
   una petición, del disparo a la aplicación) y §13.6 (cierre ordenado de los
-  dos hilos). **§4.3 no lo cambia**: lee `grad_cam_actual`, `grad_cam_epoca`,
-  `feature_maps` y `feature_maps_epoca`, y los dibuja.
-- **Desglose de §4.3.b y las deudas VIVAS**: `TalleCNN_Plan.md`, §4.3, bloque
-  "Deudas VIVAS al entrar en §4.3.b(4b)" — están todas en un solo sitio.
+  dos hilos).
+- **Deudas VIVAS al entrar en §4.3.c**: `TalleCNN_Plan.md`, §4.3, bloque
+  "Deudas VIVAS al entrar en §4.3.c" — están todas en un solo sitio, y el
+  bloque siguiente lista las que §4.3.b cerró, con su commit.
+- **Incidencias abiertas: I12, I13, I17, I18, I19 e I21**, en `PROGRESO.md`.
+  **I21 es nueva de §4.3.b** y se registró **aparte de I12 a propósito**: I12
+  es que el hilo tarde más del plazo, I21 es que entonces no haya reintento.
 - **Cómo se escribe un arnés en este proyecto**: `PROGRESO.md`, sección
-  **APRENDIZAJES SOBRE VERIFICACIÓN Y CONTROLES NEGATIVOS**. Cuatro reglas
-  transversales, no específicas de una subtarea. Leerlas antes de escribir el
-  arnés de §4.3.c o el de §4.4.
+  **APRENDIZAJES SOBRE VERIFICACIÓN Y CONTROLES NEGATIVOS**, hoy **A1–A7**.
+  Siete reglas transversales, no específicas de una subtarea. **A5, A6 y A7
+  salieron de I20** y son las que más ahorran tiempo antes de tocar el canal
+  visual. Leerlas antes de escribir el arnés de §4.3.c o el de §4.4.
 - **Riesgos pedagógicos RP01–RP05**, en `PROGRESO.md`: configuraciones que
   corren limpio pero pueden enseñar algo falso — género distinto del de la
-  deuda técnica de `NOTAS DIFERIDAS`. **RP05 quedó CERRADA** con la retirada
-  del andamio. **RP04 sigue abierta y es la que más afecta a §4.3**: lo que
-  delata a una red sin entrenar es `cam_max_bruto`, no la bandera
-  `degenerada`, que no se dispara ni en la época 0. Su respuesta es **D67**,
-  que se aplica en §4.3.c.
+  deuda técnica de `NOTAS DIFERIDAS`. **RP05 quedó CERRADA. RP04 sigue abierta
+  y es la que más afecta a §4.3.c**: lo que delata a una red sin entrenar es
+  `cam_max_bruto`, no la bandera `degenerada`, que no se dispara ni en la
+  época 0. Su respuesta es **D67**, que se aplica en §4.3.c.
 
 Directorio de experimentos desechables: `experimentos/`
 
@@ -98,8 +103,8 @@ TalleCNN/
     │                           entrenamiento. Ensambla y publica la petición
     │                           visual, aplica el paquete que vuelve a los
     │                           dicts de modelo, y cierra los dos hilos.
-    │                           §4.3.b(4b) le añadirá el campo booleano
-    │                           por modelo que D74 necesita.
+    │                           Expone a la rejilla `fondo_carrete`,
+    │                           `firma_enjambre` y `seleccionar_modelo`.
     ├── ui.py                 ← construcción de la interfaz Dear PyGui
     ├── main.py               ← punto de entrada, render loop
     ├── datos.py              ← descarga/caché de datasets, DataLoaders, carrete

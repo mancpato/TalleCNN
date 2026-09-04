@@ -503,10 +503,33 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > (desincronizaba el enjambre: el modelo 0 quedaba una época por delante toda
 > la sesión).
 >
-> **Entre `f5f7f49` y el cableado de §4.3.b(4b), Panel 1 está VACÍO**, y esa es
-> la conducta correcta durante ese tramo. La única evidencia de que el canal
-> visual sigue vivo es la instrumentación de consola de D61(2), que **por eso
-> no se retiró** junto con el andamio.
+> **Entre `f5f7f49` y `dbe4e48`, Panel 1 estuvo VACÍO**, y ésa fue la conducta
+> correcta durante ese tramo. La única evidencia de que el canal visual seguía
+> vivo era la instrumentación de consola de D61(2), que **por eso no se retiró**
+> junto con el andamio.
+>
+> ⚠️ **Ese tramo TERMINÓ.** `dbe4e48` puso la rejilla en pantalla y `b429ca4`
+> retiró la instrumentación de D61(2), que ya no hacía falta porque el panel
+> dibuja lo mismo. **Panel 1 pinta hoy el enjambre**: una celda por modelo, el
+> fondo del carrete, el Grad-CAM encima, el borde del color del modelo y la
+> selección por clic. El aviso de **celdas fallidas** sí sigue en consola, y es
+> permanente hasta que el anillo de estado de §4.3.c lo muestre en pantalla.
+
+> ⚠️ **Implementado — D68 (§4.3.b): EL PRESUPUESTO VERTICAL DE PANEL 1.** El
+> bullet de arriba no dice cuánto alto le toca al enjambre dentro del panel, y
+> §7.3, §7.4 y §7.5 reclaman el mismo espacio. Lo fija
+> `config.FRACCION_FRANJA_ENJAMBRE`, una **fracción declarada y provisional**
+> del alto del panel que `ui._medir_franja` aplica sobre el alto real medido
+> con `get_item_rect_size`; el resto queda para la galería (§7.3), el carrete
+> (§7.4) y el deslizador (§7.5).
+>
+> **Consecuencia observada, y conviene no olvidarla**: con **pocas celdas,
+> ensanchar la ventana NO agranda las celdas — solo las recentra**. El lado es
+> el menor de los tres términos de D70, y con tres o cuatro modelos el que
+> manda es el **alto de la franja**, no el ancho. Dicho de otro modo: el tamaño
+> de celda de los módulos de pocos modelos lo decide esta constante, y es
+> precisamente la que **no se ha validado con ninguna medición** — a diferencia
+> de `config.MARGEN_INTERIOR_PANEL`, que sí.
 
 > ⚠️ **Implementado — D69, D70, D71 y D72 (§4.3.b, la rejilla del enjambre).**
 > El bullet de arriba dice "dispuestas en fila horizontal" sin fijar cómo se
@@ -568,11 +591,65 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 >    modulado de D39.
 >
 > ⚠️ **Distinguir (1) de (2) exige un campo booleano en el diccionario de cada
-> modelo que TODAVÍA NO EXISTE**: la época del mapa no sirve, porque su valor
-> inicial es 0 y una celda fallida en la época 0 sería indistinguible de una
-> que aún no ha recibido nada. Ese campo llega en **§4.3.b(4b)** y **hasta
-> entonces no está en la §14** de este documento — documentar un campo que no
-> existe es la clase de deriva que `PROGRESO.md` registra como I18.
+> modelo**: la época del mapa no sirve, porque su valor inicial es 0 y una celda
+> fallida en la época 0 sería indistinguible de una que aún no ha recibido nada.
+>
+> **Ese campo YA EXISTE: `grad_cam_recibido`**, añadido en `8b3e928` y
+> declarado en la **§14** de este documento. Nace en `False` en
+> `enjambre._crear_modelo`, y `app.procesar_paquetes` lo pone en `True` al
+> aplicar un paquete — **también en la celda fallida**, porque que el paquete
+> llegara es un hecho aunque el mapa no se pudiera calcular. Es el argumento
+> `calculado` de `visual.rgba_celda`.
+
+> ⚠️ **Implementado — D73, D75 y D76 (§4.3.b): LAS DOS CLAVES, que no son la
+> misma.** Esta nota existe sobre todo para impedir una confusión concreta. El
+> programa tiene **DOS claves de tres campos**, con propósitos distintos, y
+> coinciden **solo en el token**. Confundirlas lleva a añadirle campos a la que
+> no era. El aviso está también en el cuerpo de
+> `app.sincronizar_peticion_visual`.
+>
+> | | **Clave de REPINTADO** (D73) | **Clave de PETICIÓN** (D75, D76) |
+> |---|---|---|
+> | Dónde vive | `ui.sincronizar_celdas` | `visualizador.ClaveVisual` |
+> | Qué decide | **CUÁNDO SE REPINTA UNA CELDA** | **QUÉ SE LE PIDE AL HILO VISUAL** |
+> | Campo 1 | token de vigencia visual | token de vigencia visual |
+> | Campo 2 | época **DEL MAPA DE ESE MODELO** (`grad_cam_epoca`) | época **DEL ENJAMBRE** (`estados.app.epoca`) |
+> | Campo 3 | índice de la imagen activa del carrete | `modelo_seleccionado` |
+>
+> Las dos épocas **pueden diferir**: la del enjambre va por delante de la del
+> mapa aplicado a una celda concreta siempre que el cálculo llegue tarde, que
+> es el caso normal en CPU. Y que ambas claves tengan tres campos es
+> **coincidencia**, no simetría.
+>
+> **D73 — EL REFRESCO SE SINCRONIZA UNA VEZ POR FRAME**, desde `ui.py`, con la
+> clave de repintado. Ninguno de sus tres campos sobra. La **época sola no
+> basta**: tras *Reiniciar* los modelos vuelven a la época 0 y la clave no
+> cambiaría, así que la rejilla seguiría mostrando los mapas del enjambre
+> anterior — eso lo cubre el **token**. Y el **índice del carrete** cubre el
+> cambio de imagen activa, que no mueve ni el token ni la época y sin embargo
+> cambia por completo lo que hay que pintar. La alternativa descartada era que
+> `app.py` avisara a la interfaz por un callback: es el patrón que **D44**
+> desmontó, para que la dirección fuese `ui → app → estados` y nunca al revés.
+>
+> **D75 — EL MODELO SELECCIONADO ENTRA EN LA CLAVE DE PETICIÓN.** El tercer
+> campo **no se puede inferir de los otros dos**: un cambio de selección **no
+> mueve el token** —el enjambre es el mismo— y **no mueve la época** —el
+> entrenamiento no ha avanzado—, así que sin él no existe **señal alguna** de
+> que haya que recalcular. Sin este campo, al hacer clic el borde grueso se
+> movería pero el canal visual no se enteraría, y **en reposo** los feature maps
+> de §7.3 podrían quedarse en el modelo anterior **indefinidamente**: celda
+> marcada de un modelo y galería de otro.
+>
+> **D76 — LA CLAVE VIAJA POR LAS COLAS**, como **tipo con nombre**
+> (`visualizador.ClaveVisual`), donde antes viajaba solo el token. El **hilo
+> visual la transporta sin interpretarla** —no compara sus campos, no los ordena
+> y no decide nada con ellos—, que es exactamente lo que **D47(d)** ya decía del
+> token, y `app.procesar_paquetes` **compara la clave que volvió** en vez de
+> reconstruirla. Vive en `visualizador.py` y no en `app.py` porque **los dos
+> lados tienen que verla**, y la dirección de dependencia es `app → visualizador`
+> y nunca al revés (D41). Es tipo con nombre y no tupla desnuda porque una tupla
+> que cruza un hilo **no documenta qué lleva ni en qué orden**; el fallo que D76
+> existe para no repetir está en `PROGRESO.md` como **I20**.
 
 - **Etiqueta del modelo** debajo de la celda: nombre del hiperparámetro (e.g., "kernel 5×5", "filtros ×2", "V0: base").
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
@@ -1225,9 +1302,9 @@ while True:
     item = drenar_quedandose_con_la_ultima(cola_peticiones, item)   # D46
     if evento_parada_visual.is_set():   # segundo corte, entre drenaje y cálculo
         return
-    token, peticion = item
+    clave, peticion = item                 # D76: ClaveVisual, transportada
     paquete = calcular_paquete(peticion)   # UN PaqueteVisual por época entera
-    cola_paquetes.put((token, paquete))
+    cola_paquetes.put((clave, paquete))    # sin interpretarla (D47d)
 ```
 
 `calcular_paquete` produce **un solo paquete por época**, con el Grad-CAM de todos los modelos y los feature maps del seleccionado. La unidad de trabajo es el **enjambre completo**, no la celda suelta (D41b): publicar celda a celda dejaría durante unos milisegundos unas celdas en la época nueva y otras en la vieja, que es la comparación descontrolada que §5.2 y D23 existen para impedir.
@@ -1237,6 +1314,28 @@ Quien aplica el paquete al dict de cada modelo es el **hilo principal**, en `app
 > ⚠️ **Corregido — D41, D45–D47 (§4.2.c.1, §4.2.c.2). Un paquete por época, no un evento por celda.** El pseudocódigo original esperaba una señal (`señal_epoca`) y publicaba una tupla por modelo —`('grad_cam', id, heatmap)`, `('feature_maps', id, mapas)`— en una única `cola_ui` que Dear PyGui consumía en el render loop. Nada de eso queda en pie: no hay señal, porque el hilo principal **publica una petición autocontenida** y el visual la espera bloqueado en `get()`; no hay una cola sino **dos**, `cola_peticiones` y `cola_paquetes`, ambas transportando tuplas `(token, …)`; y el hilo visual **no escribe en ninguna estructura de la aplicación**, ni siquiera en una cola de eventos de UI — devuelve un `PaqueteVisual` inmutable y es el hilo principal quien lo aplica.
 >
 > **Por qué el descarte vive en el consumidor.** El hilo drena la cola quedándose solo con la petición más reciente y tira el resto en una sola pasada (D46). Una petición vieja no es trabajo pendiente: es información caducada, porque describe "el estado que hay que mostrar ahora". Si cada publicador decidiera si la suya merece la pena, la política quedaría repartida por varios archivos, y además el publicador no sabe si el hilo está ocupado.
+
+> ⚠️ **Corregido — D75 y D76 (§4.3.b). Lo que viaja por las colas ya no es el
+> token.** El párrafo de arriba llama "clave completa" a `(token, paquete.epoca)`
+> y describe el mecanismo hasta `8cbb1b8`. Hoy la clave es
+> **`visualizador.ClaveVisual`**, un `NamedTuple` de **tres** campos —token,
+> época del **enjambre** y `modelo_seleccionado`— que viaja **entera** de ida y
+> de vuelta, y el hilo visual **la transporta sin interpretarla**: la
+> desempaqueta, la reenvía con el paquete y, como mucho, la imprime en un aviso.
+>
+> El razonamiento del párrafo **sigue siendo válido y por eso no se borra**: el
+> token solo no basta, porque no cambia de una época a otra y un paquete
+> atrasado se aplicaría con el caché de épocas efectivas de la época siguiente.
+> Lo que cambia es **de dónde sale** la clave con la que se compara. Antes se
+> **reconstruía** en `app.procesar_paquetes`; ahora se **compara la que volvió**.
+> Esa reconstrucción, y el hecho de que la clave se construyera en **dos sitios**
+> que había que acordarse de sincronizar, es lo que rompió el canal visual
+> entero — `PROGRESO.md`, **I20**, cerrada en `28faa2e`.
+>
+> **D75** es el tercer campo, `modelo_seleccionado`, y **no se puede inferir**
+> de los otros dos: un cambio de selección no mueve ni el token ni la época.
+> ⚠️ No confundir esta clave con la de **repintado** de D73 — ver la tabla
+> comparativa en §7.2.
 
 ### 13.4 Arquitectura de hilos
 
@@ -1252,6 +1351,13 @@ Dos hilos, con responsabilidades disjuntas:
 2. **Contaminación de `.grad`.** Un Grad-CAM calculado con `.backward()` completo (la implementación original de §7.2, ya corregida por D21) escribe gradientes en `.grad` de todos los parámetros de la red. Si eso ocurre en la ventana entre `optimizador.zero_grad()` (`enjambre.py:280`) y `optimizador.step()` (`enjambre.py:291`) del hilo de entrenamiento — perfectamente posible, porque los dos hilos corren en paralelo sin coordinación explícita sobre esa ventana —, el `.step()` subsiguiente aplicaría una actualización de pesos corrompida por gradientes que no vienen del batch de entrenamiento, sin lanzar ningún error. D21 elimina este modo de fallo por construcción: `torch.autograd.grad(logit_c, activaciones)` devuelve el gradiente respecto a las activaciones capturadas por `register_forward_hook`, sin tocar `.grad` de ningún parámetro, así que ya no importa si el hilo visual se solapa con `zero_grad → step` — no hay `.grad` que ensuciar.
 
 Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y **no escribe en ninguna estructura de la aplicación** — ni en el dict de un modelo, ni en `estado_actual`/`estados.app`. Publica un `PaqueteVisual` **inmutable** en `cola_paquetes`, como tupla `(token, paquete)`, y ahí se acaba su responsabilidad. El hilo principal drena esa cola en `app.procesar_paquetes()` desde el render loop de `main.py`, y es la única sección que escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y `feature_maps_epoca` — las dos épocas con el valor **efectivo por modelo**, no con la del paquete (§13.5).
+
+> ⚠️ **Corregido — D76 (§4.3.b).** El párrafo de arriba dice que el paquete se
+> publica "como tupla `(token, paquete)`". Es `(clave, paquete)`, con la
+> `visualizador.ClaveVisual` de tres campos que el hilo recibió y **devuelve sin
+> interpretar** — ver §13.3 y §7.2. Lo que la frase afirma de fondo, que el hilo
+> visual **solo lee** y devuelve un resultado inmutable, no cambia: la clave
+> también es un dato que el hilo transporta, no uno que use.
 
 > ⚠️ **Corregido — D47 (§4.2.c.1). `cola_ui` no existe.** La versión original decía que el hilo visual escribía "únicamente en `cola_ui`" y que consumir esa cola en el render loop era lo que actualizaba la UI. Hay **dos** colas, no una, y el hilo visual escribe solo en la de vuelta: `cola_peticiones` va del hilo principal al visual, `cola_paquetes` del visual al principal. La distinción no es cosmética — el diseño anterior tenía al hilo visual empujando **fragmentos ya digeridos para la UI**, y el vigente lo tiene devolviendo un **resultado inmutable** que otro aplica, que es lo que hace cierta por construcción la frase "el hilo visual solo lee".
 
@@ -1293,6 +1399,28 @@ en cada llamada (D51). La petición se publica como tupla
 comprueba que todos los `resultado.id` estén en `_ultima_epoca_efectiva`; si
 falta alguno **el paquete no se aplica**, se avisa por consola y se sigue, para
 no dejar unas celdas en una época y otras en otra.
+
+> ⚠️ **Corregido — D75 y D76 (§4.3.b). Las cuatro fases siguen siendo las
+> mismas; la clave, no.** Donde las fases 1, 2 y 4 dicen
+> `(estados.app.token_visual, estados.app.epoca)`, `(token_visual,
+> PeticionVisual)` y `(token, paquete.epoca)`, hoy hay una única
+> **`visualizador.ClaveVisual(token, epoca, modelo_seleccionado)`**:
+>
+> - **Fase 1** la calcula con **tres** campos y la guarda en
+>   `app._ultima_clave_visual`. El tercero, `modelo_seleccionado`, lo escribe
+>   `app.seleccionar_modelo` desde el clic de §7.2 (D75), y sin él un cambio de
+>   selección **no movería la clave**: el borde grueso saltaría de celda y el
+>   canal visual no pediría nada.
+> - **Fase 2** publica `(ClaveVisual, PeticionVisual)` en `cola_peticiones`.
+> - **Fase 4** aplica el paquete cuya **clave que volvió con él** es igual a
+>   `app._ultima_clave_visual`. **Ya no la reconstruye**, y ahí está el arreglo:
+>   la reconstrucción se quedó con dos campos cuando la publicación pasó a tres,
+>   ningún paquete volvió a aplicarse y las celdas se quedaron negras
+>   (`PROGRESO.md`, **I20**, cerrada en `28faa2e`).
+>
+> El resto de cada fase —la cadencia de D54, la copia del índice de snapshots de
+> D58, el caché de épocas efectivas de D51, la guarda de ids de D63— **no
+> cambia**. ⚠️ Y esta clave **no es** la de repintado de D73: ver §7.2.
 
 **Qué escribe la aplicación**, por resultado e indexando `motor.modelos[id]`
 (D25: `id` == índice):
@@ -1340,12 +1468,18 @@ visiblemente: solo desfasa un frame lo que se aplica o lo que se publica.
 > y publica—, así que `procesar_paquetes()` y `sincronizar_peticion_visual()`
 > **no** se llaman ahí.
 
-> ⚠️ **Instrumentación temporal.** Mientras el Panel 1 no dibuje, cada paquete
-> aplicado imprime por consola una línea con la época y, por modelo,
-> `cam_max_bruto` y `degenerada`. Está marcada en `app.py` como propia de
-> §4.2.c.3.1 y **se retira en §4.3**, cuando el panel la sustituya. El aviso de
-> celdas fallidas, en cambio, es **permanente**: una línea por paquete con la
-> época, los ids fallidos y los mensajes de error deduplicados.
+> ⚠️ **Instrumentación temporal — RETIRADA en `b429ca4` (§4.3.b).** Mientras el
+> Panel 1 no dibujaba, cada paquete aplicado imprimía por consola una línea con
+> la época y, por modelo, `cam_max_bruto` y `degenerada`. Estaba marcada en
+> `app.py` como propia de §4.2.c.3.1 y su condición de retirada era que el panel
+> la sustituyera; **se cumplió**, y desapareció. Quien busque una D61(2) en el
+> código no la encontrará: no es que falte, es que cumplió.
+>
+> El aviso de **celdas fallidas SE QUEDA**, y es **permanente** por ahora: una
+> línea por paquete con la época, los ids fallidos y los mensajes de error
+> deduplicados. Sigue haciendo falta porque en pantalla una celda fallida
+> **todavía no se distingue** de una que aún no ha recibido nada —las dos acaban
+> pintando algo plausible—; las separará el **anillo de estado de §4.3.c**.
 
 ### 13.6 Cierre ordenado de los dos hilos
 
@@ -1447,6 +1581,8 @@ modelos: list[{
     # Visualización (actualizados por hilo asíncrono)
     grad_cam_actual:    np.ndarray|None,  # shape (H, W), valores [0,1]
     grad_cam_epoca:     int,              # época del último Grad-CAM calculado
+    grad_cam_recibido:  bool,             # D74: ¿ha llegado ALGÚN paquete para
+                                          # esta celda en esta vida del enjambre?
     feature_maps:       list[np.ndarray]|None,  # uno por bloque Conv (1 a 3)
     feature_maps_epoca: int,              # época de los mapas dibujados
     imagen_rec:         np.ndarray|None, # solo si AE activo
@@ -1460,12 +1596,37 @@ notificacion: {texto: str, tiempo_inicio: float, duracion: float}
 
 # Hilo asíncrono de visualización (D41, D45-D50)
 # Las tres primeras viven en visualizador.py; token_visual, en estados.EstadoApp.
-cola_peticiones:      queue.Queue          # (token: int, peticion: PeticionVisual)
-cola_paquetes:        queue.Queue          # (token: int, paquete: PaqueteVisual)
+cola_peticiones:      queue.Queue          # (clave: ClaveVisual, peticion: PeticionVisual)
+cola_paquetes:        queue.Queue          # (clave: ClaveVisual, paquete: PaqueteVisual)
 evento_parada_visual: threading.Event
 hilo_visual:          threading.Thread|None
 token_visual:         int                  # monótono, arranca en 0
 ```
+
+> ⚠️ **Añadido — D74 (§4.3.b): `grad_cam_recibido`.** Es lo que distingue **"aún
+> no ha llegado nada"** —celda en **negro**— de **"esta celda falló"** —imagen
+> **limpia**—, los estados (1) y (2) de D74 en §7.2. **No se deduce de
+> `grad_cam_epoca`**: el valor inicial de la época es **0**, así que una celda
+> que falla en la época 0 daría exactamente el mismo cero que una que todavía no
+> ha recibido nada, y las dos se pintarían igual — diciéndole al estudiante
+> "avería" donde solo hay "espera", o al revés.
+>
+> Nace en `False` en `enjambre._crear_modelo` y lo pone en `True`
+> `app.procesar_paquetes` al aplicar un paquete, **también en la celda
+> fallida**: que el paquete **llegara** es un hecho aunque el mapa no se pudiera
+> calcular, y son dos cosas distintas. Se consume como el argumento `calculado`
+> de `visual.rgba_celda`. Con él, el diccionario de modelo **pasa de 19 claves a
+> 20** en producción (`8b3e928`).
+>
+> ⚠️ **El bloque de arriba lista MENOS claves que el diccionario real: es
+> `PROGRESO.md`, I22.** Con `grad_cam_recibido` el esquema declara **19**; el
+> diccionario que construye `enjambre._crear_modelo` tiene **20**. La que falta
+> es **`usar_aug`**, ausente de esta sección desde que entró en el código con
+> `9064e7e` (Etapa 3, §3.3). **No se añade aquí a propósito**: es deuda de
+> documentación de **Etapa 3**, no de §4.3.b, y colarla en la pasada de cierre
+> de una subtarea de dibujo escondería su procedencia. La corrección es de una
+> línea, pero va en su **propio commit de documentación**, citando `9064e7e` —
+> ver **I22** para el porqué. **Hasta entonces, este recuento NO está cerrado.**
 
 > ⚠️ **Corregido — D43 (§4.2.a).** Los campos `feature_maps_conv1` y
 > `feature_maps_conv2` de este bloque asumían dos bloques Conv fijos, lo que
@@ -1496,13 +1657,22 @@ token_visual:         int                  # monótono, arranca en 0
 >   `cola_peticiones`). Hacen falta las dos — un `set()` no despierta a un
 >   hilo bloqueado en `get()` sin timeout, y la píldora sola no corta el
 >   cálculo de una petición ya tomada.
-> - **El token viaja FUERA de los `NamedTuple`** (D47d), en la tupla que los
->   envuelve, para que el hilo pueda devolverlo sin interpretarlo. Es un
->   entero monótono que **vive en `estados.EstadoApp`** (D50), lo incrementan
->   `app.regenerar_enjambre()` y `estados.resetear()`. El token es **una de las
->   dos mitades** del criterio de aplicación: el hilo principal aplica un
->   paquete solo si su **clave completa** `(token, paquete.epoca)` coincide con
->   la de la última petición publicada (D57, D63) — ver §13.5.
+> - **La clave viaja FUERA de los `NamedTuple`** (D47d), en la tupla que los
+>   envuelve, para que el hilo pueda devolverla sin interpretarla. El **token**
+>   que la encabeza es un entero monótono que **vive en `estados.EstadoApp`**
+>   (D50), y lo incrementan `app.regenerar_enjambre()` y `estados.resetear()`.
+>   El hilo principal aplica un paquete solo si la **clave que volvió con él**
+>   coincide con la de la última petición publicada (D57, D63) — ver §13.5.
+>
+>   ⚠️ **Actualizado — D75 y D76 (§4.3.b).** Lo que viaja por las dos colas
+>   **ya no es el token suelto**: es `visualizador.ClaveVisual`, un `NamedTuple`
+>   de **tres** campos —token, época del **enjambre** y `modelo_seleccionado`—.
+>   El texto de arriba decía que el token era "una de las **dos mitades**" de
+>   una clave `(token, paquete.epoca)` **reconstruida** al comparar; esa
+>   reconstrucción **ya no existe**, y su desaparición es el arreglo de **I20**.
+>   No confundir esta clave con la de **repintado** de D73, que vive en
+>   `ui.sincronizar_celdas` y lleva la época **del mapa de ese modelo** — ver la
+>   tabla comparativa en §7.2.
 > - **El hilo no escribe en el dict de modelo** (D47). Devuelve un paquete
 >   inmutable y lo aplica el hilo principal en `app.procesar_paquetes()`.
 

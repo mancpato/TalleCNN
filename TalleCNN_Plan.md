@@ -403,6 +403,14 @@ principal escribe `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y
 ve por consola. §4.3 **no toca el canal visual**: solo lee esos cuatro campos y
 los pinta.
 
+> ⚠️ **Esa frontera se cruzó en §4.3.b, como EXCEPCIÓN DECLARADA y autorizada,
+> no como precedente.** **D75** metió `modelo_seleccionado` en la clave de
+> petición visual —sin él, el clic mueve el borde y el canal no se entera— y
+> **D76** hizo que la clave viajara entera por las colas. Llegados a D75 solo
+> quedaban dos salidas: terminar de cruzarla o volver atrás y renunciar al
+> refresco por selección. **Cualquier otro cambio del canal en §4.3 vuelve a
+> necesitar decisión propia.** Ver `PROGRESO.md`, D75 y D76.
+
 - Una celda por modelo: imagen de muestra como textura + Grad-CAM superpuesto como textura semitransparente
 - Colormap `inferno` aplicado al heatmap antes de subir a textura
 - Borde de color del modelo (§11): 3px normal, 5px si seleccionado, rojo `#E24B4A` si divergente
@@ -416,12 +424,19 @@ técnicas:
 
 - **§4.3.a — una sola celda pintada (D64–D67)** ✅ **CERRADA**. La imagen del carrete como textura con el CAM encima. Es el primer píxel y prueba el camino entero de texturas: desnormalizar, aplicar el colormap, subir la textura, componer las dos capas. Una celda que se pinta bien vuelve triviales las ocho; ocho celdas mal compuestas no dicen dónde está el fallo.
   **Criterio de verificación**: ✅ cumplido. **Corrida de `main.py` con pantalla en la PCU**: la celda aparece en Panel 1 a **≈110 px**, con el mapa concentrado en el **contorno** de la prenda —RP03 deja de ser una tabla y se ve—. **`experimentos/verificar_43a.py` pasa 7/7** sin Dear PyGui y sin entrenar, con **control negativo**: sustituida `componer_celda` por una versión que ignora el mapa, cae a **4/7 y salida 1** (V2, V4, V7). La composición vive en `visual.componer_celda` (numpy puro) y el alfa máximo en `config.ALFA_CAM_MAX`. **La celda no se refresca**: es una textura estática montada por un **andamio** (`app._andamio_celda_43a`) que **§4.3.b retira**. Ver `PROGRESO.md`, §4.3.a.
-- **§4.3.b — la rejilla del enjambre completo (D68–D74)** 🔄 **EN CURSO**, con su layout y los colores de §11. Aquí aparecen el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
-  **Hecho — cuatro commits, todas las piezas PURAS verificadas por consola:** `1a4fb34` la geometría (`visual.calcular_rejilla`, `visual.celda_en_punto`, arnés 7/7 con **tres** controles negativos); `d236c49` el fondo (`datos.tensor_a_fondo`, arnés 6/6 con **dos**, **cierra I15**); `f5f7f49` la retirada del andamio (178 borradas, **cero añadidas**, **cierra RP05 e I16**); `4673fee` las cuatro constantes y `visual.rgba_celda` (arnés 7/7 con control negativo). **27 verificaciones en cuatro arneses.**
-  **⚠️ Falta — los píxeles todavía no existen y Panel 1 sigue VACÍO:**
-    - **(4b) el cableado.** Medir el interior del `child_window` con `get_item_rect_size` para sustituir la **estimación superior** por el ancho real; añadir el **campo booleano** que D74 necesita para separar "aún no ha llegado nada" de "celda fallida" —la época del mapa no sirve, su valor inicial es 0—; montar las texturas dinámicas y refrescarlas con la **clave triple** de D73 (token, época, índice del carrete). `config.ALFA_CAM_MAX` recupera ahí el consumidor de producción que perdió en `f5f7f49`.
-    - **(4c)** los colores de §11 por celda, el **clic** de selección sobre `celda_en_punto`, y **retirar la instrumentación de consola de D61(2)**.
-- **§4.3.c — los adornos por celda**: predicción, rótulo de época, anillo de estado y el tooltip de normalización de D39/D40.
+- **§4.3.b — la rejilla del enjambre completo (D68–D76)** ✅ **CERRADA**, con su layout, los colores de §11 y la selección por clic. Aquí aparecieron el número variable de modelos (3 a 8 según módulo y cap de hardware) y el redimensionado.
+  **Nueve commits, de `1a4fb34` a `b429ca4`**, en cuatro pasos:
+    - **(1–3) las piezas PURAS**, verificadas por consola antes de existir un solo píxel: `1a4fb34` la geometría (`visual.calcular_rejilla`, `visual.celda_en_punto`, 7/7 con **tres** controles negativos); `d236c49` el fondo (`datos.tensor_a_fondo`, 6/6 con **dos**, **cierra I15**); `f5f7f49` la retirada del andamio (178 borradas, **cero añadidas**, **cierra RP05 e I16**); `4673fee` las constantes y `visual.rgba_celda` (7/7 con control negativo).
+    - **(4a) lo que el motor expone** — `8b3e928`: `app.fondo_carrete` con su caché, `app.firma_enjambre`, y la marca `grad_cam_recibido` que D74 exigía en el dict de cada modelo. Arnés `verificar_43b_motor.py`, **6/6**, con control negativo sobre la **celda fallida**.
+    - **(4b) el cableado** — `dbe4e48`: `config.MARGEN_INTERIOR_PANEL` y `config.LUT_CAM`; en `ui.py`, `sincronizar_celdas`, `marcar_geometria_sucia`, `_medir_franja`, `_destruir_rejilla` y `al_redimensionar`. **Los primeros píxeles.**
+    - **(4c) los adornos y la limpieza** — `28faa2e` la clave viajando por las colas (**D76**, **arregla I20**, arnés `verificar_43b_clave.py` **4/4**); `8cbb1b8` los bordes de color y el clic (`app.seleccionar_modelo`, `ui._cb_clic_enjambre`); `b429ca4` la retirada de las **dos** instrumentaciones temporales.
+  **37 verificaciones en seis arneses**, más la corrida con pantalla en la PCU: tres celdas con mapas visiblemente distintos, refresco por época, negro al arrancar y al reiniciar, bordes de color con el grueso saltando al clic, clic fuera sin efecto y redimensionado sin recorte.
+  **`MARGEN_INTERIOR_PANEL` quedó VALIDADO por medición independiente**: la lista de dibujo mide **750×172** sobre un Panel 1 de 768×479, así que los cuatro lados de celda pasan de estimados a medidos —**138, 138, 118 y 86**—, cambiando exactamente los dos que cortaba el ancho.
+  **Decisiones nuevas, no previstas al abrir**: **D75** y **D76**, que cruzan la frontera del canal visual — ver el aviso del punto de partida y `PROGRESO.md`.
+- **§4.3.c — los adornos por celda** 🔜 **LO SIGUIENTE**: predicción (clase + probabilidad, de `ResultadoGradCAM`), **rótulo de época** con la época **efectiva de ese modelo**, **anillo de estado** —que es lo que por fin separará en pantalla "celda fallida" de "aún no ha llegado nada", hoy solo distinguible por el aviso de consola— y el **aviso de normalización** de D39/D40. Aquí se aplica **D67** (la época cero), que responde a **RP04**.
+  **⚠️ Bloqueada PARCIALMENTE por dos deudas, y conviene saberlo antes de abrirla:**
+    - **I17** — la raya larga (`—`) sale como `?` en Dear PyGui, y **los rótulos de esta subtarea la usan**: `Grad-CAM — época N` saldría con un interrogante bajo cada celda del enjambre.
+    - **Nombres de clase por dataset** — no existen. §7.2 exige "Zapatilla 94.2%" en pantalla y `etiquetas_carrete` son **índices**, así que hoy la predicción solo puede rotularse con un número.
 
 **Deudas que §4.3 hereda, ya marcadas en el código y en `PROGRESO.md`:**
 
@@ -439,15 +454,26 @@ técnicas:
 - **I17 — la raya larga (`—`) no renderiza en Dear PyGui**, sale como `?`. Anterior a §4.3.a, pero **bloquea los rótulos de §4.3.c**.
 - **I18 — citas `archivo:línea` stale**, quince ocurrencias de `app.py:NNN` con derivas de 39 a 72 líneas. §4.3.a añade **una** sobre deriva preexistente. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio anterior y renumerarlas lo falsearía.
 
-**Deudas VIVAS al entrar en §4.3.b(4b) — lo que sigue abierto, en un solo sitio:**
+**Deudas VIVAS al entrar en §4.3.c — lo que sigue abierto, en un solo sitio:**
 
-- **Medir la duración real de `calcular_paquete`.** Sigue sin instrumentar; hoy solo hay la cota inferior de 32.784 ms, que no es una duración. **I19** la vuelve más urgente: si el denominador —la duración de época— puede variar ×8 sin aviso, el margen que se calcule contra él no significa lo que parece.
-- **Retirar la instrumentación de consola de D61(2).** **NO se hizo al retirar el andamio, y fue a propósito**: con Panel 1 vacío es la **única** evidencia de que el canal visual sigue vivo de punta a punta. Se retira en (4c), cuando la rejilla pinte eso mismo.
-- **I17** — la raya larga sale como `?`; **se repitió** en la corrida de verificación de `f5f7f49`. Bloquea los rótulos de §4.3.c.
-- **I18** — las quince citas siguen con su número; lo que sí se saneó es la **propia entrada I18**, que pasó a anclas simbólicas tras pudrirse a sí misma en dos commits.
-- **I19** — una época ×8 más lenta en un solo modelo y una sola vez, no reproducida y sin causa. n=1.
+- **Medir la duración real de `calcular_paquete`.** Sigue sin instrumentar; hoy solo hay la cota inferior de 32.784 ms, que no es una duración. Con ocho modelos del módulo Variantes será varias veces esa cota, y ahí el margen contra la época deja de ser obvio.
+- **I12** — la parada del hilo de entrenamiento puede superar su plazo. No determinista, sin patrón, causa sin confirmar; lleva meses abierta.
+- **I13** — píldora huérfana por carrera en `detener_hilo_visual`. **INERTE** por el invariante de arranque único (D49), hoy protegido por código y no solo por prosa (D60(1)). La corrección propuesta —drenar **ambas** colas en `arrancar_hilo_visual`— sigue pendiente.
+- **I17** — la raya larga sale como `?`. **Bloquea los rótulos de §4.3.c.**
+- **I18** — las quince citas `archivo:línea` siguen con su número. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio de §4.1.b y renumerarlas lo falsearía.
+- **I19** — una época ×8 más lenta en un solo modelo y una sola vez. **La instrumentación que pedía YA EXISTE** y en todas las corridas de §4.3.b los tres modelos se mantuvieron en 1.4–1.5 s sin reaparición del pico; no se cierra porque una ausencia no es prueba y sigue siendo n=1.
+- **I21** — **NUEVA en §4.3.b**: cuando la parada del hilo agota su plazo no hay **reintento**, y el segundo clic del usuario es el único mecanismo de recuperación. **Distinta de I12 a propósito**, para que su arreglo no quede atado a resolver antes la que lleva meses abierta. Su arreglo natural toca la **máquina de estados**.
 - **RP04** — lo que delata a una red sin entrenar es `cam_max_bruto`, no `degenerada`. Su respuesta es **D67**, que se aplica en **§4.3.c**.
-- **Nombres de clase por dataset** — siguen sin existir. Bloquean §4.3.c.
+- **Nombres de clase por dataset** — siguen sin existir. **Bloquean §4.3.c.**
+- **Hueco de cobertura de `verificar_ui_sync.py`** — **DECLARADO, no olvido**. Sus tres verificaciones pasan, pero **ninguna llama a `ui.sincronizar_celdas`**: cubre los controles y la notificación, no la **rejilla**. `ui.py` creció más de trescientas líneas en §4.3.b y ese arnés no las ejercita; lo nuevo lo cubren los arneses sin ventana más la corrida en pantalla.
+
+**Deudas CERRADAS en §4.3.b, que no se borran para no perder su rastro:**
+
+- **I15** ✅ `f5f7f49` — la rama de tres canales dejó de existir en vez de duplicarse.
+- **I16** ✅ `f5f7f49` — por desaparición de su objeto: la verificación que no discriminaba era del andamio.
+- **RP05** ✅ `f5f7f49` — el enjambre vuelve a arrancar alineado. Cualquier medición tomada entre `89107ad` y `f5f7f49` sigue llevando el sesgo dentro.
+- **I20** ✅ `28faa2e` — **NUEVA y cerrada en la misma subtarea**: el cambio de clave de D75 se hizo en un solo extremo y ningún paquete volvió a aplicarse; las celdas se quedaron negras sin lanzar, sin avisar y con el docstring describiendo correctamente el código roto. La cierra **D76**, que elimina el segundo sitio donde la clave se construía.
+- **Retirar la instrumentación de consola de D61(2)** ✅ `b429ca4` — su condición se cumplió: el panel dibuja lo mismo. El aviso de **celdas fallidas se queda**, y se queda hasta el anillo de estado de §4.3.c.
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 
