@@ -44,6 +44,10 @@ class EstadoMotor:
 
         self.imagenes_carrete = None
         self.etiquetas_carrete = None
+        # Nombres de clase del dataset activo, en orden de índice. Los
+        # sirve datos.nombres_clase; la interfaz los lee de AQUÍ y no de
+        # config, igual que hace con todo lo demás del motor.
+        self.nombres_clase = None
         self.imagen_activa_idx = 0
 
         self.modelos = None
@@ -162,6 +166,7 @@ def cargar_dataset():
     motor.imagenes_carrete = [t.clone() if t is not None else None
                               for t in carrete]
     motor.etiquetas_carrete = list(range(n_clases))
+    motor.nombres_clase = datos.nombres_clase(nombre)
     motor.imagen_activa_idx = 0
 
 

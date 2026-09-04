@@ -221,6 +221,41 @@ ARQUITECTURA_BASE_POR_DATASET = {
                        "kernel_base": (3, 3)},
 }
 
+# ── Nombres de clase por dataset ────────────────────────────────────────────
+# Mismas claves que ARQUITECTURA_BASE_POR_DATASET, y el largo de cada lista
+# tiene que ser el n_clases que aquella declara. La comprobación NO vive aquí:
+# está en datos.nombres_clase, que es la única puerta a esta tabla. Aquí solo
+# hay valores, como dice la cabecera de este archivo.
+#
+# El ÍNDICE es la etiqueta, y de ahí sale todo el riesgo de esta tabla: quien
+# la reordene no rompe nada visible, solo hace que el enjambre rotule mal para
+# siempre. Por eso cada lista lleva encima de dónde sale su orden, y por eso
+# son listas LITERALES y no comprensiones: una lista literal se compara
+# carácter a carácter contra la fuente que la justifica; un range() con un
+# chr() dentro hay que ejecutarlo para saber qué produjo.
+NOMBRES_CLASE_POR_DATASET = {
+    # Orden de la tabla de la §7.4 de TalleCNNspec.md, que es el de torchvision.
+    "Fashion-MNIST": [
+        "Camiseta", "Pantalón", "Jersey", "Vestido", "Abrigo",
+        "Sandalia", "Camisa", "Zapatilla", "Bolso", "Botín",
+    ],
+    # El índice coincide con el dígito: la etiqueta de MNIST YA es el dígito.
+    "MNIST": [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    ],
+    # El índice 0 es la A porque datos._target_emnist resta uno a la etiqueta
+    # original, que viene de 1 a 26 (1='a' … 26='z').
+    "EMNIST-Letters": [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    ],
+    # El índice 0 es el dígito cero porque torchvision sustituye la etiqueta 10
+    # por 0 al cargar SVHN, y datos.py no pone ninguna transformación encima.
+    "SVHN": [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    ],
+}
+
 # ── Módulo del enjambre por defecto ─────────────────────────────────────────
 MODULO_DEFECTO = "kernel"
 

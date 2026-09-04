@@ -153,6 +153,58 @@ def _target_emnist(y):
     return y - 1
 
 
+def nombres_clase(nombre: str) -> list:
+    """Devuelve los nombres de clase del dataset, en orden de índice, tras
+    comprobar que son tantos como clases declara la tabla de arquitectura.
+
+    ÚNICA PUERTA a config.NOMBRES_CLASE_POR_DATASET. Nadie más la lee, y por
+    eso la comprobación no se duplica en ningún sitio: duplicarla crearía dos
+    guardas que se desincronizan, y la que no se ejecute dará una falsa
+    sensación de cobertura.
+
+    La comprobación existe porque el fallo que previene es MUDO. Una lista con
+    un nombre de menos no revienta al cargar: revienta —o peor, no revienta— el
+    día que una predicción caiga en el último índice, y para entonces el
+    rótulo lleva semanas siendo el equivocado en todos los índices posteriores
+    al hueco. Cuadrar los dos números al cargar el dataset lo convierte en un
+    fallo ruidoso y temprano.
+
+    ⚠️ LA GUARDA ES DE CARDINALIDAD, NO DE CONTENIDO. Comprueba CUÁNTOS
+    nombres hay, no CUÁLES: cambiar "Bolso" por "Mochila" pasa esta función sin
+    una queja. Lo que protege el contenido es que las listas sean literales y
+    lleven anotada su procedencia (config.py), más la tabla de la §7.4 de la
+    especificación — no esta función. Está dicho aquí porque una guarda cuyo
+    alcance se malinterpreta es peor que no tenerla: invita a confiar en ella
+    para algo que no hace.
+
+    RuntimeError y nunca assert: `python -O` borra los assert, y esta guarda
+    existe justo contra un fallo silencioso (misma razón que D36 y que las
+    guardas de visual.calcular_rejilla).
+    """
+    if nombre not in config.NOMBRES_CLASE_POR_DATASET:
+        raise RuntimeError(
+            f"nombres_clase: dataset '{nombre}' no está en "
+            f"NOMBRES_CLASE_POR_DATASET. Conocidos: "
+            f"{sorted(config.NOMBRES_CLASE_POR_DATASET)}.")
+    if nombre not in config.ARQUITECTURA_BASE_POR_DATASET:
+        raise RuntimeError(
+            f"nombres_clase: dataset '{nombre}' tiene nombres de clase pero no "
+            f"entrada en ARQUITECTURA_BASE_POR_DATASET, así que no hay contra "
+            f"qué comprobar su largo. Conocidos: "
+            f"{sorted(config.ARQUITECTURA_BASE_POR_DATASET)}.")
+
+    nombres = config.NOMBRES_CLASE_POR_DATASET[nombre]
+    esperadas = config.ARQUITECTURA_BASE_POR_DATASET[nombre]["n_clases"]
+    if len(nombres) != esperadas:
+        raise RuntimeError(
+            f"nombres_clase: '{nombre}' declara {len(nombres)} nombres de "
+            f"clase y ARQUITECTURA_BASE_POR_DATASET declara n_clases="
+            f"{esperadas}. Las dos tablas de config.py están desalineadas: el "
+            f"índice de una predicción no tendría rótulo, o lo tendría "
+            f"equivocado, sin que nada más lo delate.")
+    return nombres
+
+
 def _cargar_torchvision(nombre: str, transform):
     ruta = str(config.RUTA_DATOS)
     if nombre == "MNIST":
