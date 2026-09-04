@@ -416,6 +416,117 @@ def celda_en_punto(rejilla: RejillaCeldas, x: int, y: int) -> int | None:
     return None
 
 
+# ── Rótulo por celda (§4.3.c) ────────────────────────────────────────────────
+
+def texto_rotulo(recibido: bool, resultado, epoca: int,
+                 nombres_clase: list) -> tuple:
+    """Decide QUÉ dice el rótulo de una celda. Devuelve (linea1, linea2), las
+    dos siempre cadenas — la segunda es "" cuando no hay nada que poner.
+
+    Función PURA y sin efectos: no dibuja, no mide y no sabe dónde va el texto.
+    Eso es `posicion_lineas_rotulo`, y están separadas porque responden a
+    preguntas distintas — qué dice y dónde cae — que cambian por motivos
+    distintos.
+
+    TRES CASOS, y solo tres. Los dos primeros no son adornos: son los estados
+    en que la celda está viva y todavía no tiene predicción que enseñar, y sin
+    ellos el rótulo estaría vacío justo cuando el alumno se pregunta qué pasa.
+
+      recibido=False              → ("esperando", "")
+          Todavía no ha llegado ningún paquete visual para esta celda. Es la
+          marca de D74: negro solo mientras no haya llegado nada.
+      recibido=True, resultado None → ("sin mapa", "ép.{epoca}")
+          Llegó el paquete pero la celda falló y el mapa vino a None (D42).
+          La época SÍ se rotula: que el paquete llegó es un hecho, y saber de
+          qué época es el fallo importa tanto como el fallo.
+      recibido=True, resultado     → (nombre de clase, "{pct}% ép.{epoca}")
+
+    ⚠️ NO IMPORTA gradcam, Y NO PUEDE. gradcam.py importa torch, y visual.py
+    no importa torch ni dearpygui — eso es lo que permite ejercitar estas dos
+    funciones en un arnés de consola sin cargar nada. `resultado` se lee por
+    ATRIBUTO (clase_predicha y prob) sin comprobar de qué tipo es: el contrato
+    es "algo que tenga esos dos campos", no "un ResultadoGradCAM".
+
+    EL PORCENTAJE VA REDONDEADO A ENTERO, sin decimal, en todos los módulos y
+    no solo cuando el ancho aprieta. Un formato que cambia según cuántos
+    modelos haya es un formato que nadie recuerda al leer una captura vieja.
+
+    ⚠️ REDONDEO HALF-UP EXPLÍCITO, `int(prob * 100 + 0.5)`, y NO `round()`.
+    Es una decisión, no una casualidad de la implementación: `round()` de
+    Python hace redondeo bancario —al par más cercano— y ahí 86.5 daría 86
+    mientras 87.5 daría 88, dos empates iguales resueltos al revés. En un
+    porcentaje que un alumno compara entre celdas, esa asimetría no se puede
+    explicar. Half-up siempre sube el empate.
+
+    LA GUARDA DEL ÍNDICE ata dos fuentes que no se hablan: `clase_predicha`
+    sale del argmax del modelo y `nombres_clase` de la tabla del dataset. Nada
+    más en el programa comprueba que casen, y si no casan el fallo es MUDO —
+    un rótulo con el nombre de otra clase se lee perfectamente.
+    """
+    if not recibido:
+        return (config.TEXTO_ROTULO_ESPERANDO, "")
+
+    if resultado is None:
+        return (config.TEXTO_ROTULO_SIN_MAPA, f"ép.{epoca}")
+
+    indice = resultado.clase_predicha
+    if not 0 <= indice < len(nombres_clase):
+        raise RuntimeError(
+            f"texto_rotulo: clase_predicha={indice} fuera del rango de la "
+            f"tabla de nombres, que tiene {len(nombres_clase)} entradas "
+            f"(las dos primeras: {nombres_clase[:2]}). El índice viene de la "
+            f"salida del modelo y la tabla del dataset activo: si no casan, o "
+            f"el enjambre se generó para otro dataset o la tabla está "
+            f"desalineada. Sin esta guarda el rótulo enseñaría el nombre de "
+            f"otra clase, que se lee igual de bien y es igual de falso.")
+
+    pct = int(resultado.prob * 100 + 0.5)
+    return (nombres_clase[indice], f"{pct}% ép.{epoca}")
+
+
+def posicion_lineas_rotulo(celda: CeldaRejilla, linea1: str,
+                           linea2: str) -> tuple:
+    """Decide DÓNDE va cada línea del rótulo. Devuelve las dos esquinas
+    superiores izquierdas, ((x1, y1), (x2, y2)), en las mismas coordenadas que
+    el resto de la rejilla — relativas al origen de la franja.
+
+    Aritmética de enteros de principio a fin, como todo lo demás de este
+    archivo: un píxel fraccionario no existe, y arrastrar float hasta el final
+    solo cambia dónde se pierde el resto.
+
+    HORIZONTAL: cada línea centrada POR SEPARADO en el ancho de la banda, a
+    ANCHO_CHAR_ROTULO píxeles por carácter. Por separado y no como bloque
+    porque las dos líneas casi nunca miden lo mismo, y alinearlas por la
+    izquierda dejaría el rótulo descolgado hacia un lado de su celda.
+
+    VERTICAL: el BLOQUE de las dos líneas centrado en la banda. El margen
+    superior SE DERIVA de la resta —(alto_banda - alto_bloque) // 2— y no se
+    escribe como el 3 que hoy da: si mañana cambia config.ALTO_ROTULO_CELDA,
+    el rótulo tiene que seguir centrado sin que nadie se acuerde de tocar
+    esto. Un 3 cableado es correcto hoy y silenciosamente falso después.
+
+    UNA SOLA REGLA PARA LOS TRES CASOS. Cuando linea2 es "" su ancho sale 0 y
+    su posición se devuelve igualmente, y la PRIMERA línea va donde le tocaría
+    de todas formas — no se recentra el bloque por tener una línea menos.
+    Recentrarlo haría que el texto SALTARA verticalmente en cuanto llegase el
+    primer paquete, que es justo el momento en que el alumno está mirando.
+    """
+    ancho_banda = celda.rot_x1 - celda.rot_x0
+    alto_banda = celda.rot_y1 - celda.rot_y0
+    alto_bloque = (2 * config.ALTO_LINEA_ROTULO
+                   + config.SEPARACION_LINEAS_ROTULO)
+
+    y_primera = celda.rot_y0 + (alto_banda - alto_bloque) // 2
+    y_segunda = (y_primera + config.ALTO_LINEA_ROTULO
+                 + config.SEPARACION_LINEAS_ROTULO)
+
+    def _x(texto):
+        ancho = len(texto) * config.ANCHO_CHAR_ROTULO
+        return celda.rot_x0 + (ancho_banda - ancho) // 2
+
+    return ((_x(linea1), y_primera), (_x(linea2), y_segunda))
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

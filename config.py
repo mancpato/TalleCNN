@@ -77,6 +77,32 @@ LADO_CELDA_MAX    = 160    # techo del lado, en px
 # hereda.
 ALTO_ROTULO_CELDA = 34     # px reservados bajo cada celda para §4.3.c
 
+# ── §4.3.c Texto del rótulo por celda ───────────────────────────────────────
+# ✅ MEDIDOS EN LA PCU con el andamio de §4.3.c, ya retirado, sobre la fuente
+# incrustada de Dear PyGui 2.3.1. No son estimaciones ni valores de diseño:
+# son lo que la fuente hace.
+#
+# ⚠️ LOS TRES NÚMEROS SOLO VALEN A TAMAÑO 13. La fuente incrustada es de ancho
+# fijo y da exactamente 7 px por carácter y 13 px de alto de línea A ESE
+# TAMAÑO; a cualquier otro, el ancho por carácter deja de ser 7 y todo el
+# cálculo de anchos de visual.texto_rotulo queda sin fundamento. Cambiar
+# TAM_TEXTO_ROTULO sin volver a medir los otros dos es el modo de fallo que
+# este comentario existe para evitar, y sería MUDO: el texto se dibujaría
+# igual, solo que saliéndose de la celda.
+#
+# Los acentos, el punto medio y el signo × cuentan como UN carácter — también
+# medido, no supuesto: en una fuente de ancho fijo podrían no hacerlo.
+TAM_TEXTO_ROTULO         = 13   # el `size` que recibe dpg.draw_text
+ALTO_LINEA_ROTULO        = 13   # px de alto de una línea a ese tamaño
+ANCHO_CHAR_ROTULO        = 7    # px de ancho de UN carácter a ese tamaño
+SEPARACION_LINEAS_ROTULO = 2    # px entre la primera línea y la segunda
+
+# Las dos primeras líneas de los casos en que no hay predicción que rotular.
+# Aquí y no incrustadas en visual.py: son texto que se ve, y el texto que se ve
+# vive en config (misma razón que las etiquetas de §11).
+TEXTO_ROTULO_ESPERANDO = "esperando"
+TEXTO_ROTULO_SIN_MAPA  = "sin mapa"
+
 # ⚠️ ESTA NO SE HA PROBADO NUNCA, a diferencia de las tres de arriba. Sale de
 # esta aritmética, y LOS TRES SUMANDOS SON SUPUESTOS SIN MEDIR: del alto de
 # Panel 1 (479 px por defecto) se descuentan ~35 del título y el separador,
