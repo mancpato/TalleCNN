@@ -267,6 +267,7 @@ _rejilla_actual = None          # RejillaCeldas vigente, o None si no hay
 _firma_montada = None           # firma_enjambre() con la que se montó
 _texturas_celda = {}            # {id_modelo: tag de su textura dinámica}
 _claves_pintadas = {}           # {id_modelo: clave triple de D73 ya pintada}
+_claves_rotulo = {}             # {id_modelo: clave del RÓTULO ya pintado}
 _geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
 
 _seleccion_pintada = None       # modelo_seleccionado con el que se dibujaron
@@ -363,6 +364,91 @@ def _medir_franja():
     return ancho_util, alto_franja
 
 
+def _clave_rotulo(modelo_dict):
+    """Clave de repintado DEL RÓTULO. Es propia y NO la clave triple de D73.
+
+    ⚠️ POR QUÉ NO SE REUSA D73, que sería lo cómodo. La clave de D73 es
+    (token, grad_cam_epoca, imagen_activa_idx) y NO LLEVA grad_cam_recibido,
+    así que no distingue el instante en que la celda pasa de "no ha llegado
+    nada" a "ya llegó" SI LA ÉPOCA NO CAMBIA — y no cambia justo en el caso
+    del arranque, donde el primer paquete es de la época 0 y grad_cam_epoca
+    ya valía 0. Medido: con el enjambre montado y la celda pintada con clave
+    (1, 0, 0), aplicar un paquete de época 0 deja la clave en (1, 0, 0).
+
+    Con D73 el rótulo se quedaría clavado en "esperando" mientras el mapa se
+    dibuja debajo. Esta clave lleva TODO lo que texto_rotulo lee, ni más ni
+    menos: si cambia algo que el rótulo enseña, la clave cambia; si no, no se
+    repinta. `prob` entra como float y es hashable.
+    """
+    resultado = modelo_dict["grad_cam_actual"]
+    return (estados.app.token_visual,
+            modelo_dict["grad_cam_epoca"],
+            modelo_dict["grad_cam_recibido"],
+            getattr(resultado, "clase_predicha", None),
+            getattr(resultado, "prob", None))
+
+
+def _dibujar_rotulo(celda, modelo_dict):
+    """Dibuja las dos líneas del rótulo de UNA celda, borrando antes las de la
+    pasada anterior. Todo lo que decide QUÉ dice y DÓNDE va está en visual.py:
+    aquí se extraen los datos, se llama y se dibuja.
+
+    NO RECALCULA GEOMETRÍA. El rectángulo de la banda son los campos rot_* de
+    la celda, y las coordenadas de cada línea salen de
+    visual.posicion_lineas_rotulo. Ni una suma paralela — es D71 aplicado a lo
+    que se pinta.
+
+    LOS TAGS SON NECESARIOS, y no un adorno. Un draw_text es hijo del drawlist
+    y no se puede "actualizar": o se reemplaza o se acumula encima del
+    anterior, y el texto viejo asomando bajo el nuevo es ilegible sin ser un
+    error. Con tag por modelo y línea, cada repintado borra exactamente lo
+    suyo.
+
+    ⚠️ EL COLOR REPITE LA PARTICIÓN QUE texto_rotulo YA HACE, y es una deuda
+    consciente: "esperando" y "sin mapa" son AUSENCIAS y van atenuadas, pero
+    texto_rotulo devuelve dos cadenas y no dice cuál de los tres casos produjo.
+    Comparar linea1 con las constantes de config funcionaría hoy y sería frágil
+    —bastaría una clase que se llamase igual—, así que se repite la condición.
+    La forma de cerrarlo sería que texto_rotulo devolviera también el caso, y
+    eso toca visual.py, que está fuera del alcance de este commit.
+    """
+    modelo_id = modelo_dict["id"]
+    nombres = orq.motor.nombres_clase
+
+    # Guarda de arranque. Ver el comentario de sincronizar_celdas sobre por qué
+    # hoy no es alcanzable y por qué se pone igualmente.
+    if nombres is None:
+        raise RuntimeError(
+            f"_dibujar_rotulo: motor.nombres_clase es None con el enjambre ya "
+            f"montado (modelo id={modelo_id}). app.cargar_dataset() lo llena "
+            f"ANTES de que regenerar_enjambre() cree motor.modelos, y sin "
+            f"modelos no hay rejilla que dibujar, así que llegar aquí con None "
+            f"significa que ese orden se rompió — un cambio de dataset que "
+            f"falle a medias es el camino previsto (§7.4). Sin esta guarda el "
+            f"fallo sería un TypeError dentro de visual.texto_rotulo, en el "
+            f"bucle de render y sin decir de dónde viene.")
+
+    recibido = modelo_dict["grad_cam_recibido"]
+    resultado = modelo_dict["grad_cam_actual"]
+    linea1, linea2 = visual.texto_rotulo(
+        recibido, resultado, modelo_dict["grad_cam_epoca"], nombres)
+    (p1, p2) = visual.posicion_lineas_rotulo(celda, linea1, linea2)
+
+    atenuado = (not recibido) or (resultado is None)
+    color = config.COLOR_ATENUADO if atenuado else config.COLOR_TEXTO
+
+    for tag, texto, pos in ((f"rotulo_l1_{modelo_id}", linea1, p1),
+                            (f"rotulo_l2_{modelo_id}", linea2, p2)):
+        if dpg.does_item_exist(tag):
+            dpg.delete_item(tag)
+        # La cadena vacía NO se dibuja: un draw_text de "" es un item más que
+        # mantener, borrar y contar, sin un solo píxel a cambio.
+        if not texto:
+            continue
+        dpg.draw_text(pos, texto, size=config.TAM_TEXTO_ROTULO, color=color,
+                      tag=tag, parent=TAG_DRAWLIST_ENJAMBRE)
+
+
 def sincronizar_celdas():
     """Monta, redimensiona y refresca la rejilla del enjambre. La llama
     main.py UNA VEZ POR FRAME, en el segundo tiempo — el de pintar.
@@ -379,6 +465,22 @@ def sincronizar_celdas():
 
     Conserva las guardas does_item_exist, como sincronizar_controles y
     sincronizar_notificacion: esto puede correr antes de que los tags existan.
+
+    motor.nombres_clase A None NO ES ALCANZABLE DESDE AQUÍ HOY, y aun así
+    _dibujar_rotulo lo comprueba. Lo que sostiene el "no es alcanzable" son
+    cuatro hechos del disco, no la costumbre: (1) cargar_dataset() es el único
+    que escribe nombres_clase; (2) arrancar() lo llama ANTES de
+    regenerar_enjambre(), que es el único que crea motor.modelos; (3) esta
+    función vuelve temprano si firma_enjambre() es None, y lo es sin modelos;
+    y (4) las dos llamadas de arrancar() corren seguidas en el hilo principal,
+    sin que el render loop pueda meter un frame entre medias.
+
+    El cuarto hecho es el que caduca. Hoy NO EXISTE ningún control de cambio de
+    dataset —estados.app.dataset se fija en el constructor y nadie lo mueve—,
+    pero §7.4 de la spec ya lo describe, y ese día cargar_dataset() correrá con
+    un enjambre montado. Si fallara a medias dejaría el carrete del dataset
+    nuevo con los nombres del viejo, o con None. Por eso la guarda se pone
+    ahora, mientras es barata.
     """
     global _rejilla_actual, _firma_montada, _geometria_sucia
     global _seleccion_pintada
@@ -423,6 +525,7 @@ def sincronizar_celdas():
         _firma_montada = firma
         _geometria_sucia = True
         _claves_pintadas.clear()
+        _claves_rotulo.clear()
         _seleccion_pintada = None
 
     # (2-bis) La selección cambió sin pasar por el clic. Ocurre al Reiniciar,
@@ -459,6 +562,15 @@ def sincronizar_celdas():
         dpg.configure_item(TAG_DRAWLIST_ENJAMBRE,
                            width=ancho_util, height=alto_franja)
         dpg.delete_item(TAG_DRAWLIST_ENJAMBRE, children_only=True)
+        # ⚠️ ESTO SE VACÍA AQUÍ Y NO EN OTRO SITIO, y la asimetría con
+        # _claves_pintadas es real, no un descuido. La TEXTURA de una celda
+        # sobrevive a este delete_item: vive en el registro de texturas y el
+        # draw_image solo la referencia, así que _claves_pintadas sigue siendo
+        # cierta después. Los draw_text NO: son primitivas HIJAS del drawlist y
+        # acaban de desaparecer. Sin este clear, _claves_rotulo diría que el
+        # rótulo ya está pintado y no se volvería a dibujar — los rótulos se
+        # esfumarían al redimensionar la ventana, en silencio y solo entonces.
+        _claves_rotulo.clear()
         seleccionado = orq.motor.modelo_seleccionado
         for celda in _rejilla_actual.celdas:
             modelo_dict = orq.motor.modelos[celda.indice]
@@ -495,9 +607,28 @@ def sincronizar_celdas():
 
     lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
 
-    # (5) Refresco por celda, con la clave triple de D73.
-    for modelo_dict in orq.motor.modelos:
+    # (5) Refresco por celda: la TEXTURA con la clave triple de D73, y el
+    # RÓTULO con la suya, que es otra. Las dos comprobaciones son
+    # independientes y ninguna corta a la otra con un `continue`: dependen de
+    # cosas distintas y cambian en momentos distintos — ver _clave_rotulo.
+    if len(_rejilla_actual.celdas) != len(orq.motor.modelos):
+        raise RuntimeError(
+            f"sincronizar_celdas: la rejilla tiene "
+            f"{len(_rejilla_actual.celdas)} celdas y el enjambre "
+            f"{len(orq.motor.modelos)} modelos. Se emparejan POR POSICIÓN, así "
+            f"que un desajuste rotularía cada celda con los datos de otro "
+            f"modelo — legible y falso. La firma del enjambre debería haber "
+            f"forzado la reconstrucción antes de llegar aquí.")
+
+    for celda, modelo_dict in zip(_rejilla_actual.celdas, orq.motor.modelos):
         modelo_id = modelo_dict["id"]
+
+        # (5b) El rótulo, ANTES de la posible salida por clave de textura.
+        clave_rot = _clave_rotulo(modelo_dict)
+        if _claves_rotulo.get(modelo_id) != clave_rot:
+            _dibujar_rotulo(celda, modelo_dict)
+            _claves_rotulo[modelo_id] = clave_rot
+
         clave = (estados.app.token_visual,
                  modelo_dict["grad_cam_epoca"],
                  orq.motor.imagen_activa_idx)
