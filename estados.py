@@ -166,10 +166,10 @@ def actualizar_notificacion():
 
 # Mensajes estándar de notificación (§9.4 de la spec de TalleRNA, adaptado)
 MSG_CAMBIO_IGNORADO   = "Cambio ignorado durante entrenamiento"
-MSG_BARRA_DETENIDA    = "Animación detenida — configuración regenerada"
-MSG_MODULO_CAMBIADO   = "Módulo cambiado — enjambre reiniciado"
+MSG_BARRA_DETENIDA    = "Animación detenida · configuración regenerada"
+MSG_MODULO_CAMBIADO   = "Módulo cambiado · enjambre reiniciado"
 MSG_EPOCAS_MAX        = "Épocas máximas alcanzadas sin convergencia"
 MSG_TODOS_DIVERGIERON = "Todas las trayectorias divergieron"
 MSG_HILO_OCUPADO      = "Hilo de entrenamiento aún activo"
-MSG_ERROR_HILO        = "Error en el entrenamiento — ver consola"
-MSG_VISUAL_DETENIDA   = "Visualización detenida — ver consola"
+MSG_ERROR_HILO        = "Error en el entrenamiento · ver consola"
+MSG_VISUAL_DETENIDA   = "Visualización detenida · ver consola"

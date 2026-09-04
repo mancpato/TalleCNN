@@ -607,15 +607,15 @@ def construir_ventana_raiz() -> dict:
 
         with dpg.group(horizontal=True):
             construir_panel_vacio(config.TAG_PANEL1, g["ancho_izq"],
-                                  g["alto_sup"], "Panel 1 — Enjambre Grad-CAM")
+                                  g["alto_sup"], "Panel 1 · Enjambre Grad-CAM")
             construir_panel_vacio(config.TAG_PANEL2, g["ancho_der"],
-                                  g["alto_sup"], "Panel 2 — Curvas de pérdida")
+                                  g["alto_sup"], "Panel 2 · Curvas de pérdida")
 
         with dpg.group(horizontal=True):
             construir_panel_vacio(config.TAG_PANEL3, g["ancho_izq"],
-                                  g["alto_inf"], "Panel 3 — Controles")
+                                  g["alto_inf"], "Panel 3 · Controles")
             construir_panel_vacio(config.TAG_PANEL4, g["ancho_der"],
-                                  g["alto_inf"], "Panel 4 — Estadísticas")
+                                  g["alto_inf"], "Panel 4 · Estadísticas")
 
     construir_panel3_controles()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
