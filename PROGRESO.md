@@ -2594,14 +2594,22 @@ preparada en vez de improvisarla.
 
 ---
 
-### §4.3.b — la rejilla del enjambre (D68–D74) 🔄 EN CURSO
+### §4.3.b — la rejilla del enjambre (D68–D76) ✅ CERRADA
 
-**⚠️ NO ESTÁ CERRADA.** Las piezas **puras** están escritas, verificadas y
-comprometidas; **los píxeles todavía no existen**. Falta el **cableado a Dear
-PyGui** —§4.3.b(4b)— y los adornos de interacción de §4.3.b(4c). Panel 1 sigue
-**vacío**, y esa es hoy la conducta correcta.
+**CERRADA EN CÓDIGO, en nueve commits, de `1a4fb34` a `b429ca4`.** Panel 1
+dibuja la rejilla del enjambre: una celda por modelo, el fondo del carrete, el
+Grad-CAM encima, el borde del color del modelo y la selección por clic. Las
+piezas **puras** de los cuatro primeros commits ya estaban verificadas sin
+ventana; lo que entra después es el **cableado** —§4.3.b(4b)—, los **adornos de
+interacción** —§4.3.b(4c)— y el arreglo del canal visual que el cableado
+destapó (**I20**).
 
-#### Los cuatro commits, y qué aporta cada uno
+**Dos decisiones nuevas, D75 y D76, no estaban previstas al abrir la
+subtarea**: nacieron del clic y del fallo que el clic destapó, y las dos
+**tocan el canal visual**, que §4.3 declaraba no tocar. Su apartado registra
+por qué la frontera se cruzó y con qué autorización.
+
+#### Los nueve commits, y qué aporta cada uno
 
 | Commit | Qué entra |
 |---|---|
@@ -2609,6 +2617,11 @@ PyGui** —§4.3.b(4b)— y los adornos de interacción de §4.3.b(4c). Panel 1 
 | `d236c49` | **El fondo de la celda.** `datos.tensor_a_fondo`, y `experimentos/verificar_43b_fondo.py` con **6/6** y **dos** controles negativos. **Cierra I15.** |
 | `f5f7f49` | **La retirada del andamio.** 178 líneas borradas, **ninguna añadida**, en `app.py`, `ui.py` y `main.py`. **Cierra RP05 e I16.** |
 | `4673fee` | **Las constantes y el contenido de la celda.** Cuatro constantes en `config.py`, `visual.rgba_celda`, y `experimentos/verificar_43b_celda.py` con **7/7** y control negativo. |
+| `8b3e928` | **El motor expone lo que la rejilla lee.** `app.fondo_carrete` con su caché, `app.firma_enjambre`, y la marca `grad_cam_recibido` que D74 exigía en el diccionario de cada modelo (`enjambre._crear_modelo`). Arnés `experimentos/verificar_43b_motor.py`, **6/6**, con control negativo sobre la **celda fallida**. |
+| `dbe4e48` | **La rejilla en pantalla — los primeros píxeles.** `config.MARGEN_INTERIOR_PANEL`, `config.LUT_CAM` y los tags de la lista de dibujo; en `ui.py`, `sincronizar_celdas`, `marcar_geometria_sucia`, `_medir_franja`, `_destruir_rejilla` y `al_redimensionar`. |
+| `28faa2e` | **La clave viaja por las colas (D76).** `visualizador.ClaveVisual`, tipo con nombre, publicada por `app.solicitar_visual` y comparada **tal cual** en `app.procesar_paquetes`. **Arregla I20**, el canal roto. Arnés `experimentos/verificar_43b_clave.py`, **4/4**, cuyo control negativo **reproduce ese bug exacto**. |
+| `8cbb1b8` | **Bordes de color y selección por clic.** `app.seleccionar_modelo`, y en `ui.py` el manejador `_cb_clic_enjambre` apoyado en `visual.celda_en_punto`. Grosor **3 px**, **5 px** en el seleccionado, con el color leído del **diccionario del modelo** y no de una tabla local. |
+| `b429ca4` | **Retirada de las dos instrumentaciones temporales**: la línea por época de D61(2) y la medición del rectángulo de §4.3.b(4b). **El aviso de celdas fallidas SE QUEDA**: es permanente hasta que el anillo de estado de §4.3.c distinga en pantalla "falló" de "aún no ha llegado nada". |
 
 Los tres archivos que tocó `f5f7f49` quedaron **byte a byte idénticos a su
 estado previo a §4.3.a**: el andamio no dejó ni un espaciado ni un comentario
@@ -2727,22 +2740,92 @@ llega en **§4.3.b(4b)**, y hasta entonces **no se documenta en la §14 de la
 spec** — documentar un campo que no existe es exactamente la clase de deriva
 que I18 registra.
 
-#### D68 y D73 NO están en la spec, y no es un olvido
+#### D75 — el modelo seleccionado entra en la CLAVE de petición visual
 
-De las siete, **cinco** quedaron registradas en `TalleCNNspec.md` §7.2 —D69,
-D70, D71, D72 y D74—. **D68 y D73 se dejaron fuera a propósito.** La spec manda
-sobre **cómo funciona el sistema HOY**, y ni el presupuesto vertical de Panel 1
-ni el refresco por clave triple **existen en código**: entran en
-**§4.3.b(4b)**, y ahí es cuando se documentan. Escribirlas ahora sería
-documentar comportamiento inexistente, que es exactamente la deriva que **I18**
-registra — información correcta en un sitio que no dice lo que el código dice.
-Mientras tanto viven aquí, que es donde este documento manda: en las decisiones
-y su porqué.
+La clave del canal visual pasa de **(token, época)** a **tres campos**: token
+de vigencia, época y **`modelo_seleccionado`**.
 
-#### Las cuatro constantes, y por qué su procedencia no es la misma
+**El tercero NO se puede inferir de los otros dos.** Un cambio de selección
+**no mueve el token** —el enjambre es el mismo— y **no mueve la época** —el
+entrenamiento no ha avanzado—, así que sin ese campo **no existe señal alguna**
+de que hay que recalcular. Sin él, al hacer clic el **borde grueso se movería**
+pero el **canal visual no se enteraría**: en reposo, los mapas de
+características podrían quedarse en el modelo anterior **indefinidamente**.
 
-Las cuatro son **PROVISIONALES**, con el mismo trato que `ALFA_CAM_MAX` y por
-la misma razón: un valor anotado como definitivo se hereda sin revisar.
+**Se decidió al escribir el clic, pero se COMPROMETIÓ con D76**, en `28faa2e`,
+y no en `8cbb1b8`. La razón es que D75, aplicada sola, **rompe el canal** —ver
+**I20**—, y D76 es lo que lo arregla: **un arreglo no puede ir sin su causa**.
+Por eso **no existe ningún commit con D75 sin D76**, y buscarlo no dará nada.
+
+#### D76 — la CLAVE viaja por las colas, como tipo con nombre
+
+Por `cola_peticiones` y `cola_paquetes` viaja ahora la **clave entera**
+—`visualizador.ClaveVisual`— donde antes viajaba **solo el token**. El hilo
+visual la **transporta sin interpretarla**, que es exactamente lo que **D47(d)**
+ya decía del token, y `app.procesar_paquetes` **compara la clave que volvió**
+en vez de **reconstruirla**.
+
+**Por qué un tipo CON NOMBRE y no una tupla anónima.** Una tupla que cruza un
+hilo **no documenta qué lleva ni en qué orden**: quien la recibe tiene que
+saberlo de memoria o ir a leer quien la puso. Un `NamedTuple` lleva los nombres
+consigo, y el desajuste de campos —que es justo lo que causó **I20**— deja de
+ser un acierto de posición para pasar a ser un error visible.
+
+**Alternativa descartada: reconstruir la clave desde el paquete.** Era **una
+línea** —añadir el tercer campo también en el sitio que compara— y habría
+arreglado el síntoma. Se descartó porque **dejaba en pie el mecanismo que causó
+el fallo**: dos sitios que construyen la misma clave y que **hay que acordarse
+de sincronizar**. D76 elimina el segundo sitio; ya no hay nada que sincronizar.
+
+**⚠️ ESTO CRUZA UNA FRONTERA DECLARADA, y se registra como EXCEPCIÓN, no como
+precedente.** `CLAUDE.md` y la entrada de §4.3 dicen que **§4.3 no cambia el
+canal visual**: lee `grad_cam_actual`, `grad_cam_epoca`, `feature_maps` y
+`feature_maps_epoca`, y los dibuja. D75 **ya la había cruzado** al ampliar la
+clave, y llegado ese punto solo quedaban dos salidas: **terminar de cruzarla o
+volver atrás** y renunciar al refresco por selección. **Autorizada
+explícitamente por Miguel** para esta subtarea. Lo que **no** autoriza es que
+la próxima subtarea de §4.3 toque el canal por su cuenta: cualquier otro cambio
+del canal vuelve a necesitar decisión propia.
+
+#### D68 y D73 faltaron en la spec durante tres commits, y no fue un olvido
+
+**Este subapartado ya no describe el presente: es el registro de POR QUÉ
+faltaron.** De las siete decisiones de apertura, **cinco** quedaron registradas
+en `TalleCNNspec.md` §7.2 desde el primer momento —D69, D70, D71, D72 y D74—.
+**D68 y D73 se dejaron fuera a propósito**, y así estuvieron desde `4673fee`
+hasta `dbe4e48`.
+
+El motivo: la spec manda sobre **cómo funciona el sistema HOY**, y cuando se
+tomaron esas dos decisiones ni el presupuesto vertical de Panel 1 ni el refresco
+por clave existían **en código**. Escribirlas entonces habría sido **documentar
+comportamiento inexistente**, que es exactamente la deriva que **I18** registra
+— información correcta en un sitio que no dice lo que el código dice. Mientras
+tanto vivieron aquí, que es donde este documento manda: en las decisiones y su
+porqué.
+
+**AHORA SÍ EXISTEN EN CÓDIGO.** D68 entró con `config.FRACCION_FRANJA_ENJAMBRE`
+consumida por `ui._medir_franja`, y D73 con `ui.sincronizar_celdas`, ambas en
+`dbe4e48`. **Entran en `TalleCNNspec.md` §7.2 con la documentación de cierre de
+§4.3.b**, en su propio commit y no en éste. Lo mismo vale para **D75 y D76**,
+que nacieron ya con código detrás: van en esa misma pasada de documentación.
+
+**⚠️ AL DOCUMENTARLAS, NO CONFUNDIR LAS DOS CLAVES.** La **clave triple de
+D73** sigue siendo triple y **D75 no la tocó**: vive en `ui.sincronizar_celdas`
+y decide **CUÁNDO SE REPINTA UNA CELDA**, con el token, la **época del mapa de
+ESE modelo** y el índice del carrete. La que D75 amplió a tres campos es
+**otra**: `visualizador.ClaveVisual`, que decide **QUÉ SE LE PIDE AL HILO
+VISUAL**, y lleva token, época del enjambre y modelo seleccionado. Comparten el
+token y se parecen lo bastante como para que el aviso esté escrito también en
+el cuerpo de `app.sincronizar_peticion_visual`. Confundirlas lleva a añadirle
+campos a la que no era.
+
+#### Las seis constantes, y por qué su procedencia no es la misma
+
+**Fueron cuatro al abrir la subtarea y son SEIS al cerrarla**: `dbe4e48` añadió
+`MARGEN_INTERIOR_PANEL` y `LUT_CAM`. Las **cuatro de apertura** son
+**PROVISIONALES**, con el mismo trato que `ALFA_CAM_MAX` y por la misma razón:
+un valor anotado como definitivo se hereda sin revisar. **Las dos de `dbe4e48`
+no comparten ese estatuto**, y por eso van aparte más abajo.
 
 - `SEPARACION_CELDA`, `LADO_CELDA_MAX` y `ALTO_ROTULO_CELDA` son los valores
   con los que **se verificó la geometría** en `verificar_43b_geometria.py`.
@@ -2754,25 +2837,51 @@ la misma razón: un valor anotado como definitivo se hereda sin revisar.
   ~344 restantes a medias con la galería (§7.3). **Los tres sumandos son
   SUPUESTOS SIN MEDIR.**
 
-**⚠️ Los lados anotados son ESTIMACIÓN SUPERIOR, no predicción.** Con el
-viewport por defecto —`ancho_izq = 768`, `alto_sup = 479`— salen **138** con
-tres o cuatro modelos, **121** con seis y **89** con ocho, y el techo
-`LADO_CELDA_MAX` **no se dispara** en ninguno: el alto corta con tres y cuatro,
-el ancho con seis y ocho. Pero esos números salen del ancho del **PANEL
-COMPLETO**, y el que la rejilla recibirá de verdad es el **INTERIOR del
-`child_window`**, menor en el relleno y el borde. Ese descuento **no está
-medido**: se mide en §4.3.b(4b) con `get_item_rect_size`, igual que ya hace
-`ui._ajustar_spacer_barra` con el grupo de la barra.
+Las dos que entraron con el cableado, en `dbe4e48`:
+
+- `MARGEN_INTERIOR_PANEL = 18` **nació como suposición** —dos rellenos de 8 más
+  dos bordes de 1— y **quedó VALIDADO POR MEDICIÓN** en la corrida con pantalla
+  de §4.3.b(4c); la nota que lo recoge entró en `config.py` con `b429ca4`, el
+  mismo commit que retiró el instrumento que lo midió. **Ya no es provisional**,
+  pero deja de serlo bajo una condición explícita: el relleno y el borde **salen
+  del tema de Dear PyGui**, así que si el tema cambia hay que **volver a
+  medirlo**, no ajustarlo a ojo.
+- `LUT_CAM = "inferno"` guarda el **NOMBRE** de la tabla, no la tabla:
+  `config.py` **no importa `visual`** y no debe. Existe como constante y no como
+  literal porque **D65** pasa la tabla **por parámetro**, para que **D67** pueda
+  usar otra en la época cero; un `"inferno"` cableado dentro de `ui.py` sería lo
+  primero que estorbara al llegar §4.3.c.
+
+**⚠️ Los lados anotados aquí eran ESTIMACIÓN SUPERIOR — y YA NO LO SON.** Lo
+que se estimó, con el viewport por defecto y partiendo del ancho del **PANEL
+COMPLETO** (`ancho_izq = 768`, `alto_sup = 479`), fue **138** con tres o cuatro
+modelos, **121** con seis y **89** con ocho. La objeción que acompañaba a esos
+números era correcta: el ancho que la rejilla recibe de verdad es el
+**INTERIOR del `child_window`**, menor en el relleno y el borde, y ese descuento
+no estaba medido.
+
+**Se midió en §4.3.b(4c)**, con `get_item_rect_size` sobre la lista de dibujo
+—igual que ya hacía `ui._ajustar_spacer_barra` con el grupo de la barra—, y el
+resultado es **750×172** de interior útil. **Los lados reales son 138, 138, 118
+y 86.** Los dos que cambian son exactamente los dos que **cortaba el ancho**
+—seis y ocho, tres píxeles menos cada uno—, y los que **cortaba el alto** —tres
+y cuatro— **no se movieron**: la estimación falló donde tenía que fallar, que es
+la comprobación de que ambos números describen el mismo mecanismo.
+`LADO_CELDA_MAX` **sigue sin dispararse** en ninguno de los cuatro. El detalle
+completo, con el margen de 748 de 750 y 744 de 750, está más abajo en **La
+validación del margen**.
 
 #### Evidencia
 
-Cuatro arneses, **27 verificaciones**, todas por consola y sin ventana:
+Seis arneses, **37 verificaciones**, todas por consola y sin ventana:
 
 | Arnés | Veredicto | Controles negativos |
 |---|---|---|
 | `verificar_43b_geometria.py` | 7/7 | **tres**, uno por unidad mutada |
 | `verificar_43b_fondo.py` | 6/6 | **dos** — el segundo hizo falta |
 | `verificar_43b_celda.py` | 7/7 | uno |
+| `verificar_43b_motor.py` | 6/6 | uno, sobre la **celda fallida** |
+| `verificar_43b_clave.py` | 4/4 | uno, que **reproduce I20** |
 | `verificar_43a.py` (regresión) | 7/7 | el suyo, de §4.3.a |
 
 Y los **nueve arneses sin ventana** pasan tras la retirada del andamio, seis de
@@ -2792,17 +2901,74 @@ que sigue vivo de cara a los rótulos de §4.3.c.
 Y apareció una anomalía de tiempos que **no está explicada** y queda registrada
 como **I19**.
 
-#### Qué falta para cerrar §4.3.b
+#### La validación del margen: de suposición a número medido
 
-- **§4.3.b(4b) — el cableado.** Medir el interior del `child_window` con
-  `get_item_rect_size` para sustituir la estimación superior por el ancho real,
-  añadir el campo booleano que D74 necesita, montar las texturas dinámicas de
-  la rejilla y refrescarlas con la clave triple de D73. `ALFA_CAM_MAX` recupera
-  ahí su consumidor de producción, que perdió en `f5f7f49`.
-- **§4.3.b(4c)** — los colores de §11 por celda, el clic de selección sobre
-  `celda_en_punto`, y **retirar la instrumentación de consola de D61(2)**, que
-  **NO se retiró** al quitar el andamio **a propósito**: con Panel 1 vacío era
-  la única evidencia de que el canal visual seguía vivo.
+`config.MARGEN_INTERIOR_PANEL = 18` **era una suposición** —dos rellenos de 8
+más dos bordes de 1— y quedó **CONFIRMADO por medición independiente** en la
+PCU: la **lista de dibujo mide 750×172**, exactamente el ancho útil calculado
+sobre un Panel 1 de **768×479**.
+
+Con eso, los cuatro lados **dejan de ser estimación superior** y pasan a ser el
+**número real** con el viewport por defecto:
+
+| Modelos | Lado de celda | Qué corta |
+|---|---|---|
+| 3 y 4 | **138** | el alto de la franja |
+| 6 | **118** | el ancho |
+| 8 | **86** | el ancho |
+
+Con **seis** la rejilla ocupa **748 de 750**, y con **ocho**, **744**: margen
+**estrecho pero real**. La nota de `config.py` que lo recoge es la que hay que
+mirar si alguien cambia `FRACCION_FRANJA_ENJAMBRE`, el ancho del panel o el
+tema de Dear PyGui.
+
+#### Por qué hizo falta una MEDICIÓN INDEPENDIENTE
+
+La instrumentación imprimía un **ancho útil** que **no verificaba nada**:
+era `panel − MARGEN_INTERIOR_PANEL`, es decir, **la propia resta impresa** —
+nuestra suposición con otro formato, comparándose consigo misma. **Solo el
+rectángulo real de la lista de dibujo**, medido con `get_item_rect_size`, era
+un dato **ajeno** a esa suposición, y es su coincidencia con el ancho útil lo
+que dice que el 18 es correcto y no corto ni largo. Es la misma forma del
+hallazgo de **I16**: una cifra que se ofrece como evidencia y que **no puede
+salir mal**, no es evidencia.
+
+#### El hallazgo de la corrida: con pocas celdas, el ancho no manda
+
+**Con tres celdas, ensanchar la ventana NO agranda las celdas: solo las
+recentra.** El tamaño lo gobierna el **alto de la franja**, porque el mínimo de
+D70 lo fija ahí y no en el ancho. Dicho de otro modo: el tamaño de celda de los
+**módulos de pocos modelos** lo decide **`FRACCION_FRANJA_ENJAMBRE`**, no el
+ancho del panel — y esa constante es precisamente la que **no se ha probado
+nunca** y sigue anotada como provisional.
+
+#### El hueco de cobertura, DECLARADO
+
+`experimentos/verificar_ui_sync.py` pasa sus **tres** verificaciones, pero
+**ninguna llama a `ui.sincronizar_celdas`**: ese arnés cubre los **controles**
+y la **notificación**, no la **rejilla**. `ui.py` creció **más de trescientas
+líneas** en esta subtarea y ese arnés **no las ejercita**.
+
+Lo nuevo lo cubren los **arneses sin ventana** —geometría, fondo, celda, motor
+y clave— más las **corridas en pantalla** de abajo. **Es hueco declarado, no
+olvido**: se anota aquí para que nadie lea "verificar_ui_sync pasa" como si
+significara que la rejilla está cubierta.
+
+#### La verificación EN PANTALLA, que aquí fue el veredicto
+
+Donde el arnés no llegaba, el veredicto lo dio la corrida con ventana. Lo
+comprobado, uno por uno:
+
+- **Tres celdas con mapas visiblemente distintos entre sí** — no una imagen
+  repetida tres veces, que es el fallo que un cableado por índice equivocado
+  produciría.
+- **Refresco por época**: el contenido cambia al avanzar el entrenamiento.
+- **Negro al arrancar y al reiniciar**, hasta el primer paquete — D74(1)
+  funcionando, y la prueba de que `grad_cam_recibido` nace y renace en `False`.
+- **Bordes de color** por modelo, con el **grueso saltando al clic**.
+- **Clic fuera de toda celda sin efecto**, y **clic rápido sin trabar** la
+  interfaz.
+- **Redimensionado sin recorte** de la última celda.
 
 ---
 
@@ -3271,6 +3437,36 @@ más exigente. Confundir las dos cosas lleva a podar el caso "inútil" y perder
 cobertura. Regla: al documentar por qué un caso está en un arnés, decir si está
 por lo que **atrapa** o por lo que **cubre**.
 
+**A5 — Un cambio de clave hay que hacerlo en LOS DOS EXTREMOS A LA VEZ, porque
+el extremo que no se toca NO FALLA: solo deja de coincidir.** En §4.3.b, D75
+amplió la clave del canal visual de dos campos a tres en el sitio que la
+**publica**, y el sitio que la **reconstruía para comparar** se quedó con dos.
+Una comparación de tuplas de **distinta longitud** no es un error: **devuelve
+falso, educadamente**, y el canal se apagó **sin una sola excepción**. Si
+hubiera lanzado, se habría visto en el **primer arranque**. Regla: al ampliar
+una clave, un identificador o cualquier valor que **se construya en más de un
+sitio**, buscar **todos** los sitios antes de tocar el primero — y, mejor
+todavía, dejar **uno solo**, que es lo que hizo D76. Ver **I20**.
+
+**A6 — Un docstring CORRECTO no protege de nada cuando lo desincronizado es
+código con código.** El de `app.procesar_paquetes` describía **con exactitud**
+lo que el código hacía, y **lo que el código hacía era el bug**. No había
+deriva entre prosa y código —la clase de fallo que **I18** registra—, sino
+entre **dos trozos de código** que tenían que coincidir y no coincidían. **La
+revisión por lectura no puede atrapar esto**: leer la función rota y su
+docstring da la impresión de un par bien sincronizado. Solo una **verificación
+que ejecute los dos extremos** —la clave que sale y la que vuelve— lo delata.
+Ver **I20**.
+
+**A7 — Un fallo cuyo ÚNICO síntoma se imprime AL CERRAR es un fallo sin
+síntoma.** El contador de paquetes superados **subía correctamente**: el
+instrumento funcionaba. Pero se imprime **al salir**, cuando ya **nadie mira la
+pantalla** que se quedó negra, y para entonces la sesión de trabajo ha
+terminado. Regla: un **contador de anomalías** necesita un **momento de lectura
+que coincida con el momento en que la anomalía importa**. Si solo se lee al
+final, no es un aviso: es una **autopsia**, y solo sirve si alguien ya
+sospechaba.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -3395,13 +3591,15 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
 | I17 | **La raya larga no renderiza en Dear PyGui.** Los títulos de panel salen como `Panel 1 ? Enjambre Grad-CAM`: el carácter `—` (raya larga) **no está en la fuente por defecto**. Los acentos y la `×` **sí** se ven (`pérdida`, `Épocas máx.`), así que el hueco es de **puntuación general** y **no** de Latin-1. **NO viene de §4.3.a**, es anterior — se registra ahora porque **los rótulos de §4.3.c usarán ese carácter** y saldría el mismo `?` bajo cada celda del enjambre. |
 | I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. |
-| I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. |
+| I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. **⚠️ ACTUALIZACIÓN §4.3.b — LO QUE FALTABA YA NO ES INSTRUMENTAR.** La instrumentación pedida **YA EXISTE**: las líneas de entrenamiento imprimen la duración **por modelo y por época**, y en **todas** las corridas de §4.3.b los tres modelos se mantuvieron en **1.4–1.5 s**, **sin reaparición del pico**. **NO SE CIERRA**: una ausencia no es prueba, y el pico sigue siendo **n=1**. Lo que cambia es el *qué haría falta*: no hace falta instrumentar —eso está hecho—, hace falta **que vuelva a ocurrir**, y entonces es un bug, **o que pasen suficientes sesiones sin que ocurra**, y entonces se cierra como ruido. |
+| I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. |
 
 
 ## BUGS / ISSUES RESUELTOS
 
 | ID | Descripción |
 |----|-------------|
+| I20 | **El canal visual quedó ROTO por un cambio de clave hecho en UN SOLO extremo.** **QUÉ PASÓ**: **D75** amplió la clave de petición de **dos campos a tres**, pero la clave se construía en **DOS SITIOS** —`app.solicitar_visual` la **publicaba**, y `app.procesar_paquetes` la **RECONSTRUÍA** al comparar, formando `(token, paquete.epoca)`— y **solo se cambió el primero**. Una tupla de **dos** nunca es igual a una de **tres**, así que **NINGÚN paquete pudo volver a aplicarse**: `grad_cam_recibido` **jamás pasó a True** y las tres celdas se quedaron en **negro para siempre**. **POR QUÉ NO SE VIO**: **no lanza** —comparar tuplas de distinta longitud es legal y devuelve `False`—, **no avisa**, y el **único síntoma** era el contador de paquetes superados, que **solo se imprime al cerrar**. Y el **docstring de `procesar_paquetes` describía CORRECTAMENTE el código roto**, así que **leerlo no delataba nada**. **CÓMO SE ENCONTRÓ**: por el **contador al cerrar** y por **descarte** —volver al commit anterior devolvía las imágenes—, **no por lectura del código**. **QUÉ FALTABA**: **ninguna verificación comparaba la clave publicada con la que volvía**. Ahora la hay: `experimentos/verificar_43b_clave.py`, **4/4**, cuyo **control negativo reproduce este bug exacto**. **✅ CERRADA en `28faa2e` por D76**, que elimina el segundo sitio: la clave **viaja como dato** por las colas y ya no hay nada que sincronizar. **⚠️ NO BUSQUES EL COMMIT CULPABLE**: el estado con **D75 sin D76** existió **solo en el árbol de trabajo** y **NUNCA se comprometió**, precisamente porque un arreglo no puede ir sin su causa. Buscar un commit con D75 sola **no dará nada**. |
 | I16 | **La verificación extra del andamio NO discrimina.** La cifra ofrecida como evidencia de que la celda no era un cuadro plano fue `varianza espacial del RGB: 0.056898 (0.0 sería un cuadro plano)`. **No sirve**: una imagen de Fashion-MNIST **sin ningún mapa encima** también tiene varianza espacial, así que una `componer_celda` que **ignorase el mapa** pasaría esa comprobación — precisamente lo que el **control negativo** del arnés demuestra que hay que poder detectar. Un reshape equivocado en la conversión `(C,H,W)→(H,W)` **tampoco** se detectaría. **LO QUE SÍ DISCRIMINARÍA, y sin montar ventana**: componer **dos veces**, una con el mapa real y otra con un mapa de ceros, y medir la **diferencia máxima entre ambas salidas** — distinta de cero, y con su **posición** donde el mapa es alto. Muere con el andamio en §4.3.b, pero **mientras viva, su verificación no vale como evidencia**. **✅ CERRADA en `f5f7f49`, por desaparición de su objeto.** La verificación que no discriminaba era del andamio y murió con él. No se "arregló": dejó de existir, que para una prueba que no probaba nada es el desenlace correcto. |
 | I15 | **Rama de tres canales escrita y NUNCA ejecutada.** La conversión de `(3,H,W)` a `(H,W,3)` en `_andamio_celda_43a` (`app.py`, rama `else` del `if tensor.shape[0] == 1`) **no se ha corrido ni una vez**: la única corrida fue **Fashion-MNIST, de un canal**. **Que V6 pase NO cubre esto** — V6 prueba `componer_celda` recibiendo **ya** un `(H,W,3)` bien formado, no la conversión que se lo entrega, que es la pieza sin ejercitar. Es exactamente el modo de fallo que atrapó **V2 en §4.1.b**, donde la variante rota con `.reshape(H,W,3)` daba las tres medias **casi idénticas** y hubo que **medirlas** para verlo: a ojo, la celda era plausible. **Se pisa al primer arranque con SVHN.** **✅ CERRADA DEL TODO en `f5f7f49`.** La rama nueva y verificada entró en `d236c49` (`datos.tensor_a_fondo`, V2 del arnés la ejercita con valor, mu y sigma distintos por canal), pero hasta `f5f7f49` **convivían dos ramas**: la nueva y la vieja del andamio, que seguía sin ejecutarse. La incidencia no era "falta una función" sino "hay código no ejecutado", y eso no se cierra escribiendo la buena: se cierra borrando la mala. |
 | I14 | **Carrera del dict de snapshots en el ensamblado de la petición visual.** `app.solicitar_visual()` iteraba `modelo_dict["snapshots"]` a nivel de Python en el **hilo principal** mientras el hilo de entrenamiento inserta claves (`enjambre.paso_modelo`) y las borra (`enjambre._purgar_snapshots_posteriores`, `app._revertir_epoca_abortada`). Dos ventanas con una sola causa —`snapshots` era un **alias** del dict vivo—: **(a1)** `RuntimeError` durante la iteración del clamp de D48, **(a2)** `KeyError` entre el clamp y la lectura del `state_dict`. **Ninguna capturada**: el render loop no envuelve nada, así que cualquiera de las dos mataba la aplicación. **Por qué sobrevivió a D41**: el modelo PUSH eliminó la carrera para el **hilo visual**, que recibe la petición ya ensamblada, pero no para el **ensamblador** — la carrera no desapareció, se **mudó**, y D41 se leyó como si la hubiera cerrado del todo. **Era inalcanzable** mientras nadie llamara a `solicitar_visual()`; el cableado de §4.2.c.3.1 la habría hecho alcanzable. **CORREGIDO por D58** (`51c6503`): la ligadura pasa a `modelo_dict["snapshots"].copy()`, copia del **índice** y no de los pesos. **Evidencia en las dos direcciones**, con `experimentos/verificar_carrera_snapshots.py`: sin D58 (`8867e98`) C2 dio **119 y 11389** `RuntimeError` de iteración y **2 y 148** `KeyError`, y C3 un `KeyError` determinista; con D58, **0 en las cuatro cubetas** y bajo **más presión** (~133 M y ~141 M mutaciones contra ~107 M), y C3 en silencio. Coste **+9.0 %** en C4, ≈244 ns por copia. **Guardián**: ese mismo arnés, convertido de diagnóstico a **regresión**, con la referencia medida fijada en `REF_COMMIT = "8867e98"`. **Residuo declarado**: la copia no elimina el desfase temporal, lo vuelve inofensivo — ver §4.2.c.3.0. |
