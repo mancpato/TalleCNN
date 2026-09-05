@@ -601,35 +601,68 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > llegara es un hecho aunque el mapa no se pudiera calcular. Es el argumento
 > `calculado` de `visual.rgba_celda`.
 
-> ⚠️ **Implementado — D73, D75 y D76 (§4.3.b): LAS DOS CLAVES, que no son la
+> ⚠️ **Implementado — D73, D75, D76 y D82: LAS DOS CLAVES, que no son la
 > misma.** Esta nota existe sobre todo para impedir una confusión concreta. El
-> programa tiene **DOS claves de tres campos**, con propósitos distintos, y
-> coinciden **solo en el token**. Confundirlas lleva a añadirle campos a la que
-> no era. El aviso está también en el cuerpo de
+> programa tiene **DOS claves distintas**, con propósitos distintos, y coinciden
+> **solo en el token**. El aviso está también en el cuerpo de
 > `app.sincronizar_peticion_visual`.
 >
-> | | **Clave de REPINTADO** (D73) | **Clave de PETICIÓN** (D75, D76) |
+> | | **Clave de REPINTADO** (D73, ampliada por D82) | **Clave de PETICIÓN** (D75, D76) |
 > |---|---|---|
-> | Dónde vive | `ui.sincronizar_celdas` | `visualizador.ClaveVisual` |
-> | Qué decide | **CUÁNDO SE REPINTA UNA CELDA** | **QUÉ SE LE PIDE AL HILO VISUAL** |
+> | Dónde vive | `ui._clave_celda` | `visualizador.ClaveVisual` |
+> | Qué decide | **CUÁNDO SE REPINTA UNA CELDA** (textura **y** rótulo) | **QUÉ SE LE PIDE AL HILO VISUAL** |
 > | Campo 1 | token de vigencia visual | token de vigencia visual |
 > | Campo 2 | época **DEL MAPA DE ESE MODELO** (`grad_cam_epoca`) | época **DEL ENJAMBRE** (`estados.app.epoca`) |
 > | Campo 3 | índice de la imagen activa del carrete | `modelo_seleccionado` |
+> | Campo 4 | `grad_cam_recibido` — ¿ha llegado algo? | — |
+> | Campo 5 | `grad_cam_actual is None` — ¿el mapa es nulo? | — |
 >
 > Las dos épocas **pueden diferir**: la del enjambre va por delante de la del
 > mapa aplicado a una celda concreta siempre que el cálculo llegue tarde, que
-> es el caso normal en CPU. Y que ambas claves tengan tres campos es
-> **coincidencia**, no simetría.
+> es el caso normal en CPU.
+>
+> ⚠️ **YA NO TIENEN EL MISMO NÚMERO DE CAMPOS, y eso ayuda.** Hasta §4.3.c las
+> dos tenían tres, y este bloque avisaba de que la coincidencia no era simetría.
+> Desde **D82** la de repintado tiene **cinco** y la de petición sigue con
+> **tres**: la asimetría desambigua mejor de lo que lo hacía el aviso, porque un
+> recuento de campos ya basta para saber cuál se está mirando.
+>
+> ⚠️ **EL AVISO DE ESTE BLOQUE FALLÓ POR EL LADO QUE NO VIGILABA.** Advertía que
+> confundir las dos claves lleva a **añadirle campos a la que no era**. Lo que
+> ocurrió fue **el reverso**: no se le añadió nada a la equivocada, **faltaba un
+> campo en la correcta** — `grad_cam_recibido` no estaba en la de repintado, y
+> por eso el mapa de la época cero no se pintaba nunca (**I24**, en
+> `PROGRESO.md`). El aviso estaba bien orientado y vigilaba una dirección; el
+> fallo entró por la contraria. Es la misma forma que **I20** —una clave
+> ampliada en un extremo y no en el otro— y que **A6** —dos trozos correctos por
+> separado que tenían que coincidir—: un aviso que vigila un sentido deja el
+> otro sin vigilar, y quien lo lee siente que el tema está cubierto.
 >
 > **D73 — EL REFRESCO SE SINCRONIZA UNA VEZ POR FRAME**, desde `ui.py`, con la
-> clave de repintado. Ninguno de sus tres campos sobra. La **época sola no
-> basta**: tras *Reiniciar* los modelos vuelven a la época 0 y la clave no
-> cambiaría, así que la rejilla seguiría mostrando los mapas del enjambre
-> anterior — eso lo cubre el **token**. Y el **índice del carrete** cubre el
-> cambio de imagen activa, que no mueve ni el token ni la época y sin embargo
-> cambia por completo lo que hay que pintar. La alternativa descartada era que
-> `app.py` avisara a la interfaz por un callback: es el patrón que **D44**
-> desmontó, para que la dirección fuese `ui → app → estados` y nunca al revés.
+> clave de repintado. La **época sola no basta**: tras *Reiniciar* los modelos
+> vuelven a la época 0 y la clave no cambiaría, así que la rejilla seguiría
+> mostrando los mapas del enjambre anterior — eso lo cubre el **token**. Y el
+> **índice del carrete** cubre el cambio de imagen activa, que no mueve ni el
+> token ni la época y sin embargo cambia por completo lo que hay que pintar. La
+> alternativa descartada era que `app.py` avisara a la interfaz por un callback:
+> es el patrón que **D44** desmontó, para que la dirección fuese
+> `ui → app → estados` y nunca al revés.
+>
+> **D82 — LOS DOS CAMPOS QUE FALTABAN, y por qué son dos y no uno.** Los estados
+> de una celda son **tres** —no ha llegado nada, llegó y falló, llegó bien— y el
+> mapa es nulo en los **dos primeros**, así que un solo booleano no los separa.
+> El cuarto campo cierra **I24**; el quinto cierra el caso de **dos paquetes en
+> la misma época**, que existe por D75 —un clic en otra celda mueve la clave de
+> petición y el hilo visual recalcula con el mismo token, la misma época y la
+> misma imagen—, donde una celda que falló en el primero y no en el segundo se
+> quedaría con lo primero que le llegó. Con **una sola clave** para la textura y
+> el rótulo, los dos **no pueden repintarse en fotogramas distintos**.
+>
+> ⚠️ **Suposición, y no propiedad estructural**: la quíntuple no vería dos
+> paquetes de la misma época con mapas **distintos**. Hoy no puede ocurrir
+> porque el cálculo es determinista con el mismo snapshot y la misma imagen,
+> pero eso es propiedad **del cálculo**, no de la clave, y deja de valer sin
+> aviso el día que entre aleatoriedad en el camino visual.
 >
 > **D75 — EL MODELO SELECCIONADO ENTRA EN LA CLAVE DE PETICIÓN.** El tercer
 > campo **no se puede inferir de los otros dos**: un cambio de selección **no

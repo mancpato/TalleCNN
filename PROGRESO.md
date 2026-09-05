@@ -2705,6 +2705,12 @@ o una imagen creíble con los canales mal repartidos, nunca una excepción.
 Con una **clave triple**: token de vigencia visual, época del mapa e índice de
 la imagen activa del carrete.
 
+> ⚠️ **REVISADA por D82 (§4.3.c, `ebe471d`): la clave es QUÍNTUPLE.** El texto
+> de abajo describe lo que D73 decidió **entonces**, y era correcto entonces.
+> Le faltaban dos campos —`grad_cam_recibido` y si el mapa es nulo—, y esa
+> falta es **I24**: el mapa de la época cero no se pintaba nunca. La misma
+> clave gobierna hoy la textura **y el rótulo**.
+
 **Por qué las tres, y ninguna sobra.** La **época sola no basta**: tras
 *Reiniciar*, los modelos nuevos vuelven a **época 0** y la clave **no
 cambiaría**, de modo que la rejilla seguiría mostrando los mapas del enjambre
@@ -2818,6 +2824,21 @@ VISUAL**, y lleva token, época del enjambre y modelo seleccionado. Comparten el
 token y se parecen lo bastante como para que el aviso esté escrito también en
 el cuerpo de `app.sincronizar_peticion_visual`. Confundirlas lleva a añadirle
 campos a la que no era.
+
+> ⚠️ **REVISADO por D82 (§4.3.c, `ebe471d`).** Dos cosas de este párrafo
+> caducaron y una no. **Caducó** que la de repintado sea triple: hoy tiene
+> **cinco** campos y vive en `ui._clave_celda`, extraída a función propia.
+> **Caducó** que las dos tengan el mismo número de campos. **NO caducó** que
+> sean **dos claves distintas**: la de petición sigue con sus tres campos y
+> sigue decidiendo otra cosa.
+>
+> Y el aviso del final falló por el lado que no vigilaba. Advertía que
+> confundirlas lleva a **añadirle campos a la que no era**; lo que ocurrió fue
+> **el reverso** — no se le añadió nada a la equivocada, **faltaba un campo en
+> la correcta** (**I24**). Es la misma forma que **I20**, una clave ampliada en
+> un extremo y no en el otro, y que **A6**, dos trozos correctos por separado
+> que tenían que coincidir: un aviso que vigila un sentido deja el otro sin
+> vigilar, y quien lo lee siente que el tema está cubierto.
 
 #### Las seis constantes, y por qué su procedencia no es la misma
 
@@ -2972,7 +2993,7 @@ comprobado, uno por uno:
 
 ---
 
-### §4.3.c — el rótulo por celda (D77–D81) ⏳ EN CURSO
+### §4.3.c — el rótulo por celda (D77–D82) ⏳ EN CURSO
 
 Los adornos de la celda que sí se construyeron: el **rótulo de dos líneas**
 bajo cada celda del enjambre, con el nombre de la clase predicha, la
@@ -3108,6 +3129,45 @@ esté a la vista.
 
 **Alternativa descartada**: dejar el `round()` por defecto, que cambiaría
 números en pantalla sin que nadie lo hubiera decidido.
+
+#### D82 — la clave de repintado pasa a QUÍNTUPLE y gobierna textura y rótulo
+
+`(token visual, época del mapa, índice de imagen activa, ¿ha llegado algo?,
+¿el mapa es nulo?)`. Una sola clave para la textura y el rótulo, de modo que
+**no pueden repintarse en fotogramas distintos**, que es lo que compra la
+unificación.
+
+**Ninguno de los cinco campos se deduce de los demás**, y los dos últimos
+tampoco entre sí: hay **tres** estados de celda —no ha llegado nada, llegó y
+falló, llegó bien— y el mapa es nulo en los **dos primeros**, así que hacen
+falta dos booleanos para separarlos. Es el mismo razonamiento que ya estaba
+escrito en el comentario de `grad_cam_recibido` en `enjambre.py` **desde antes
+de este fallo**: ver **I24**.
+
+**Alternativas descartadas**: la **cuádruple**, solo con la marca de recibido —
+arregla el arranque pero es un **intercambio**, no una mejora: la clave propia
+que el rótulo tuvo durante dos commits detectaba el paso de mapa a nulo dentro
+de una misma época, y unificar en la cuádruple lo perdía. Con la quíntuple no
+hay intercambio, y además **cierra ese mismo punto ciego para la textura**, que
+lo tenía. Y **un único campo de tres valores calculado por una función
+compartida con `visual.texto_rotulo`**, que ya distingue esos tres estados: más
+elegante y ataría rótulo y clave a una sola definición, descartada porque una
+clave de caché debe ser **tonta y local** — si dependiera de una función de
+presentación, cualquier refactor del texto cambiaría en silencio cuándo se
+repinta la celda.
+
+**Una suposición, marcada como suposición**: la quíntuple no ve dos paquetes de
+la misma época que trajeran mapas **distintos**. Hoy no puede pasar porque el
+cálculo es determinista con el mismo estado guardado y la misma imagen — pero
+eso es propiedad **del cálculo**, no de la clave, y dejará de valer sin que
+nada avise el día que entre aleatoriedad en el camino visual.
+
+**Lo que se midió, no se argumentó**: el invariante se comprueba contando
+repintados de textura y de rótulo **emparejados** en ocho escenarios, con cero
+en reposo durante sesenta fotogramas. El mutante que saca el rótulo del
+condicional produce **480** repintados en esos mismos sesenta fotogramas: ese
+número es la prueba de que el ahorro de **D73** sigue vivo y de que el arreglo
+no se hizo repintando siempre.
 
 ---
 
@@ -3626,6 +3686,25 @@ que coincida con el momento en que la anomalía importa**. Si solo se lee al
 final, no es un aviso: es una **autopsia**, y solo sirve si alguien ya
 sospechaba.
 
+**A8 — En una clave compuesta, quitar un campo solo es un control negativo
+válido si el caso de prueba mueve ESE campo y ningún otro.** El primer intento
+de control negativo sobre la clave quíntuple quitó el cuarto campo y **todo
+siguió en verde**. No fallaba el control: fallaba el caso. La transición que se
+probaba —de «nada» a «llegó con mapa»— mueve el cuarto campo **y el quinto a la
+vez**, así que la ausencia de uno la tapaba el otro. El caso que aísla es el de
+**D74**: de «nada» a «llegó y falló», donde la marca de recibido pasa a cierta
+mientras el mapa **sigue siendo nulo** y ningún otro campo se mueve.
+
+No es lo mismo que una tolerancia que nunca se dispara: aquí el veredicto **sí
+podía fallar**, y el camino ejercitado era el correcto. Lo que faltaba era poder
+**atribuir** la caída a un campo y no a otro. La regla vieja —mutar la unidad
+cubierta y caer por el camino declarado— no lo cubre.
+
+**Consecuencia operativa**: la verificación que aísla el cuarto campo es **la
+única** que lo hace. Si alguien la ve redundante con su hermana y la quita, ese
+campo vuelve a ser inverificable y el mutante vuelve a pasar. Queda anotado
+también en la cabecera de `experimentos/verificar_43c_cableado.py`.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -3758,6 +3837,8 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 | ID | Descripción |
 |----|-------------|
+| I24 | **La clave de repintado no detectaba el primer paquete de la época CERO, y ese mapa no se pintaba nunca.** **QUÉ PASÓ**: la clave triple de **D73** no contenía `grad_cam_recibido`, así que no detectaba el paso de falso a cierto cuando la época no cambiaba. Y no cambia **justo en el arranque**: `grad_cam_epoca` nace valiendo cero y el primer paquete es de época cero, de modo que la clave era idéntica antes y después. Consecuencia: **el mapa de la época cero no se pintaba nunca**. La celda se quedaba negra hasta la primera época, y el desfase **no duraba unos fotogramas**: era permanente — sesenta fotogramas seguidos con cero repintados, y en reposo, sin pulsar Entrenar, no se repintaba jamás. **POR QUÉ NO SE VIO**: porque el síntoma se parecía a la conducta correcta. Una celda negra al arrancar es exactamente lo que **D74** manda pintar mientras no ha llegado nada, y a la primera época todo se ponía en su sitio. Y porque el diagnóstico **ya estaba escrito**: el comentario de `grad_cam_recibido` en `enjambre.py` explica con precisión que esa marca no se deduce de la época, **porque esa época vale cero al nacer el modelo**. Alguien razonó el caso, creó un campo entero para distinguirlo, y el campo se quedó fuera de la clave que decide si la celda se repinta. No hubo deriva entre prosa y código: hubo un **razonamiento correcto que no se aplicó donde hacía falta**. **CÓMO SE ENCONTRÓ**: sondeando la clave antes y después del primer paquete —`(1,0,0)` y `(1,0,0)`— **antes de escribir una línea**, al ir a conectar el rótulo con el motor. **LO QUE DEJÓ POR EL CAMINO**: el rótulo tuvo clave propia durante dos commits (`34ffc35` y hasta `ebe471d`), y esa clave parcheaba el rótulo pero **empeoraba la coherencia**: en el arranque la del rótulo detectaba el cambio y la de la textura no, de modo que el peor caso era **un cuadro negro con una predicción segura debajo**. Antes, con las dos mitades desincronizadas hacia el mismo lado, el error era invisible; con el parche pasó a ser **visible y contradictorio**. **Y BLOQUEABA LO QUE VENÍA**: el mapa que no se pintaba es el de la época cero, que es el objeto entero de **D67** y de **RP04**. No era una incidencia de §4.3.b para archivar: sin cerrarla, D67 no habría tenido nada que marcar. **✅ CERRADA por D82** (`ebe471d`), que mete la marca en la clave, la lleva a cinco campos y **retira la clave propia del rótulo**. |
+| I23 | **Ningún arnés afirmaba qué TIPO quedaba en `grad_cam_actual`.** **QUÉ PASÓ**: los dos arneses que pasaban un paquete por el motor verificaban la **marca de recibido** (`verificar_43b_motor.py`) y la **clave** (`verificar_43b_clave.py`), pero ninguno el tipo del campo. **POR QUÉ NO SE VIO**: porque el productor y el consumidor están en archivos distintos y el nombre del campo **invita al error** — hay **dos niveles de `.cam` anidados**, ya que `app._aplicar_paquete` guarda `r.cam` siendo `r` un `visualizador.ResultadoModelo` cuyo campo `cam` contiene el `gradcam.ResultadoGradCAM` **entero**, y el array vive un nivel más abajo. `ui.sincronizar_celdas` ya tenía escrito por qué es una trampa. Si alguien hubiera escrito `r.cam.cam`, los arneses habrían seguido **en verde** y el fallo solo habría aparecido **dentro del bucle de render**, con la ventana abierta. **✅ CERRADA por V7 de `verificar_43b_motor.py`** (`0505196`), que comprueba el contrato **por atributos y no por `isinstance`** —que es lo que de verdad exigen `ui.sincronizar_celdas` y `visual.texto_rotulo`—, sobre la celda sana y sobre la fallida. Su control negativo muta `app._aplicar_paquete` para que guarde el array: cae **solo V7**, y las seis anteriores siguen en verde — que es la prueba de que el hueco existía. |
 | I17 | **La raya larga no renderiza en Dear PyGui.** Los títulos de panel salen como `Panel 1 ? Enjambre Grad-CAM`: el carácter `—` (raya larga) **no está en la fuente por defecto**. Los acentos y la `×` **sí** se ven (`pérdida`, `Épocas máx.`), así que el hueco es de **puntuación general** y **no** de Latin-1. **NO viene de §4.3.a**, es anterior — se registra ahora porque **los rótulos de §4.3.c usarán ese carácter** y saldría el mismo `?` bajo cada celda del enjambre. **✅ CERRADA en `66c1838`** (§4.3.c, **D77**). La raya se sustituyó por el **punto medio** (U+00B7) en las **ocho** cadenas que llegan a pantalla —cuatro títulos de panel y cuatro mensajes de notificación—, y en ninguna más. El punto medio **se confirmó EN PANTALLA**, no por medición: un interrogante ocupa lo mismo que el carácter que sustituye, así que ningún ancho medido habría delatado que no se dibujaba. **LA CAUSA NO DESAPARECE**: la fuente incrustada sigue sin cubrir U+2014, y cualquier cadena nueva que la lleve volverá a salir como `?`. Lo que impide que vuelva **no es una convención que haya que recordar**, es `experimentos/verificar_43c_raya.py`: recorre el árbol sintáctico, clasifica cada cadena literal por destino —documentación, excepción, consola, módulo que no dibuja, pantalla— y **falla** si alguna que llegue a pantalla lleva la raya. Un grep no servía: de las 128 apariciones que había al hacer el cambio, solo ocho llegaban a pantalla. |
 | I20 | **El canal visual quedó ROTO por un cambio de clave hecho en UN SOLO extremo.** **QUÉ PASÓ**: **D75** amplió la clave de petición de **dos campos a tres**, pero la clave se construía en **DOS SITIOS** —`app.solicitar_visual` la **publicaba**, y `app.procesar_paquetes` la **RECONSTRUÍA** al comparar, formando `(token, paquete.epoca)`— y **solo se cambió el primero**. Una tupla de **dos** nunca es igual a una de **tres**, así que **NINGÚN paquete pudo volver a aplicarse**: `grad_cam_recibido` **jamás pasó a True** y las tres celdas se quedaron en **negro para siempre**. **POR QUÉ NO SE VIO**: **no lanza** —comparar tuplas de distinta longitud es legal y devuelve `False`—, **no avisa**, y el **único síntoma** era el contador de paquetes superados, que **solo se imprime al cerrar**. Y el **docstring de `procesar_paquetes` describía CORRECTAMENTE el código roto**, así que **leerlo no delataba nada**. **CÓMO SE ENCONTRÓ**: por el **contador al cerrar** y por **descarte** —volver al commit anterior devolvía las imágenes—, **no por lectura del código**. **QUÉ FALTABA**: **ninguna verificación comparaba la clave publicada con la que volvía**. Ahora la hay: `experimentos/verificar_43b_clave.py`, **4/4**, cuyo **control negativo reproduce este bug exacto**. **✅ CERRADA en `28faa2e` por D76**, que elimina el segundo sitio: la clave **viaja como dato** por las colas y ya no hay nada que sincronizar. **⚠️ NO BUSQUES EL COMMIT CULPABLE**: el estado con **D75 sin D76** existió **solo en el árbol de trabajo** y **NUNCA se comprometió**, precisamente porque un arreglo no puede ir sin su causa. Buscar un commit con D75 sola **no dará nada**. |
 | I16 | **La verificación extra del andamio NO discrimina.** La cifra ofrecida como evidencia de que la celda no era un cuadro plano fue `varianza espacial del RGB: 0.056898 (0.0 sería un cuadro plano)`. **No sirve**: una imagen de Fashion-MNIST **sin ningún mapa encima** también tiene varianza espacial, así que una `componer_celda` que **ignorase el mapa** pasaría esa comprobación — precisamente lo que el **control negativo** del arnés demuestra que hay que poder detectar. Un reshape equivocado en la conversión `(C,H,W)→(H,W)` **tampoco** se detectaría. **LO QUE SÍ DISCRIMINARÍA, y sin montar ventana**: componer **dos veces**, una con el mapa real y otra con un mapa de ceros, y medir la **diferencia máxima entre ambas salidas** — distinta de cero, y con su **posición** donde el mapa es alto. Muere con el andamio en §4.3.b, pero **mientras viva, su verificación no vale como evidencia**. **✅ CERRADA en `f5f7f49`, por desaparición de su objeto.** La verificación que no discriminaba era del andamio y murió con él. No se "arregló": dejó de existir, que para una prueba que no probaba nada es el desenlace correcto. |
