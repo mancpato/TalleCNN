@@ -50,17 +50,57 @@ LO QUE ESTE ARNÉS NO PUEDE VER
 Está en el informe final, impreso al terminar, para que no se confunda "6/6"
 con "el rótulo se ve bien".
 
-LOS DOS CONTROLES NEGATIVOS
-===========================
-(1) MUTANTE DE `_clave_rotulo`: devolver la clave triple de D73 en vez de la
-    propia, que es exactamente el atajo que la función existe para no tomar.
-    Debe caer V3 —el rótulo se queda en "esperando" tras el primer paquete de
-    época 0— y ninguna otra.
+LA CLAVE ES QUÍNTUPLE, Y UNA SOLA
+=================================
+Desde §4.3.c, `ui._clave_celda` devuelve (token, grad_cam_epoca,
+imagen_activa_idx, grad_cam_recibido, grad_cam_actual is None), y la MISMA
+gobierna la textura y el rótulo. La clave propia que el rótulo tuvo durante un
+commit se retiró: dos claves obligaban a vigilar que no se separasen, una sola
+hace que no puedan.
 
-(2) MUTANTE DE `sincronizar_celdas`: quitar el `_claves_rotulo.clear()` que va
-    tras vaciar el drawlist. Debe caer V4: los rótulos desaparecen al
-    redimensionar y no vuelven, porque la clave dice que ya están pintados
-    cuando sus draw_text acaban de ser borrados.
+Ese invariante —textura y rótulo SIEMPRE en el mismo fotograma— es
+estructural, no una promesa: viven dentro del mismo `if` y bajo el mismo
+registro de clave. V7 lo mide de todas formas, porque un invariante que solo
+está garantizado "por como está escrito el código" deja de estarlo en cuanto
+alguien reescribe el código.
+
+LOS TRES CONTROLES NEGATIVOS
+============================
+(1) CUARTO CAMPO — quitar grad_cam_recibido de la clave. Cae V3, y cae por su
+    caso (b) y SOLO por él.
+
+    ⚠️ ESTE CONTROL DESCUBRIÓ UN HUECO EN V3, y por eso V3 tiene dos casos. La
+    primera versión de V3 solo probaba "no ha llegado nada" → "llegó CON mapa",
+    y con el cuarto campo fuera SEGUÍA PASANDO: en esa transición
+    grad_cam_actual va de None a objeto, así que el QUINTO campo también se
+    mueve y tapa la ausencia del cuarto. El control negativo no encontraba el
+    fallo porque la verificación no aislaba el campo.
+
+    El caso (b) lo aísla: "no ha llegado nada" → "llegó y FALLÓ". Ahí recibido
+    pasa de False a True mientras grad_cam_actual sigue siendo None, y los
+    otros cuatro campos no se mueven ni un valor. Es exactamente el caso de
+    D74, y es el único que demuestra que el cuarto campo hace falta.
+
+(2) LA UNIFICACIÓN — sacar `_dibujar_rotulo` fuera del `if` de la clave, que
+    es la forma natural de "asegurarse de que el rótulo siempre está al día".
+    Caen V7, V8 y V9.
+
+    V7 y V8 son suyas: V7 porque el rótulo se repinta sin que la textura lo
+    haga —0 texturas y 4 rótulos en reposo—, y V8 porque en reposo se
+    repintaría 60 veces por segundo (480 rótulos en 60 fotogramas de 8 celdas).
+
+    V9 cae también, y no es acoplamiento indebido: V9 comprueba DOS cosas —que
+    la transición se ve, y que solo la celda afectada se repinta—, y la segunda
+    mitad es de la misma familia que V8. Con el mutante el texto sigue siendo
+    correcto y lo que falla es el recuento, 3 rótulos donde debía haber 1.
+    Podría partirse en dos verificaciones; no se hace porque "solo esa celda"
+    es parte de lo que el quinto campo compra: sin ese recuento, un quinto
+    campo que repintase el enjambre entero pasaría igual.
+
+(3) QUINTO CAMPO — quitar `grad_cam_actual is None`. Cae V9 y SOLO V9: dos
+    paquetes de la misma época, uno con la celda rota y otro con la celda sana,
+    dan la misma clave, no se repinta nada —0 texturas y 0 rótulos— y la celda
+    se queda en "sin mapa" con el mapa ya disponible.
 """
 
 import numpy as np
@@ -134,7 +174,6 @@ def montar(n=3, token=1):
     ui._destruir_rejilla()
     ui._firma_montada = None
     ui._claves_pintadas.clear()
-    ui._claves_rotulo.clear()
     ui._seleccion_pintada = None
     ui._geometria_sucia = True
 
@@ -180,6 +219,45 @@ def datos_dibujados(modelo_id, n_linea):
             "pos": tuple(int(v) for v in cfg["pos"])}
 
 
+# ── Contadores de repintado ─────────────────────────────────────────────────
+# Cuentan lo que REALMENTE se repinta, envolviendo las dos llamadas que lo
+# hacen: dpg.set_value sobre una textura de celda, y ui._dibujar_rotulo. No se
+# leen las claves de ui.py — leerlas diría lo que ui.py CREE que ha pintado, y
+# lo que se quiere saber es lo que ha pintado.
+CONTADORES = {"textura": 0, "rotulo": 0}
+
+
+def instrumentar():
+    """Envuelve las dos llamadas de repintado. Devuelve el par original para
+    poder restaurarlo: dpg.set_value es un atributo del módulo dearpygui, así
+    que dejarlo envuelto contaminaría cualquier cosa que corriese después."""
+    sv_orig = dpg.set_value
+    dr_orig = ui._dibujar_rotulo
+
+    def sv_contando(tag, valor):
+        if str(tag).startswith("tex_celda_"):
+            CONTADORES["textura"] += 1
+        return sv_orig(tag, valor)
+
+    def dr_contando(celda, modelo_dict):
+        CONTADORES["rotulo"] += 1
+        return dr_orig(celda, modelo_dict)
+
+    dpg.set_value = sv_contando
+    ui.dpg.set_value = sv_contando
+    ui._dibujar_rotulo = dr_contando
+    return sv_orig, dr_orig
+
+
+def fotograma():
+    """Un ciclo de sincronización, y devuelve cuántos repintados hubo EN ESE
+    ciclo: (texturas, rótulos)."""
+    CONTADORES["textura"] = 0
+    CONTADORES["rotulo"] = 0
+    ui.sincronizar_celdas()
+    return CONTADORES["textura"], CONTADORES["rotulo"]
+
+
 # ── Contexto y dobles ───────────────────────────────────────────────────────
 dpg.create_context()
 with dpg.window(tag="ventana_arnes"):
@@ -191,6 +269,7 @@ orq.firma_enjambre = lambda: ("kernel", "Fashion-MNIST",
                               len(motor.modelos), LADO_NATIVO)
 orq.fondo_carrete = lambda: np.zeros((LADO_NATIVO, LADO_NATIVO),
                                      dtype=np.float32)
+_sv_orig, _dr_orig = instrumentar()
 
 print("=" * 78)
 print("verificar_43c_cableado — ui.sincronizar_celdas dibuja los rótulos")
@@ -263,11 +342,12 @@ anotar("V2 atributos: COLOR_TEXTO en la sana, COLOR_ATENUADO en la ausencia, "
 
 # ── V3 EL PRIMER PAQUETE DE LA ÉPOCA 0 ──────────────────────────────────────
 print()
-print("V3 ÉPOCA 0 — el caso que la clave triple de D73 NO distingue")
+print("V3 ÉPOCA 0 — el caso que la clave TRIPLE no distinguía")
 print("  Al arrancar, grad_cam_epoca ya vale 0 y el primer paquete es de la")
-print("  época 0: la clave (token, epoca, imagen) NO cambia aunque")
-print("  grad_cam_recibido pase de False a True. Con la clave de D73 el")
-print("  rótulo se quedaría clavado en 'esperando' con el mapa debajo.")
+print("  época 0: los tres primeros campos —token, época, imagen— valen lo")
+print("  mismo antes y después. Lo que mueve la clave es el CUARTO,")
+print("  grad_cam_recibido. Sin él la celda se quedaba negra con 'esperando'")
+print("  hasta la época siguiente, y en reposo para siempre.")
 
 montar(n=3, token=1)
 ui.sincronizar_celdas()
@@ -281,13 +361,53 @@ clave_d73_despues = dict(ui._claves_pintadas)
 
 print(f"  antes  → {antes[0]}")
 print(f"  después→ {despues[0]}   (esperado ('Bolso', '61% ép.0'))")
-print(f"  clave de D73:  {clave_d73_antes[0]} → {clave_d73_despues[0]}"
-      f"   ¿cambió? {clave_d73_antes[0] != clave_d73_despues[0]}")
-print("      ↑ NO cambia, y por eso el rótulo necesita clave propia")
+print(f"  clave completa: {clave_d73_antes[0]} → {clave_d73_despues[0]}")
+print(f"      los TRES primeros campos: {clave_d73_antes[0][:3]} → "
+      f"{clave_d73_despues[0][:3]}   ¿cambian? "
+      f"{clave_d73_antes[0][:3] != clave_d73_despues[0][:3]}")
+print(f"      el CUARTO (recibido):     {clave_d73_antes[0][3]} → "
+      f"{clave_d73_despues[0][3]}   ¿cambia? "
+      f"{clave_d73_antes[0][3] != clave_d73_despues[0][3]}")
+print("      ↑ los tres primeros NO se mueven; el cuarto es el que repinta")
 
-ok_v3 = all(despues[i] == ("Bolso", "61% ép.0") for i in range(3))
-anotar("V3 época 0: el rótulo se actualiza aunque la clave de D73 no cambie",
-       ok_v3)
+ok_v3a = all(despues[i] == ("Bolso", "61% ép.0") for i in range(3))
+
+# (b) EL CASO QUE AÍSLA EL CUARTO CAMPO. El de arriba NO lo aísla, y eso se
+# descubrió intentando tumbarlo: al quitar grad_cam_recibido de la clave, V3
+# seguía pasando, porque en esa transición el QUINTO campo también se mueve
+# —grad_cam_actual va de None a objeto— y tapa la ausencia del cuarto.
+#
+# Donde el cuarto manda solo es en "no ha llegado nada" → "llegó y FALLÓ":
+# recibido pasa de False a True mientras grad_cam_actual sigue siendo None, así
+# que los otros cuatro campos valen exactamente lo mismo. Es literalmente el
+# caso de D74 —negro mientras no ha llegado nada, imagen limpia en cuanto llega
+# algo aunque venga roto— y sin este segundo caso ningún control negativo podía
+# demostrar que el cuarto campo hace falta.
+print()
+print("  (b) el caso que AÍSLA el cuarto campo: primer paquete FALLIDO")
+print("      recibido pasa a True y grad_cam_actual sigue None, así que los")
+print("      otros cuatro campos no se mueven ni un valor.")
+
+montar(n=3, token=2)
+ui.sincronizar_celdas()
+clave_b_antes = dict(ui._claves_pintadas)
+
+aplicar_paquete(epoca=0, fallidas=(0, 1, 2))     # ÉPOCA 0 y TODAS rotas
+ui.sincronizar_celdas()
+despues_b = textos_dibujados()
+clave_b_despues = dict(ui._claves_pintadas)
+
+print(f"      clave: {clave_b_antes[0]} → {clave_b_despues[0]}")
+print(f"      todo menos el 4º: {clave_b_antes[0][:3] + clave_b_antes[0][4:]}"
+      f" → {clave_b_despues[0][:3] + clave_b_despues[0][4:]}"
+      f"   ¿cambia algo? "
+      f"{clave_b_antes[0][:3] + clave_b_antes[0][4:] != clave_b_despues[0][:3] + clave_b_despues[0][4:]}")
+print(f"      rótulo → {despues_b[0]}   (esperado ('sin mapa', 'ép.0'))")
+
+ok_v3b = all(despues_b[i] == ("sin mapa", "ép.0") for i in range(3))
+
+anotar("V3 época 0: la celda se repinta con mapa Y sin mapa, y el caso (b) "
+       "aísla el cuarto campo", ok_v3a and ok_v3b)
 
 
 # ── V4 EL REDIMENSIONADO ────────────────────────────────────────────────────
@@ -295,7 +415,15 @@ print()
 print("V4 REDIMENSIONADO — los rótulos sobreviven al vaciado del drawlist")
 print("  marcar_geometria_sucia() hace que se vacíe el drawlist entero, y los")
 print("  draw_text son HIJOS suyos: desaparecen. La textura no, que vive en el")
-print("  registro. Sin limpiar _claves_rotulo, los rótulos no volverían.")
+print("  registro. Sin limpiar _claves_pintadas, los rótulos no volverían.")
+
+# Escenario PROPIO y no heredado de V3: una verificación que depende del estado
+# que dejó la anterior se rompe en cuanto alguien toca la anterior, y el fallo
+# se lee como si el sujeto de la prueba estuviera mal.
+montar(n=3, token=4)
+ui.sincronizar_celdas()
+aplicar_paquete(epoca=0, clase=8, prob=0.61)
+ui.sincronizar_celdas()
 
 ui.marcar_geometria_sucia()
 ui.sincronizar_celdas()
@@ -303,7 +431,7 @@ tras_resize = textos_dibujados()
 print(f"  tras marcar geometría sucia → {tras_resize[0]}")
 ok_v4 = all(tras_resize[i] == ("Bolso", "61% ép.0") for i in range(3))
 if not ok_v4:
-    print("      ← LOS RÓTULOS NO VOLVIERON. Falta el _claves_rotulo.clear()")
+    print("      ← LOS RÓTULOS NO VOLVIERON. Falta el _claves_pintadas.clear()")
     print("        tras el delete_item del drawlist.")
 
 anotar("V4 redimensionado: los tres rótulos vuelven a estar tras redibujar la "
@@ -376,7 +504,123 @@ anotar("V6 guarda: RuntimeError nombrando nombres_clase y cargar_dataset",
        ok_v6)
 
 
+# ── V7 EL INVARIANTE: MISMO FOTOGRAMA ───────────────────────────────────────
+print()
+print("V7 INVARIANTE — textura y rótulo se repintan SIEMPRE en el mismo")
+print("  fotograma, y en la misma cantidad. Se cuentan las dos llamadas que")
+print("  repintan de verdad —dpg.set_value sobre la textura y _dibujar_rotulo—")
+print("  y se comparan fotograma a fotograma. Si una se dispara sin la otra,")
+print("  cae aquí. Es lo que compra tener UNA clave en vez de dos.")
+
+ESCENARIOS_V7 = []
+
+montar(n=4, token=5)
+ESCENARIOS_V7.append(("montaje + primer pintado", fotograma()))
+
+ESCENARIOS_V7.append(("fotograma en reposo", fotograma()))
+
+aplicar_paquete(epoca=0, clase=2, prob=0.31)
+ESCENARIOS_V7.append(("primer paquete, época 0", fotograma()))
+
+aplicar_paquete(epoca=1, clase=3, prob=0.55)
+ESCENARIOS_V7.append(("segunda época", fotograma()))
+
+motor.imagen_activa_idx = 4
+ESCENARIOS_V7.append(("cambio de imagen del carrete", fotograma()))
+
+aplicar_paquete(epoca=2, clase=3, prob=0.55, fallidas=(1, 2))
+ESCENARIOS_V7.append(("época 3 con dos celdas rotas", fotograma()))
+
+ui.marcar_geometria_sucia()
+ESCENARIOS_V7.append(("redimensionado", fotograma()))
+
+ESCENARIOS_V7.append(("reposo tras redimensionar", fotograma()))
+
+ok_v7 = True
+for etiqueta, (n_tex, n_rot) in ESCENARIOS_V7:
+    cuadra = (n_tex == n_rot)
+    ok_v7 &= cuadra
+    print(f"  {etiqueta:<32} texturas={n_tex:<3} rótulos={n_rot:<3} "
+          f"{'ok' if cuadra else '← DESCUADRE'}")
+
+anotar("V7 invariante: los repintados de textura y de rótulo coinciden en los "
+       "ocho escenarios", ok_v7)
+
+
+# ── V8 NO SE REPINTA DE MÁS ─────────────────────────────────────────────────
+print()
+print("V8 AHORRO — en escenario estable, CERO repintados")
+print("  Una clave que cambiara siempre arreglaría el fallo de la época 0")
+print("  tirando el ahorro entero de D73: sesenta repintados por segundo de")
+print("  algo que no ha cambiado. El arreglo tiene que costar cero en reposo.")
+
+montar(n=8, token=6)
+primero = fotograma()
+aplicar_paquete(epoca=12, clase=7, prob=0.94, fallidas=(3,))
+segundo = fotograma()
+
+acumulado = [fotograma() for _ in range(60)]
+total_tex = sum(t for t, _ in acumulado)
+total_rot = sum(r for _, r in acumulado)
+
+print(f"  fotograma de montaje        → texturas={primero[0]} "
+      f"rótulos={primero[1]}   (se pinta todo: 8 celdas)")
+print(f"  fotograma del paquete       → texturas={segundo[0]} "
+      f"rótulos={segundo[1]}   (se repinta todo: cambió la clave)")
+print(f"  60 fotogramas estables      → texturas={total_tex} "
+      f"rótulos={total_rot}   (esperado 0 y 0)")
+
+ok_v8 = (primero == (8, 8) and segundo == (8, 8)
+         and total_tex == 0 and total_rot == 0)
+anotar("V8 ahorro: 8 y 8 cuando toca, y CERO en sesenta fotogramas estables",
+       ok_v8, f"estables {total_tex}/{total_rot}")
+
+
+# ── V9 MAPA ↔ SIN MAPA EN LA MISMA ÉPOCA ────────────────────────────────────
+print()
+print("V9 QUINTO CAMPO — la transición mapa↔sin mapa DENTRO de una época")
+print("  Existe por D75: un clic en otra celda mueve la clave de petición y el")
+print("  hilo visual recalcula con el MISMO token, la MISMA época y la MISMA")
+print("  imagen. Si la celda falló en el primer paquete y no en el segundo,")
+print("  los cuatro primeros campos son idénticos y solo el quinto se mueve.")
+
+montar(n=3, token=7)
+fotograma()
+
+# Paquete 1 de la época 9: la celda 1 falla.
+aplicar_paquete(epoca=9, clase=7, prob=0.94, fallidas=(1,))
+n_tex_1, n_rot_1 = fotograma()
+texto_roto = textos_dibujados()[1]
+
+# Paquete 2 de LA MISMA época 9: la celda 1 ya no falla. Cambian el quinto
+# campo y nada más — token, época e imagen son los mismos, y recibido ya era
+# True.
+aplicar_paquete(epoca=9, clase=7, prob=0.94, fallidas=())
+n_tex_2, n_rot_2 = fotograma()
+texto_sano = textos_dibujados()[1]
+
+print(f"  paquete 1 (celda 1 rota) → repintados {n_tex_1}/{n_rot_1}   "
+      f"celda 1 dice {texto_roto}")
+print(f"  paquete 2 (celda 1 sana) → repintados {n_tex_2}/{n_rot_2}   "
+      f"celda 1 dice {texto_sano}")
+print(f"  solo la celda 1 debía repintarse en el paquete 2: "
+      f"{n_tex_2 == 1 and n_rot_2 == 1}")
+
+ok_v9 = (texto_roto == ("sin mapa", "ép.9")
+         and texto_sano == ("Zapatilla", "94% ép.9")
+         and n_tex_2 == 1 and n_rot_2 == 1)
+if not ok_v9 and texto_sano == texto_roto:
+    print("      ← LA CELDA SE QUEDÓ EN 'sin mapa' con el mapa disponible.")
+    print("        Falta el quinto campo de la clave.")
+
+anotar("V9 quinto campo: la celda pasa de 'sin mapa' a su predicción dentro "
+       "de la misma época, y solo ella se repinta", ok_v9)
+
+
 # ── Resumen ─────────────────────────────────────────────────────────────────
+dpg.set_value = _sv_orig
+ui.dpg.set_value = _sv_orig
+ui._dibujar_rotulo = _dr_orig
 ui._medir_franja = _medir_original
 dpg.destroy_context()
 
@@ -402,7 +646,7 @@ print("    detrás: aquí consta que el draw_text existe con el texto, el color"
 print("    y la posición correctos, no que un píxel llegue al monitor.")
 print("  · Que 7 px por carácter sigan siendo ciertos. Eso se midió con un")
 print("    andamio en la PCU y aquí se da por bueno; si la fuente cambiara,")
-print("    las seis verificaciones seguirían en verde y el texto se saldría.")
+print("    las nueve verificaciones seguirían en verde y el texto se saldría.")
 print("  · Que el rótulo sea LEGIBLE sobre el fondo del panel, que las dos")
 print("    líneas no se toquen y que el conjunto no quede apretado.")
 print("  · Que la franja real de Panel 1 mida 750×172 en OTRO tamaño de")

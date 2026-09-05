@@ -266,8 +266,7 @@ def construir_panel_vacio(tag: str, ancho: int, alto: int, titulo: str):
 _rejilla_actual = None          # RejillaCeldas vigente, o None si no hay
 _firma_montada = None           # firma_enjambre() con la que se montó
 _texturas_celda = {}            # {id_modelo: tag de su textura dinámica}
-_claves_pintadas = {}           # {id_modelo: clave triple de D73 ya pintada}
-_claves_rotulo = {}             # {id_modelo: clave del RÓTULO ya pintado}
+_claves_pintadas = {}           # {id_modelo: clave QUÍNTUPLE ya pintada}
 _geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
 
 _seleccion_pintada = None       # modelo_seleccionado con el que se dibujaron
@@ -364,28 +363,74 @@ def _medir_franja():
     return ancho_util, alto_franja
 
 
-def _clave_rotulo(modelo_dict):
-    """Clave de repintado DEL RÓTULO. Es propia y NO la clave triple de D73.
+def _clave_celda(modelo_dict):
+    """Clave de repintado de UNA celda — textura Y rótulo, la misma para las
+    dos. QUÍNTUPLE desde §4.3.c; era triple, y esa es la revisión de D73.
 
-    ⚠️ POR QUÉ NO SE REUSA D73, que sería lo cómodo. La clave de D73 es
-    (token, grad_cam_epoca, imagen_activa_idx) y NO LLEVA grad_cam_recibido,
-    así que no distingue el instante en que la celda pasa de "no ha llegado
-    nada" a "ya llegó" SI LA ÉPOCA NO CAMBIA — y no cambia justo en el caso
-    del arranque, donde el primer paquete es de la época 0 y grad_cam_epoca
-    ya valía 0. Medido: con el enjambre montado y la celda pintada con clave
-    (1, 0, 0), aplicar un paquete de época 0 deja la clave en (1, 0, 0).
+    Devolver una sola clave para las dos cosas ES el mecanismo del invariante:
+    con un único `if` y un único registro, textura y rótulo no pueden pintarse
+    en fotogramas distintos ni contradecirse. No es una propiedad que haya que
+    vigilar, es una que no se puede violar sin volver a partir la clave.
 
-    Con D73 el rótulo se quedaría clavado en "esperando" mientras el mapa se
-    dibuja debajo. Esta clave lleva TODO lo que texto_rotulo lee, ni más ni
-    menos: si cambia algo que el rótulo enseña, la clave cambia; si no, no se
-    repinta. `prob` entra como float y es hashable.
+    QUÉ APORTA CADA CAMPO, Y POR QUÉ NINGUNO SE DEDUCE DE LOS OTROS. Esto está
+    escrito con detalle a propósito: el comentario de `grad_cam_recibido` en
+    enjambre.py ya explicaba el caso del cuarto campo con estas mismas palabras
+    —y llevaba razón—, pero la clave no lo usaba. El fallo duró porque el
+    razonamiento vivía en un sitio y la decisión en otro. Que los dos digan lo
+    mismo es la mitad del arreglo.
+
+    (1) token_visual — INVALIDACIÓN GLOBAL (D50). Reiniciar no cambia la época
+        (vuelve a 0, que puede ser el valor que ya había) pero sí sube el
+        token. Sin este campo, un reinicio no repintaría nada.
+    (2) grad_cam_epoca — EL AVANCE. Es la época EFECTIVA de ESE modelo (D51),
+        no la del enjambre: un modelo terminado se queda congelado en su última
+        época sana mientras los demás avanzan.
+    (3) imagen_activa_idx — LA IMAGEN DEL CARRETE. Un clic en el carrete no
+        mueve ni el token ni la época, y el mapa entero cambia.
+    (4) grad_cam_recibido — ¿HA LLEGADO ALGO? NO se deduce de la época: esa
+        época vale 0 al nacer el modelo, y una celda que FALLA en la época 0 la
+        deja también en 0. Los dos casos darían el mismo número y son cosas
+        distintas — es literalmente lo que dice enjambre.py. Sin este campo,
+        el primer paquete del arranque no repinta: medido, con la celda
+        pintada en (1, 0, 0), aplicar un paquete de época 0 la deja en
+        (1, 0, 0), y la celda se queda en negro con "esperando" hasta la época
+        siguiente. En reposo, para siempre.
+    (5) grad_cam_actual is None — ¿TRAJO MAPA? NO se deduce de (4): con la
+        celda fallida `recibido` también es True. Cierra el caso de DOS
+        PAQUETES EN LA MISMA ÉPOCA, que existe por D75 — un clic en otra celda
+        mueve la clave de petición y el hilo visual recalcula con el mismo
+        token, la misma época y la misma imagen. Si la celda falló en el
+        primero y no en el segundo, sin este campo la clave no se movería y la
+        celda se quedaría en "sin mapa" con el mapa ya disponible.
+
+    HACEN FALTA LOS DOS BOOLEANOS, no uno. Los estados de una celda son TRES
+    —no ha llegado nada, llegó y falló, llegó bien— y el mapa es nulo en los
+    dos primeros, así que un solo booleano no los separa.
+
+    ALTERNATIVA RECHAZADA, y conviene que quede dicha porque es de las que se
+    proponen solas: sustituir los dos booleanos por UN campo de tres valores
+    calculado por una función compartida con visual.texto_rotulo, que ya
+    distingue esos mismos tres estados. Es más elegante y ataría el rótulo y la
+    clave a una sola definición. Se rechaza porque una clave de caché tiene que
+    ser TONTA Y LOCAL: si dependiera de una función de presentación, cualquier
+    refactor del texto cambiaría EN SILENCIO cuándo se repinta la celda, y ese
+    acoplamiento no se ve al leer ninguno de los dos lados.
+
+    ⚠️ SUPOSICIÓN EXPLÍCITA, NO PROPIEDAD ESTRUCTURAL. La quíntuple cierra la
+    transición mapa↔sin mapa dentro de una época, pero NO vería un segundo
+    paquete que trajera mapa bueno con una probabilidad DISTINTA: los cinco
+    campos serían idénticos. Hoy no puede ocurrir porque el cálculo es
+    determinista — mismo snapshot, misma imagen y misma clase objetivo dan el
+    mismo Grad-CAM—, y eso es una propiedad DEL CÁLCULO, no de la clave. El día
+    que entre aleatoriedad en el camino visual (dropout en evaluación, una
+    muestra al azar, cualquier no-determinismo de GPU que llegue al argmax)
+    esta suposición deja de valer y nada avisará.
     """
-    resultado = modelo_dict["grad_cam_actual"]
     return (estados.app.token_visual,
             modelo_dict["grad_cam_epoca"],
+            orq.motor.imagen_activa_idx,
             modelo_dict["grad_cam_recibido"],
-            getattr(resultado, "clase_predicha", None),
-            getattr(resultado, "prob", None))
+            modelo_dict["grad_cam_actual"] is None)
 
 
 def _dibujar_rotulo(celda, modelo_dict):
@@ -461,7 +506,8 @@ def sincronizar_celdas():
     - la GEOMETRÍA está sucia → se recalculan rectángulos y se redibuja, pero
       las texturas NO se tocan: son de resolución nativa y el escalado lo hace
       el widget, así que redimensionar la ventana no obliga a recrear ninguna.
-    - cambia la CLAVE TRIPLE de un modelo (D73) → se recompone solo esa celda.
+    - cambia la CLAVE QUÍNTUPLE de un modelo (D73 revisada en §4.3.c) → se
+      recompone solo esa celda, textura y rótulo a la vez.
 
     Conserva las guardas does_item_exist, como sincronizar_controles y
     sincronizar_notificacion: esto puede correr antes de que los tags existan.
@@ -525,7 +571,6 @@ def sincronizar_celdas():
         _firma_montada = firma
         _geometria_sucia = True
         _claves_pintadas.clear()
-        _claves_rotulo.clear()
         _seleccion_pintada = None
 
     # (2-bis) La selección cambió sin pasar por el clic. Ocurre al Reiniciar,
@@ -562,15 +607,21 @@ def sincronizar_celdas():
         dpg.configure_item(TAG_DRAWLIST_ENJAMBRE,
                            width=ancho_util, height=alto_franja)
         dpg.delete_item(TAG_DRAWLIST_ENJAMBRE, children_only=True)
-        # ⚠️ ESTO SE VACÍA AQUÍ Y NO EN OTRO SITIO, y la asimetría con
-        # _claves_pintadas es real, no un descuido. La TEXTURA de una celda
-        # sobrevive a este delete_item: vive en el registro de texturas y el
-        # draw_image solo la referencia, así que _claves_pintadas sigue siendo
-        # cierta después. Los draw_text NO: son primitivas HIJAS del drawlist y
-        # acaban de desaparecer. Sin este clear, _claves_rotulo diría que el
-        # rótulo ya está pintado y no se volvería a dibujar — los rótulos se
-        # esfumarían al redimensionar la ventana, en silencio y solo entonces.
-        _claves_rotulo.clear()
+        # ⚠️ LAS CLAVES SE INVALIDAN AQUÍ porque los RÓTULOS acaban de
+        # desaparecer. La textura de una celda sobrevive a este delete_item
+        # —vive en el registro de texturas y el draw_image solo la referencia—,
+        # pero los draw_text son primitivas HIJAS del drawlist y se han
+        # borrado con él. Sin este clear, la clave diría que la celda ya está
+        # pintada y el rótulo no se volvería a dibujar: se esfumarían al
+        # redimensionar la ventana, en silencio y solo entonces.
+        #
+        # El precio es un set_value de textura por celda que antes no se hacía,
+        # y es despreciable donde está: este bloque solo corre al redimensionar
+        # o al cambiar la firma, ya viene coalescido por marcar_geometria_sucia
+        # y acaba de recrear el drawlist entero. Pagarlo aquí es lo que permite
+        # que textura y rótulo compartan UNA clave, que es lo que garantiza que
+        # no se separen.
+        _claves_pintadas.clear()
         seleccionado = orq.motor.modelo_seleccionado
         for celda in _rejilla_actual.celdas:
             modelo_dict = orq.motor.modelos[celda.indice]
@@ -607,10 +658,9 @@ def sincronizar_celdas():
 
     lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
 
-    # (5) Refresco por celda: la TEXTURA con la clave triple de D73, y el
-    # RÓTULO con la suya, que es otra. Las dos comprobaciones son
-    # independientes y ninguna corta a la otra con un `continue`: dependen de
-    # cosas distintas y cambian en momentos distintos — ver _clave_rotulo.
+    # (5) Refresco por celda. UNA clave, UN `if`, y textura y rótulo dentro:
+    # así es imposible que uno se repinte sin el otro. Con dos claves separadas
+    # el invariante había que vigilarlo; con una sola no hay nada que vigilar.
     if len(_rejilla_actual.celdas) != len(orq.motor.modelos):
         raise RuntimeError(
             f"sincronizar_celdas: la rejilla tiene "
@@ -622,16 +672,7 @@ def sincronizar_celdas():
 
     for celda, modelo_dict in zip(_rejilla_actual.celdas, orq.motor.modelos):
         modelo_id = modelo_dict["id"]
-
-        # (5b) El rótulo, ANTES de la posible salida por clave de textura.
-        clave_rot = _clave_rotulo(modelo_dict)
-        if _claves_rotulo.get(modelo_id) != clave_rot:
-            _dibujar_rotulo(celda, modelo_dict)
-            _claves_rotulo[modelo_id] = clave_rot
-
-        clave = (estados.app.token_visual,
-                 modelo_dict["grad_cam_epoca"],
-                 orq.motor.imagen_activa_idx)
+        clave = _clave_celda(modelo_dict)
         if _claves_pintadas.get(modelo_id) == clave:
             continue
 
@@ -657,6 +698,10 @@ def sincronizar_celdas():
         # las celdas salieran NEGRAS, la conversión a lista (`rgba.tolist()`)
         # es el primer sospechoso, antes que la composición.
         dpg.set_value(_texturas_celda[modelo_id], rgba)
+
+        # El rótulo, en el MISMO paso y bajo la MISMA clave. Que estas dos
+        # líneas estén pegadas no es estilo: es el invariante.
+        _dibujar_rotulo(celda, modelo_dict)
         _claves_pintadas[modelo_id] = clave
 
 
