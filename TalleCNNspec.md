@@ -1637,6 +1637,8 @@ modelos: list[{
     arquitectura:   dict,         # parámetros completos de la red
     red:            nn.Module,
     optimizador:    optim.Adam,
+    usar_aug:       bool,         # flag del modelo, solo relevante en Variantes;
+                                  # sin efecto sobre la arquitectura
     historial:      list[dict],   # {epoca, J_train, J_test, accuracy_test, accuracy_train, tiempo_epoca_s}
     estado:         str,          # 'activo'|'convergido'|'divergente'|'no_convergido'
     epoca_final:    int|None,
@@ -1646,7 +1648,7 @@ modelos: list[{
     snapshots:      dict[int, dict],  # {epoca: state_dict} para slider temporal
 
     # Visualización (actualizados por hilo asíncrono)
-    grad_cam_actual:    np.ndarray|None,  # shape (H, W), valores [0,1]
+    grad_cam_actual:    gradcam.ResultadoGradCAM|None,  # el objeto ENTERO
     grad_cam_epoca:     int,              # época del último Grad-CAM calculado
     grad_cam_recibido:  bool,             # D74: ¿ha llegado ALGÚN paquete para
                                           # esta celda en esta vida del enjambre?
@@ -1685,15 +1687,52 @@ token_visual:         int                  # monótono, arranca en 0
 > de `visual.rgba_celda`. Con él, el diccionario de modelo **pasa de 19 claves a
 > 20** en producción (`8b3e928`).
 >
-> ⚠️ **El bloque de arriba lista MENOS claves que el diccionario real: es
-> `PROGRESO.md`, I22.** Con `grad_cam_recibido` el esquema declara **19**; el
-> diccionario que construye `enjambre._crear_modelo` tiene **20**. La que falta
-> es **`usar_aug`**, ausente de esta sección desde que entró en el código con
-> `9064e7e` (Etapa 3, §3.3). **No se añade aquí a propósito**: es deuda de
-> documentación de **Etapa 3**, no de §4.3.b, y colarla en la pasada de cierre
-> de una subtarea de dibujo escondería su procedencia. La corrección es de una
-> línea, pero va en su **propio commit de documentación**, citando `9064e7e` —
-> ver **I22** para el porqué. **Hasta entonces, este recuento NO está cerrado.**
+> ⚠️ **Corregido — `usar_aug` (I22, cerrada).** Este bloque declaraba **19**
+> claves y `enjambre._crear_modelo` construía **20**: faltaba `usar_aug`,
+> ausente de esta sección desde que entró en el código con **`9064e7e`**
+> (Etapa 3, §3.3). Ya está declarada arriba, entre `optimizador` e `historial`,
+> que es su posición en el diccionario real. **El recuento queda cerrado en 20**
+> — comprobado en las dos direcciones: ninguna clave del código falta aquí, y
+> ninguna de aquí sobra en el código.
+>
+> **Se añade en un commit de documentación PROPIO y citando `9064e7e`**, no de
+> rebote en el cierre de una subtarea de dibujo: colarla allí habría dicho que
+> `usar_aug` se documentó al pintar la rejilla, y la **distancia entre cuándo
+> entró la clave y cuándo se documentó** es justamente el dato que I22 registra.
+
+> ⚠️ **Corregido — el TIPO de `grad_cam_actual` estaba mal.** Decía
+> `np.ndarray|None`, y es **falso**: el campo guarda el
+> **`gradcam.ResultadoGradCAM` entero**, no el array. Lo confirman tres sitios
+> independientes — §13, que describe el ciclo del paquete;
+> `ui.sincronizar_celdas`, que **lanza `RuntimeError`** si no encuentra un
+> objeto con `.cam`; y `visualizador.ResultadoModelo`, cuyo docstring explica
+> que anida el resultado entero **para no duplicar el contrato de gradcam.py en
+> dos sitios**.
+>
+> ⚠️ **HAY DOS NIVELES DE `.cam` ANIDADOS, y eso es lo que hace fácil el
+> error.** `app._aplicar_paquete` escribe `modelo_dict["grad_cam_actual"] =
+> r.cam`, y esa línea leída sola parece guardar el array. No lo hace: `r` es un
+> `visualizador.ResultadoModelo` cuyo campo `cam` contiene el
+> `ResultadoGradCAM`, y el array vive un nivel más abajo, en `r.cam.cam`. Quien
+> "arregle" esa línea a `r.cam.cam` deja sin `clase_predicha` ni `prob` al
+> rótulo de §4.3.c. Lo cubre **V7** de `experimentos/verificar_43b_motor.py`
+> (**I23**), que comprueba el contrato **por atributos y no por `isinstance`.
+>
+> **Cuando la celda falla no hay objeto a medias**: el campo queda entero a
+> `None` (D42), así que una celda fallida no tiene predicción que rotular.
+
+> ⚠️ **ESTA SECCIÓN ARRASTRÓ DOS DEFECTOS A LA VEZ**, y conviene saberlo antes
+> de fiarse de ella: una clave **sin declarar** (`usar_aug`, desde Etapa 3) y un
+> **tipo equivocado** (`grad_cam_actual`). Ninguno de los dos falla: una
+> estructura declarada mal **no revienta, solo miente**, y lo único que hace es
+> que quien lea esta sección para escribir contra el diccionario de modelo se
+> lleve una respuesta incorrecta — lo que ya costó un turno entero de trabajo
+> con la §14 en la mano.
+>
+> **Regla que sale de ahí: cuando se toque el diccionario de modelo, se toca
+> esta sección EN EL MISMO COMMIT.** No hay ningún mecanismo que avise de que se
+> han separado, y las dos veces que se separaron hicieron falta una auditoría y
+> un fallo para descubrirlo.
 
 > ⚠️ **Corregido — D43 (§4.2.a).** Los campos `feature_maps_conv1` y
 > `feature_maps_conv2` de este bloque asumían dos bloques Conv fijos, lo que

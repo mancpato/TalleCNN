@@ -1,7 +1,18 @@
 """
 config.py — TalleCNN
-Constantes globales: layout, tema, paletas de §11, rutas.
-Sin lógica — solo valores. Consultado por ui.py, visual.py, estados.py.
+Constantes globales: layout, tema, paletas de §11, rutas, y las tablas por
+dataset. Lo consulta casi todo el proyecto.
+
+Valores, MÁS tres funciones de detección de entorno —detectar_dispositivo,
+max_modelos_enjambre y num_workers_recomendado— que solo miran el hardware y
+no dependen de nada del proyecto.
+
+⚠️ LO QUE SÍ SE RESPETA, Y ES EL INVARIANTE QUE IMPORTA: las TABLAS no llevan
+lógica. Son literales que se leen tal cual, y la comprobación de cualquiera de
+ellas vive fuera — por eso la puerta de los nombres de clase es
+datos.nombres_clase y no una función de aquí (D78). Una tabla se compara
+carácter a carácter contra la fuente que la justifica; una tabla generada hay
+que ejecutarla para saber qué produjo.
 """
 
 import os
