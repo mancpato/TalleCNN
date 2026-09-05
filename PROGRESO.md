@@ -2972,6 +2972,145 @@ comprobado, uno por uno:
 
 ---
 
+### §4.3.c — el rótulo por celda (D77–D81) ⏳ EN CURSO
+
+Los adornos de la celda que sí se construyeron: el **rótulo de dos líneas**
+bajo cada celda del enjambre, con el nombre de la clase predicha, la
+probabilidad y la época del mapa. **Quedan fuera y siguen pendientes** el
+anillo de estado, el borde rojo del divergente, la marca de la época cero
+(**D67**, que responde a **RP04**) y el aviso de normalización de D39/D40.
+
+Siete commits de código, de `66c1838` a `ebe471d`.
+
+#### D77 — el punto medio sustituye a la raya larga en las cadenas visibles
+
+La fuente incrustada de Dear PyGui **no cubre la raya larga** (U+2014) y la
+dibuja como interrogante; el **punto medio** (U+00B7) cae dentro del rango que
+sí cubre, y se confirmó **en pantalla**, no por medición: un interrogante ocupa
+lo mismo que el carácter que sustituye, así que ningún ancho medido lo habría
+delatado. El cambio alcanza a las **ocho** cadenas que llegan a la pantalla
+—cuatro títulos de panel y cuatro mensajes de notificación— y a ninguna más:
+las de consola, las de excepción y las de documentación conservan la raya,
+donde se dibuja bien. El arnés recorre el **árbol sintáctico**, clasifica cada
+cadena literal por destino y falla si alguna que llegue a pantalla lleva la
+raya; un grep no sirve, porque de las **128** apariciones que la raya tenía al
+hacer el cambio, solo **ocho** llegaban a pantalla. Cierra **I17**.
+
+El recuento total **se mueve solo**: hoy, dos commits después, vuelve a haber
+128 apariciones porque los docstrings nuevos de `ui.py` traen raya larga,
+repartidas en 6 de consola, 18 de excepción, 32 que van a un `.md` y 72 de
+documentación. El arnés no cuenta apariciones, **clasifica por destino**, y por
+eso su veredicto sigue valiendo cuando el total cambia.
+
+**Alternativas descartadas**: **cargar una fuente propia desde archivo**, que
+daría tipografía completa y mejor legibilidad en proyección — `add_font` exige
+la ruta a un archivo y el paquete no trae ninguno (verificado en Dear PyGui
+2.3.1), así que habría que meter un `.ttf` redistribuible con su licencia, un
+modo de fallo nuevo si falta, y sobre todo **cambiaría la métrica del texto
+justo cuando `ALTO_ROTULO_CELDA` acababa de fijarse**; queda para la revisión
+de aspecto de una etapa posterior. Y **bajar a ASCII puro**, innecesario una
+vez confirmado que el punto medio se ve.
+
+#### D78 — una sola tabla de nombres de clase, literal, con puerta única
+
+`NOMBRES_CLASE_POR_DATASET` en `config.py`, con las mismas claves que
+`ARQUITECTURA_BASE_POR_DATASET` y **listas literales escritas a mano**, cada
+una con un comentario de procedencia encima. El **único** acceso es
+`datos.nombres_clase`, que comprueba que el largo coincida con `n_clases` y
+lanza `RuntimeError` si no. El motor la guarda en `cargar_dataset` junto a
+`etiquetas_carrete`; la interfaz lee del motor, **nunca** de `config`.
+
+Dos procedencias que no se deducen del nombre del dataset y por eso van
+escritas: en **EMNIST-Letters** el índice 0 es la `A`, porque `_target_emnist`
+resta uno a la etiqueta original; en **SVHN** el índice 0 es el dígito cero,
+porque torchvision sustituye la etiqueta 10 por 0 al cargar.
+
+**Alternativas descartadas**: **dos tablas**, una de nombres largos y otra de
+cortos — el nombre más largo de las cuatro tablas es `Zapatilla`, **nueve**
+caracteres, así que la segunda tabla existiría para acortar **una** palabra y a
+cambio dejaría dos listas que pueden separarse en silencio. **Generar las
+listas con comprensiones**, más corto, pero produciría lo equivocado sin avisar
+el día que cambiara el remapeo de EMNIST. Y **una guarda de contenido** además
+de la de cardinalidad: descartada y **declarada en voz alta** — un control
+negativo del arnés cambia un nombre sin cambiar el largo y comprueba que la
+guarda **NO** lo detecta, para que nadie se apoye en ella para lo que no hace.
+
+#### D79 — la banda del rótulo entra en la geometría, cuatro campos por celda
+
+`rot_x0`, `rot_y0`, `rot_x1`, `rot_y1` en `CeldaRejilla`, calculados en
+`calcular_rejilla` y **en ningún otro sitio**. `celda_en_punto` **no cambia**:
+la banda sigue devolviendo `None`, y los campos existen para dibujar, no para
+acertar clics.
+
+**Alternativas descartadas**: **derivar la banda en el punto de dibujo**, que
+sería una **segunda fuente de geometría** — exactamente el modo de fallo que
+**D71** eliminó para el clic. Y **añadir solo la altura** a `RejillaCeldas`, un
+campo en vez de cuatro, descartada porque el rótulo de dos líneas usa el
+rectángulo entero.
+
+**Número que conviene no perder**: `rot_y1` vale **172, 172, 162 y 146** para 3,
+4, 6 y 8 modelos, sobre una franja de 172. Es decir, **holgura CERO** en los dos
+módulos de menos modelos: la banda termina justo en el borde de la franja. Ese
+cero es el margen que se comería cualquier cambio futuro del reparto vertical.
+Lo verifica V9, que **imprime las cuatro holguras** en vez de solo aprobar,
+porque un veredicto binario diría «cabe» tanto con cero como con veintiséis.
+
+#### D80 — el rótulo de dos líneas
+
+Arriba, el **nombre de la clase predicha, completo y sin truncar** (RP06).
+Abajo, la probabilidad redondeada a entero y la época del mapa, en la forma
+`100% ép.30`. Tamaño de texto **13**. Tres casos: si aún no ha llegado ningún
+paquete, `esperando`; si llegó y el mapa falló, `sin mapa` con su época; si
+llegó bien, nombre y cifras. Los dos primeros en `COLOR_ATENUADO`, porque **no
+son datos, son ausencias**. Qué dice el rótulo y dónde va lo deciden **dos
+funciones puras** de `visual.py`; `ui.py` extrae, llama y dibuja.
+
+**La medición que sostiene todo esto** se hizo en la PCU con un andamio
+temporal que se retiró y **nunca se confirmó en git**, sobre la fuente
+incrustada de Dear PyGui 2.3.1: la fuente es de **ancho fijo, 7 píxeles por
+carácter** —las cinco cadenas medidas cuadran al píxel con 7×n—, el **alto de
+línea es 13**, los **saltos de línea se respetan** (el alto se duplica y el
+ancho no), y los acentos, el punto medio y el `×` cuentan como **un** carácter.
+Los tres números **solo valen a tamaño 13**.
+
+Para rehacer la medición: con la ventana abierta y después del primer
+fotograma, `dpg.get_text_size` sobre las cadenas de interés; el ancho fijo se
+confirma comparando una cadena de cinco emes con una de cinco íes, que deben
+medir lo mismo; y el alto de línea, con una cadena de una línea frente a la
+misma con un salto en medio. `get_text_size` mide con la fuente vinculada y
+**no acepta el tamaño de `draw_text`**, que es un parámetro aparte: por eso los
+tres números solo valen a tamaño 13, y por eso el rótulo se dibuja a 13 y no a
+otro tamaño.
+
+**El presupuesto, con esos números**: con ocho modelos la celda mide 86 px, o
+sea **12 caracteres**. `Zapatilla` son 63. El peor caso de la segunda línea es
+`100% ép.1000` —el deslizador de épocas llega a **1000**, no a 30— con **84 px:
+DOS píxeles de holgura**. Ese es el primer sitio donde mirar si alguien toca la
+fuente, el tamaño del texto, el formato del rótulo o `FRACCION_FRANJA_ENJAMBRE`.
+
+**Alternativas descartadas**: **tres líneas**, conservando la etiqueta del
+modelo que §7.2 pedía — tres líneas ocupan 39 px y la banda son 34, y subir la
+banda encoge las celdas de los módulos de 3 y 4 modelos, que son los que mandan
+por alto. **Conservar el decimal** de la probabilidad que §7.2 pedía:
+`94.2% ép.1000` son 98 px sobre una celda de 86. Y **un formato que cambie
+según cuántos modelos haya**, descartado porque nadie lo recuerda al leer una
+captura de pantalla.
+
+#### D81 — el redondeo del porcentaje, medio hacia arriba y explícito
+
+`int(prob * 100 + 0.5)`, documentado como decisión y no como casualidad. El
+caso que discrimina **no es 0.5** —que da 50 con cualquier redondeo— sino
+**0.865**, que en coma flotante vale exactamente 86.5: medio hacia arriba da
+**87** y el `round()` de Python da **86**, porque redondea al par. También
+difieren 0.005, 0.125 y 0.945, así que no es un caso de borde raro. El arnés
+imprime **lo que `round()` habría dado** en cada caso, para que la diferencia
+esté a la vista.
+
+**Alternativa descartada**: dejar el `round()` por defecto, que cambiaría
+números en pantalla sin que nadie lo hubiera decidido.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **[§4.3] La caché de idempotencia de `ui.sincronizar_*` no sobrevive a la
@@ -3377,6 +3516,26 @@ enjambre desincronizado que con él alineado.
 > conserva el texto de arriba porque el riesgo fue **real durante cuatro
 > commits**, y cualquier medición tomada en esa ventana lo lleva dentro.
 
+**RP06 — un rótulo truncado puede hacer indistinguibles dos clases.** Truncar
+los nombres de Fashion-MNIST a **cinco caracteres o menos** produce la **MISMA
+cadena** para «Camiseta» y «Camisa»: `Camis` y `Camis`. No son parecidas, son
+idénticas: dos celdas del enjambre podrían mostrar predicciones distintas y
+rotularlas igual. Con seis se distinguen las diez, pero por la **última letra**
+—`Camise` frente a `Camisa`—, que a tamaño de rótulo y en proyección de aula es
+indistinguible en la práctica. «Bolso» y «Botín» colisionan con dos o menos. Y
+el truncado que sí sería seguro, siete u ocho, **no compra nada**: el nombre más
+largo tiene nueve, así que ahorraría un carácter a cambio de abrir esta puerta.
+
+**DECISIÓN: no truncar nunca.** Si un nombre no cupiera, las palancas son el
+tamaño del texto o la banda, no el nombre. Ninguna de las dos falsea lo que el
+alumno lee; el truncado sí.
+
+Alternativas descartadas:
+
+- **Una segunda tabla de nombres cortos curados**, que evitaría el truncado
+  mecánico pero deja dos listas que pueden separarse (ver D78).
+- **Truncar con elipsis**, que no arregla nada: `Camis…` es igual para las dos.
+
 ---
 
 ## APRENDIZAJES SOBRE VERIFICACIÓN Y CONTROLES NEGATIVOS
@@ -3589,7 +3748,6 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 |----|-------------|
 | I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. |
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
-| I17 | **La raya larga no renderiza en Dear PyGui.** Los títulos de panel salen como `Panel 1 ? Enjambre Grad-CAM`: el carácter `—` (raya larga) **no está en la fuente por defecto**. Los acentos y la `×` **sí** se ven (`pérdida`, `Épocas máx.`), así que el hueco es de **puntuación general** y **no** de Latin-1. **NO viene de §4.3.a**, es anterior — se registra ahora porque **los rótulos de §4.3.c usarán ese carácter** y saldría el mismo `?` bajo cada celda del enjambre. |
 | I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. |
 | I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. **⚠️ ACTUALIZACIÓN §4.3.b — LO QUE FALTABA YA NO ES INSTRUMENTAR.** La instrumentación pedida **YA EXISTE**: las líneas de entrenamiento imprimen la duración **por modelo y por época**, y en **todas** las corridas de §4.3.b los tres modelos se mantuvieron en **1.4–1.5 s**, **sin reaparición del pico**. **NO SE CIERRA**: una ausencia no es prueba, y el pico sigue siendo **n=1**. Lo que cambia es el *qué haría falta*: no hace falta instrumentar —eso está hecho—, hace falta **que vuelva a ocurrir**, y entonces es un bug, **o que pasen suficientes sesiones sin que ocurra**, y entonces se cierra como ruido. |
 | I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. |
@@ -3600,6 +3758,7 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 | ID | Descripción |
 |----|-------------|
+| I17 | **La raya larga no renderiza en Dear PyGui.** Los títulos de panel salen como `Panel 1 ? Enjambre Grad-CAM`: el carácter `—` (raya larga) **no está en la fuente por defecto**. Los acentos y la `×` **sí** se ven (`pérdida`, `Épocas máx.`), así que el hueco es de **puntuación general** y **no** de Latin-1. **NO viene de §4.3.a**, es anterior — se registra ahora porque **los rótulos de §4.3.c usarán ese carácter** y saldría el mismo `?` bajo cada celda del enjambre. **✅ CERRADA en `66c1838`** (§4.3.c, **D77**). La raya se sustituyó por el **punto medio** (U+00B7) en las **ocho** cadenas que llegan a pantalla —cuatro títulos de panel y cuatro mensajes de notificación—, y en ninguna más. El punto medio **se confirmó EN PANTALLA**, no por medición: un interrogante ocupa lo mismo que el carácter que sustituye, así que ningún ancho medido habría delatado que no se dibujaba. **LA CAUSA NO DESAPARECE**: la fuente incrustada sigue sin cubrir U+2014, y cualquier cadena nueva que la lleve volverá a salir como `?`. Lo que impide que vuelva **no es una convención que haya que recordar**, es `experimentos/verificar_43c_raya.py`: recorre el árbol sintáctico, clasifica cada cadena literal por destino —documentación, excepción, consola, módulo que no dibuja, pantalla— y **falla** si alguna que llegue a pantalla lleva la raya. Un grep no servía: de las 128 apariciones que había al hacer el cambio, solo ocho llegaban a pantalla. |
 | I20 | **El canal visual quedó ROTO por un cambio de clave hecho en UN SOLO extremo.** **QUÉ PASÓ**: **D75** amplió la clave de petición de **dos campos a tres**, pero la clave se construía en **DOS SITIOS** —`app.solicitar_visual` la **publicaba**, y `app.procesar_paquetes` la **RECONSTRUÍA** al comparar, formando `(token, paquete.epoca)`— y **solo se cambió el primero**. Una tupla de **dos** nunca es igual a una de **tres**, así que **NINGÚN paquete pudo volver a aplicarse**: `grad_cam_recibido` **jamás pasó a True** y las tres celdas se quedaron en **negro para siempre**. **POR QUÉ NO SE VIO**: **no lanza** —comparar tuplas de distinta longitud es legal y devuelve `False`—, **no avisa**, y el **único síntoma** era el contador de paquetes superados, que **solo se imprime al cerrar**. Y el **docstring de `procesar_paquetes` describía CORRECTAMENTE el código roto**, así que **leerlo no delataba nada**. **CÓMO SE ENCONTRÓ**: por el **contador al cerrar** y por **descarte** —volver al commit anterior devolvía las imágenes—, **no por lectura del código**. **QUÉ FALTABA**: **ninguna verificación comparaba la clave publicada con la que volvía**. Ahora la hay: `experimentos/verificar_43b_clave.py`, **4/4**, cuyo **control negativo reproduce este bug exacto**. **✅ CERRADA en `28faa2e` por D76**, que elimina el segundo sitio: la clave **viaja como dato** por las colas y ya no hay nada que sincronizar. **⚠️ NO BUSQUES EL COMMIT CULPABLE**: el estado con **D75 sin D76** existió **solo en el árbol de trabajo** y **NUNCA se comprometió**, precisamente porque un arreglo no puede ir sin su causa. Buscar un commit con D75 sola **no dará nada**. |
 | I16 | **La verificación extra del andamio NO discrimina.** La cifra ofrecida como evidencia de que la celda no era un cuadro plano fue `varianza espacial del RGB: 0.056898 (0.0 sería un cuadro plano)`. **No sirve**: una imagen de Fashion-MNIST **sin ningún mapa encima** también tiene varianza espacial, así que una `componer_celda` que **ignorase el mapa** pasaría esa comprobación — precisamente lo que el **control negativo** del arnés demuestra que hay que poder detectar. Un reshape equivocado en la conversión `(C,H,W)→(H,W)` **tampoco** se detectaría. **LO QUE SÍ DISCRIMINARÍA, y sin montar ventana**: componer **dos veces**, una con el mapa real y otra con un mapa de ceros, y medir la **diferencia máxima entre ambas salidas** — distinta de cero, y con su **posición** donde el mapa es alto. Muere con el andamio en §4.3.b, pero **mientras viva, su verificación no vale como evidencia**. **✅ CERRADA en `f5f7f49`, por desaparición de su objeto.** La verificación que no discriminaba era del andamio y murió con él. No se "arregló": dejó de existir, que para una prueba que no probaba nada es el desenlace correcto. |
 | I15 | **Rama de tres canales escrita y NUNCA ejecutada.** La conversión de `(3,H,W)` a `(H,W,3)` en `_andamio_celda_43a` (`app.py`, rama `else` del `if tensor.shape[0] == 1`) **no se ha corrido ni una vez**: la única corrida fue **Fashion-MNIST, de un canal**. **Que V6 pase NO cubre esto** — V6 prueba `componer_celda` recibiendo **ya** un `(H,W,3)` bien formado, no la conversión que se lo entrega, que es la pieza sin ejercitar. Es exactamente el modo de fallo que atrapó **V2 en §4.1.b**, donde la variante rota con `.reshape(H,W,3)` daba las tres medias **casi idénticas** y hubo que **medirlas** para verlo: a ojo, la celda era plausible. **Se pisa al primer arranque con SVHN.** **✅ CERRADA DEL TODO en `f5f7f49`.** La rama nueva y verificada entró en `d236c49` (`datos.tensor_a_fondo`, V2 del arnés la ejercita con valor, mu y sigma distintos por canal), pero hasta `f5f7f49` **convivían dos ramas**: la nueva y la vieja del andamio, que seguía sin ejecutarse. La incidencia no era "falta una función" sino "hay código no ejecutado", y eso no se cierra escribiendo la buena: se cierra borrando la mala. |

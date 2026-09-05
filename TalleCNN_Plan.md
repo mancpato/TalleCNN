@@ -433,17 +433,30 @@ técnicas:
   **37 verificaciones en seis arneses**, más la corrida con pantalla en la PCU: tres celdas con mapas visiblemente distintos, refresco por época, negro al arrancar y al reiniciar, bordes de color con el grueso saltando al clic, clic fuera sin efecto y redimensionado sin recorte.
   **`MARGEN_INTERIOR_PANEL` quedó VALIDADO por medición independiente**: la lista de dibujo mide **750×172** sobre un Panel 1 de 768×479, así que los cuatro lados de celda pasan de estimados a medidos —**138, 138, 118 y 86**—, cambiando exactamente los dos que cortaba el ancho.
   **Decisiones nuevas, no previstas al abrir**: **D75** y **D76**, que cruzan la frontera del canal visual — ver el aviso del punto de partida y `PROGRESO.md`.
-- **§4.3.c — los adornos por celda** 🔜 **LO SIGUIENTE**: predicción (clase + probabilidad, de `ResultadoGradCAM`), **rótulo de época** con la época **efectiva de ese modelo**, **anillo de estado** —que es lo que por fin separará en pantalla "celda fallida" de "aún no ha llegado nada", hoy solo distinguible por el aviso de consola— y el **aviso de normalización** de D39/D40. Aquí se aplica **D67** (la época cero), que responde a **RP04**.
-  **⚠️ Bloqueada PARCIALMENTE por dos deudas, y conviene saberlo antes de abrirla:**
-    - **I17** — la raya larga (`—`) sale como `?` en Dear PyGui, y **los rótulos de esta subtarea la usan**: `Grad-CAM — época N` saldría con un interrogante bajo cada celda del enjambre.
-    - **Nombres de clase por dataset** — no existen. §7.2 exige "Zapatilla 94.2%" en pantalla y `etiquetas_carrete` son **índices**, así que hoy la predicción solo puede rotularse con un número.
+- **§4.3.c — los adornos por celda (D77–D81)** ⏳ **EN CURSO**: predicción (clase + probabilidad, de `ResultadoGradCAM`), **rótulo de época** con la época **efectiva de ese modelo**, **anillo de estado** —que es lo que por fin separará en pantalla "celda fallida" de "aún no ha llegado nada", hoy solo distinguible por el aviso de consola— y el **aviso de normalización** de D39/D40. Aquí se aplica **D67** (la época cero), que responde a **RP04**.
+  **✅ LAS DOS DEUDAS QUE LA BLOQUEABAN ESTÁN CERRADAS.** Bloquearon de verdad, y por eso no se borra que lo hacían:
+    - **I17** — la raya larga (`—`) salía como `?` en Dear PyGui, y **los rótulos de esta subtarea la usaban**. ✅ **CERRADA en `66c1838`** (**D77**): el **punto medio** (U+00B7) la sustituye en las ocho cadenas que llegan a pantalla, confirmado **en pantalla**. La causa no desaparece —la fuente sigue sin cubrir U+2014—; lo que impide que vuelva es `experimentos/verificar_43c_raya.py`, que clasifica cada cadena literal por destino sobre el árbol sintáctico.
+    - **Nombres de clase por dataset** — no existían, y §7.2 exige "Zapatilla 94.2%" en pantalla mientras `etiquetas_carrete` son **índices**. ✅ **CERRADA en `9c6e74d`** (**D78**): `config.NOMBRES_CLASE_POR_DATASET`, listas literales con su procedencia anotada, y `datos.nombres_clase` como **puerta única** con guarda de cardinalidad.
+  **Siete commits de código hasta hoy:**
+    - `66c1838` — I17: la raya larga se sustituye por el punto medio en las ocho cadenas visibles
+    - `9c6e74d` — §4.3.c: tabla de nombres de clase por dataset, con su puerta y su arnés
+    - `8cc2b38` — §4.3.c B2: la banda del rótulo entra en la geometría, como cuatro campos de celda
+    - `7f02401` — §4.3.c: el texto del rótulo por celda y su colocación, las dos funciones puras
+    - `0505196` — §4.3.c: los dos huecos de cobertura que dejaron abiertos B2 y la comprobación del campo
+    - `34ffc35` — §4.3.c: cada celda pinta su rótulo de dos líneas, y un arnés que ejercita el cableado
+    - `ebe471d` — §4.3.c: la clave de repintado pasa a QUÍNTUPLE y gobierna textura y rótulo
+  **LO QUE QUEDA DE §4.3.c**, y por lo que la subtarea NO está cerrada:
+    - **Anillo de estado** — lo que separará en pantalla "celda fallida" de "aún no ha llegado nada". El rótulo ya las distingue (`sin mapa` frente a `esperando`), pero el aviso de consola de D61(1) sigue siendo la vía principal y se queda hasta que el anillo exista.
+    - **Borde rojo del divergente** (`#E24B4A`), tercer bullet de §7.2: depende del estado del modelo, no de la selección, y va con el anillo.
+    - **La época cero (D67)**, que responde a **RP04**: tabla de color distinta, disparada estructuralmente por `epoca == 0`.
+    - **El aviso de normalización** de D39/D40.
 
 **Deudas que §4.3 hereda, ya marcadas en el código y en `PROGRESO.md`:**
 
 - **Retirar la instrumentación de consola de D61(2)**, la línea por paquete con `cam_max_bruto` y `degenerada`. Está marcada como tal en `app.py` y su razón de ser desaparece en cuanto el panel dibuje lo mismo. El aviso de celdas fallidas de D61(1) **se queda**: es permanente.
 - **Medir la duración real de `calcular_paquete`**, instrumentándola. Hoy solo hay una **cota inferior de 32.784 ms** —lo que tardó el hilo visual en morir estando dentro del cálculo, con tres modelos del módulo kernel—, que no es una duración y no se extrapola. Con ocho modelos del módulo Variantes será varias veces esa cota, y ahí el margen contra los ~1.6 s de época deja de ser obvio.
 - **RP04**: un panel que solo mirara `degenerada` no distinguiría la época 0 de una época entrenada. Lo que delata a una red sin entrenar es `cam_max_bruto`. Ver `PROGRESO.md`, OBSERVACIONES DE RIESGO PEDAGÓGICO.
-- **Nombres de clase por dataset**: siguen sin existir en el código. §7.2 los exige en pantalla y `etiquetas_carrete` son índices. Bloquean §4.3.c. Ver `PROGRESO.md`, NOTAS DIFERIDAS.
+- **Nombres de clase por dataset**: siguen sin existir en el código. §7.2 los exige en pantalla y `etiquetas_carrete` son índices. Bloquean §4.3.c. Ver `PROGRESO.md`, NOTAS DIFERIDAS. ✅ **CERRADOS en `9c6e74d`** (§4.3.c, **D78**): `config.NOMBRES_CLASE_POR_DATASET` con listas literales por dataset, y `datos.nombres_clase` como puerta única con guarda de cardinalidad.
 
 **Deudas añadidas por §4.3.a — las cuatro de arriba siguen abiertas, y se suman estas:**
 
@@ -451,7 +464,7 @@ técnicas:
 - **RP05 — el andamio desincroniza el enjambre.** Entrena una época del modelo `id=0` antes de que el usuario pulse nada, así que ese modelo queda **una época por delante toda la sesión** y el generador del `DataLoader` avanza — **RP01 al pie de la letra**, donde se midieron **1.2 pp** de divergencia entre arquitecturas idénticas solo por el orden de los lotes. Aceptado hasta §4.3.b, pero **cualquier número medido mientras viva arrastra el sesgo**. ✅ **CERRADA en `f5f7f49`**: el enjambre vuelve a arrancar alineado. Cualquier medición tomada entre `89107ad` y `f5f7f49` sigue llevando el sesgo dentro.
 - **I15 — la rama de tres canales nunca se ha ejecutado.** La conversión `(3,H,W)→(H,W,3)` del andamio solo se ha corrido con Fashion-MNIST, de un canal. **V6 no la cubre**: prueba `componer_celda` recibiendo ya un `(H,W,3)`. Se pisa al primer arranque con **SVHN**. ✅ **CERRADA en `f5f7f49`**. La rama nueva y verificada entró en `d236c49`, pero hasta la retirada del andamio **convivían dos ramas** y la vieja seguía sin ejecutarse: esto no se cerraba escribiendo la buena, sino borrando la mala.
 - **I16 — la verificación extra del andamio no discrimina.** La varianza espacial del RGB la pasaría también una composición que ignorase el mapa. Lo que sí discriminaría: componer dos veces, con el mapa real y con ceros, y medir la diferencia máxima. ✅ **CERRADA en `f5f7f49`, por desaparición de su objeto**: la verificación era del andamio.
-- **I17 — la raya larga (`—`) no renderiza en Dear PyGui**, sale como `?`. Anterior a §4.3.a, pero **bloquea los rótulos de §4.3.c**.
+- **I17 — la raya larga (`—`) no renderiza en Dear PyGui**, sale como `?`. Anterior a §4.3.a, pero **bloquea los rótulos de §4.3.c**. ✅ **CERRADA en `66c1838`** (§4.3.c, **D77**): la sustituye el punto medio (U+00B7) en las ocho cadenas que llegan a pantalla. La causa no desaparece —la fuente sigue sin cubrir U+2014—; lo que impide que vuelva es `experimentos/verificar_43c_raya.py`.
 - **I18 — citas `archivo:línea` stale**, quince ocurrencias de `app.py:NNN` con derivas de 39 a 72 líneas. §4.3.a añade **una** sobre deriva preexistente. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio anterior y renumerarlas lo falsearía.
 
 **Deudas VIVAS al entrar en §4.3.c — lo que sigue abierto, en un solo sitio:**
@@ -459,21 +472,21 @@ técnicas:
 - **Medir la duración real de `calcular_paquete`.** Sigue sin instrumentar; hoy solo hay la cota inferior de 32.784 ms, que no es una duración. Con ocho modelos del módulo Variantes será varias veces esa cota, y ahí el margen contra la época deja de ser obvio.
 - **I12** — la parada del hilo de entrenamiento puede superar su plazo. No determinista, sin patrón, causa sin confirmar; lleva meses abierta.
 - **I13** — píldora huérfana por carrera en `detener_hilo_visual`. **INERTE** por el invariante de arranque único (D49), hoy protegido por código y no solo por prosa (D60(1)). La corrección propuesta —drenar **ambas** colas en `arrancar_hilo_visual`— sigue pendiente.
-- **I17** — la raya larga sale como `?`. **Bloquea los rótulos de §4.3.c.**
 - **I18** — las quince citas `archivo:línea` siguen con su número. Al corregirlas hay que **distinguir cita viva de número histórico**: seis de las quince son el registro del episodio de §4.1.b y renumerarlas lo falsearía.
 - **I19** — una época ×8 más lenta en un solo modelo y una sola vez. **La instrumentación que pedía YA EXISTE** y en todas las corridas de §4.3.b los tres modelos se mantuvieron en 1.4–1.5 s sin reaparición del pico; no se cierra porque una ausencia no es prueba y sigue siendo n=1.
 - **I21** — **NUEVA en §4.3.b**: cuando la parada del hilo agota su plazo no hay **reintento**, y el segundo clic del usuario es el único mecanismo de recuperación. **Distinta de I12 a propósito**, para que su arreglo no quede atado a resolver antes la que lleva meses abierta. Su arreglo natural toca la **máquina de estados**.
 - **RP04** — lo que delata a una red sin entrenar es `cam_max_bruto`, no `degenerada`. Su respuesta es **D67**, que se aplica en **§4.3.c**.
-- **Nombres de clase por dataset** — siguen sin existir. **Bloquean §4.3.c.**
-- **Hueco de cobertura de `verificar_ui_sync.py`** — **DECLARADO, no olvido**. Sus tres verificaciones pasan, pero **ninguna llama a `ui.sincronizar_celdas`**: cubre los controles y la notificación, no la **rejilla**. `ui.py` creció más de trescientas líneas en §4.3.b y ese arnés no las ejercita; lo nuevo lo cubren los arneses sin ventana más la corrida en pantalla.
+- **Hueco de cobertura de `verificar_ui_sync.py`** — **SIGUE ABIERTO**, y **DECLARADO, no olvido**. Sus tres verificaciones pasan, pero **ninguna llama a `ui.sincronizar_celdas`**: cubre los controles y la notificación, no la **rejilla**. Ese arnés además **necesita DISPLAY** —crea viewport real y no corre headless—, que es parte de por qué no creció con la rejilla. **⚠️ LO QUE CADUCÓ ES LA CONSECUENCIA, NO LA DEUDA**: la frase "ninguna verificación llama a `ui.sincronizar_celdas`" **dejó de ser cierta en `34ffc35`**, que trajo `experimentos/verificar_43c_cableado.py` —el primer arnés del proyecto que la ejercita, **sin ventana**, comprobando lo que queda en el drawlist con `get_item_configuration`—. Hoy la ejercitan **dos**: ése y `verificar_43b_motor.py`. La deuda de `verificar_ui_sync.py` sigue siendo suya y sin resolver; lo que ya no se puede decir es que la rejilla esté sin cubrir.
 
-**Deudas CERRADAS en §4.3.b, que no se borran para no perder su rastro:**
+**Deudas CERRADAS en §4.3.b y §4.3.c, que no se borran para no perder su rastro.** La lista se lee para saber **qué ya no bloquea**, no en qué subtarea dejó de bloquear — eso lo dice el hash de cada entrada:
 
 - **I15** ✅ `f5f7f49` — la rama de tres canales dejó de existir en vez de duplicarse.
 - **I16** ✅ `f5f7f49` — por desaparición de su objeto: la verificación que no discriminaba era del andamio.
 - **RP05** ✅ `f5f7f49` — el enjambre vuelve a arrancar alineado. Cualquier medición tomada entre `89107ad` y `f5f7f49` sigue llevando el sesgo dentro.
 - **I20** ✅ `28faa2e` — **NUEVA y cerrada en la misma subtarea**: el cambio de clave de D75 se hizo en un solo extremo y ningún paquete volvió a aplicarse; las celdas se quedaron negras sin lanzar, sin avisar y con el docstring describiendo correctamente el código roto. La cierra **D76**, que elimina el segundo sitio donde la clave se construía.
 - **Retirar la instrumentación de consola de D61(2)** ✅ `b429ca4` — su condición se cumplió: el panel dibuja lo mismo. El aviso de **celdas fallidas se queda**, y se queda hasta el anillo de estado de §4.3.c.
+- **I17** ✅ `66c1838` (**D77**) — **cerrada en §4.3.c**, era una de las dos que la bloqueaban. El **punto medio** (U+00B7) sustituye a la raya larga en las ocho cadenas que llegan a pantalla, confirmado **en pantalla** y no por medición. La causa **no desaparece**: la fuente incrustada sigue sin cubrir U+2014, y lo que impide que vuelva es `experimentos/verificar_43c_raya.py`, que clasifica cada cadena literal por destino sobre el árbol sintáctico y falla si alguna que llegue a pantalla lleva la raya.
+- **Nombres de clase por dataset** ✅ `9c6e74d` (**D78**) — **cerrados en §4.3.c**, la otra que la bloqueaba. `config.NOMBRES_CLASE_POR_DATASET`, listas literales con su procedencia anotada encima de cada una, y `datos.nombres_clase` como **puerta única**, con guarda de cardinalidad y su alcance declarado: comprueba **cuántos** nombres hay, no cuáles.
 
 ### 4.4 Nivel inferior de Panel 1 — Galería del modelo seleccionado
 

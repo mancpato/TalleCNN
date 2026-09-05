@@ -655,6 +655,30 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
 - **Borde de color** alrededor de la celda: color propio del modelo en el esquema del módulo (§11). Grosor 3px. Si el modelo está seleccionado: grosor 5px. Si divergente o no-convergido: borde rojo `#E24B4A`.
 
+> ⚠️ **§4.3.c — lo construido difiere de estos tres bullets.** El rótulo bajo
+> cada celda tiene **dos líneas**: arriba el nombre de la clase predicha,
+> completo y **sin truncar** (RP06); abajo la probabilidad y la época en la
+> forma `100% ép.30`.
+>
+> La **etiqueta del modelo se cayó de la celda**: tres líneas de texto ocupan 39
+> píxeles y la banda son 34 (**D80**). El color del modelo sigue en el borde, y
+> la correspondencia entre color e hiperparámetro vive en la leyenda de §11.
+>
+> La **probabilidad va sin decimal**, no con uno: `94.2% ép.1000` mide 98
+> píxeles sobre una celda de 86 en el módulo de ocho modelos (**D80**). El
+> redondeo es medio hacia arriba y explícito (**D81**).
+>
+> Dos casos que el texto base no contemplaba: la celda que **aún no ha recibido
+> ningún paquete** dice `esperando`, y la que recibió uno con el **mapa
+> fallido** dice `sin mapa` con su época; las dos en gris atenuado, porque no
+> son datos sino ausencias. Y una celda fallida **no puede rotular su
+> predicción**: cuando el mapa falla no hay un `ResultadoGradCAM` a medias, el
+> campo queda entero a `None`, así que no existen ni la clase ni la
+> probabilidad que rotular.
+>
+> El **borde rojo del divergente** del tercer bullet **sigue pendiente**: va con
+> el anillo de estado, no aquí.
+
 **Cálculo asíncrono**: el Grad-CAM de cada modelo se calcula en un hilo separado cada época. El entrenamiento no espera al cálculo visual. Los mapas se actualizan en la UI cuando el cálculo termina, lo que puede ser 1–2 épocas después en CPU. La etiqueta de época muestra cuándo fue el último Grad-CAM calculado.
 
 **Grad-CAM** (implementación):
@@ -781,6 +805,16 @@ Franja horizontal fija en la parte inferior de Panel 1. Contiene una imagen repr
 | MNIST | 10 | Dígitos 0–9 |
 | EMNIST-Letters | 26 | Letras A–Z |
 | SVHN | 10 | Dígitos 0–9 (en fotos reales) |
+
+> ⚠️ **Desde §4.3.c estos nombres EXISTEN en el código** (**D78**): viven
+> en `config.NOMBRES_CLASE_POR_DATASET`, una lista literal por dataset en
+> orden de índice, y se leen **únicamente** por `datos.nombres_clase`, que
+> comprueba que el largo coincida con el `n_clases` de
+> `ARQUITECTURA_BASE_POR_DATASET`. **Esta tabla es su procedencia
+> documental**: el orden de la fila de Fashion-MNIST es el orden de la
+> lista, y las otras tres se expanden a los diez dígitos y a las
+> veintiséis letras. §7.2 los usa para rotular la predicción de cada
+> celda.
 
 **Selección de imagen representativa**: al cambiar de dataset, se selecciona automáticamente la imagen del conjunto de test más cercana al centroide de cada clase en el espacio de features de la red base (calculado con un forward pass rápido antes de mostrar el carrete). Esto garantiza que el carrete muestra ejemplos típicos, no atípicos. Los candidatos de cada clase se obtienen por muestreo estratificado con cupo fijo por clase (50 por defecto), independiente del orden interno del dataset: algunos test vienen ordenados en bloques por clase y otros intercalados. El carrete es determinista y no depende de la semilla: no interviene RNG en su construcción.
 
