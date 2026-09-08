@@ -271,6 +271,9 @@ _geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
 
 _seleccion_pintada = None       # modelo_seleccionado con el que se dibujaron
                                 # los bordes; None = todavía ninguno
+_medida_pintada = None          # (ancho_util, alto_franja) con la que se
+                                # construyó la rejilla vigente (I25);
+                                # None = todavía ninguna
 
 TAG_DRAWLIST_ENJAMBRE = "drawlist_enjambre"
 TAG_REGISTRO_CELDAS = "registro_texturas_celdas"
@@ -280,11 +283,31 @@ TAG_HANDLERS_ENJAMBRE = "handlers_enjambre"
 def marcar_geometria_sucia():
     """Marca que los rectángulos de la rejilla hay que recalcularlos.
 
-    La llama el redimensionado y NADIE más. No recalcula ni redibuja aquí a
-    propósito: el callback de resize se dispara muchas veces por segundo
-    mientras se arrastra el borde, y redibujar en cada disparo haría el trabajo
-    veinte veces para el mismo resultado. Marcando y dejando que el bucle lo
-    recoja, veinte eventos se coalescen en UN redibujado.
+    DOS LLAMADORES, y conviene tenerlos contados: `al_redimensionar`, que es el
+    callback de resize, y `_cb_clic_enjambre`, que la reusa para que el borde
+    grueso de la selección se mueva sin esperar a la época siguiente. Durante
+    un tiempo este docstring dijo que la llamaba el redimensionado y NADIE más,
+    y era falso desde que el clic existe.
+
+    No es una errata sin consecuencias: es el modo de fallo de I24 —el
+    razonamiento en un sitio y la decisión en otro— y llegó a costar tiempo. Al
+    investigar I25 el síntoma era que un clic SOBRE una celda corregía la
+    rejilla y un clic en el HUECO no, que es exactamente lo que produce el
+    segundo llamador junto con la guarda de `celda_en_punto`; este docstring
+    invitaba a descartarlo justo cuando había que mirarlo.
+
+    No recalcula ni redibuja aquí a propósito: el callback de resize se dispara
+    muchas veces por segundo mientras se arrastra el borde, y redibujar en cada
+    disparo haría el trabajo veinte veces para el mismo resultado. Marcando y
+    dejando que el bucle lo recoja, veinte eventos se coalescen en UN
+    redibujado.
+
+    ⚠️ DESDE I25 EL REDIMENSIONADO YA NO DEPENDE DE ESTA MARCA para corregirse.
+    El bloque (2-ter) de `sincronizar_celdas` compara la medida actual contra
+    la que se pintó y marca por su cuenta, porque esta marca llegaba un
+    fotograma ANTES que la medida nueva y se consumía en vano. La marca sigue
+    haciendo falta —coalesce la ráfaga de eventos y cubre el clic—, pero ya no
+    es lo único que puede corregir la rejilla.
 
     Es la filosofía de D44 aplicada a la rejilla: primero se mueve el estado,
     después se pinta.
@@ -529,7 +552,7 @@ def sincronizar_celdas():
     ahora, mientras es barata.
     """
     global _rejilla_actual, _firma_montada, _geometria_sucia
-    global _seleccion_pintada
+    global _seleccion_pintada, _medida_pintada
 
     if not dpg.does_item_exist(config.TAG_PANEL1):
         return
@@ -572,6 +595,10 @@ def sincronizar_celdas():
         _geometria_sucia = True
         _claves_pintadas.clear()
         _seleccion_pintada = None
+        # Una rejilla destruida no tiene medida pintada. Sin esto, la
+        # comparación de (2-ter) creería que la rejilla nueva ya se construyó
+        # con la medida vigente.
+        _medida_pintada = None
 
     # (2-bis) La selección cambió sin pasar por el clic. Ocurre al Reiniciar,
     # que devuelve modelo_seleccionado a 0 (regenerar_enjambre): sin esto, el
@@ -580,6 +607,34 @@ def sincronizar_celdas():
     # por su cuenta; esto cubre a todos los demás escritores, presentes y
     # futuros, sin que tengan que acordarse.
     if orq.motor.modelo_seleccionado != _seleccion_pintada:
+        _geometria_sucia = True
+
+    # (2-ter) LA MEDIDA CAMBIÓ SIN QUE NADIE MARCARA — I25. El redimensionado
+    # marca la geometría sucia en el MISMO fotograma en que pide los tamaños
+    # nuevos con configure_item, pero `_medir_franja` pregunta por el tamaño
+    # CONCEDIDO —a propósito, ver su docstring— y el concedido va exactamente
+    # UN FOTOGRAMA por detrás del pedido. Está MEDIDO, no supuesto. Así que el
+    # bloque (3) recalculaba con las medidas VIEJAS, ponía la marca a False, y
+    # la medida buena llegaba al fotograma siguiente sin nadie que marcase: la
+    # rejilla se quedaba del tamaño anterior PARA SIEMPRE. Solo la corregía un
+    # clic SOBRE una celda, porque ese marca; uno en el hueco no.
+    #
+    # SE COMPARA EN VEZ DE ESPERAR UN FOTOGRAMA. Esperar ataría el arreglo a
+    # que el desfase sea de uno, que es lo que hoy se mide pero no algo que
+    # Dear PyGui prometa. Comparar funciona con cualquier desfase, y también
+    # cuando el gestor de ventanas concede algo distinto de lo que se pidió —
+    # que es un caso que `configure_item` no puede descartar.
+    #
+    # ES EL PATRÓN DEL BLOQUE (2-bis), y por su misma razón. Aquel cubre a los
+    # escritores de la selección que no se acuerdan de marcar; aquí el que no
+    # se acuerda es el gestor de ventanas, que ni siquiera podría.
+    #
+    # SI NO SE PUEDE MEDIR NO SE HACE NADA. El bloque (3) ya tiene su propio
+    # camino para eso —vuelve con la marca PUESTA, para reintentar al fotograma
+    # siguiente— y decidir lo mismo en dos sitios es la forma en que los dos
+    # acaban discrepando.
+    medida_actual = _medir_franja()
+    if medida_actual is not None and medida_actual != _medida_pintada:
         _geometria_sucia = True
 
     # (3) Geometría sucia: recalcular rectángulos y redibujar. Las texturas se
@@ -602,6 +657,15 @@ def sincronizar_celdas():
             # aviso el fallo sería MUDO — las celdas simplemente no estarían.
             print(f"[rejilla] no se puede montar: {e}")
             _rejilla_actual = None
+            # SE GUARDA LA MEDIDA QUE FALLÓ, y NO es simetría con el camino de
+            # éxito. Sin esta línea la comparación de (2-ter) seguiría siendo
+            # cierta en la pasada siguiente —la medida cambió y no consta que
+            # se haya atendido—, el bloque volvería a entrar, volvería a fallar
+            # y este aviso saldría UNA VEZ POR FOTOGRAMA, decenas por segundo,
+            # mientras la ventana siguiera demasiado pequeña. Guardándola sale
+            # una vez por cada TAMAÑO distinto que no quepa, que es la
+            # frecuencia con la que el aviso informa en vez de estorbar.
+            _medida_pintada = medida
             _geometria_sucia = False
             return
 
@@ -645,6 +709,23 @@ def sincronizar_celdas():
                                color=modelo_dict["color"], thickness=grosor,
                                parent=TAG_DRAWLIST_ENJAMBRE)
         _seleccion_pintada = seleccionado
+        # La medida CON LA QUE SE CONSTRUYÓ esta rejilla: la que devolvió
+        # `_medir_franja` arriba en esta misma pasada, y no una nueva pedida
+        # aquí. Es lo que hace que la comparación de (2-ter) signifique "la
+        # rejilla está construida con esta medida" y no otra cosa parecida.
+        #
+        # ⚠️ HOY LA DIFERENCIA NO ES OBSERVABLE, y conviene decirlo en vez de
+        # insinuar un peligro que no existe. Volver a medir aquí daría
+        # EXACTAMENTE lo mismo, porque `_medir_franja` es idempotente dentro de
+        # una pasada: entre aquella llamada y esta línea no ha pasado ningún
+        # fotograma. Se comprobó comparando la traza de `_medida_pintada` con y
+        # sin ese cambio a lo largo de un redimensionado completo, y salieron
+        # idénticas paso por paso. Por eso NINGÚN control negativo cubre esta
+        # elección: el mutante que la ejercía era equivalente y se retiró.
+        #
+        # Se escribe así de todos modos por no descansar en esa idempotencia,
+        # que es una propiedad de hoy y no un contrato de nadie.
+        _medida_pintada = medida
 
         _geometria_sucia = False
 
