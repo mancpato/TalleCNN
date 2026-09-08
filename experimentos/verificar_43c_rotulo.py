@@ -107,7 +107,9 @@ def rejilla_prod(n):
     return visual.calcular_rejilla(ANCHO_PCU, ALTO_PCU, n,
                                    config.SEPARACION_CELDA,
                                    config.LADO_CELDA_MAX,
-                                   config.ALTO_ROTULO_CELDA)
+                                   config.ALTO_ROTULO_CELDA,
+                                   config.ALTO_BARRA_ESTADO,
+                                   config.HUECO_MITADES_BARRA)
 
 
 print("=" * 78)

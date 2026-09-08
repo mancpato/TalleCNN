@@ -114,6 +114,30 @@ SEPARACION_LINEAS_ROTULO = 2    # px entre la primera línea y la segunda
 TEXTO_ROTULO_ESPERANDO = "esperando"
 TEXTO_ROTULO_SIN_MAPA  = "sin mapa"
 
+# ── §4.3.c Barra de estado por celda ────────────────────────────────────────
+# Las DOS son PROVISIONALES, mismo trato que ALFA_CAM_MAX y que las cuatro de
+# la rejilla: se revisan en cuanto la barra se vea en pantalla.
+#
+# Alto en píxeles de la barra de estado que se pinta ENCIMA del borde inferior
+# de la imagen de cada celda. NO RESERVA ESPACIO: se superpone, y por eso
+# ningún módulo pierde tamaño de celda al añadirla —`alto_rotulo` no cambia,
+# `alto_ocupado` no cambia y `rot_y0` sigue siendo `y1`—.
+#
+# El precio es que TAPA LAS FILAS DE ABAJO DEL GRAD-CAM: con celdas de 86 px y
+# una imagen de 28×28, unas dos filas de origen. Es riesgo pedagógico
+# registrado, no descuido, y lo que lo hace un riesgo y no una molestia es que
+# la celda del enjambre es la ÚNICA vista del Grad-CAM en todo el programa
+# —§7.3 es la galería de feature maps, no un Grad-CAM ampliado—, así que lo que
+# la barra tapa no se puede mirar en ningún otro sitio.
+ALTO_BARRA_ESTADO = 6      # px de alto, superpuestos al pie de la imagen
+
+# Píxeles sin pintar entre la mitad izquierda (estado del modelo) y la derecha
+# (estado de la celda). Sin este hueco, cuando las dos mitades sean del mismo
+# tono neutro —que es el CASO NORMAL, porque el diseño calla cuando no hay nada
+# que reportar— la barra se leería como una sola y la partición desaparecería
+# justo cuando no hay anomalía que mirar.
+HUECO_MITADES_BARRA = 2    # px sin pintar entre las dos mitades
+
 # ⚠️ ESTA NO SE HA PROBADO NUNCA, a diferencia de las tres de arriba. Sale de
 # esta aritmética, y LOS TRES SUMANDOS SON SUPUESTOS SIN MEDIR: del alto de
 # Panel 1 (479 px por defecto) se descuentan ~35 del título y el separador,

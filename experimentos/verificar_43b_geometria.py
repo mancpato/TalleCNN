@@ -147,6 +147,12 @@ import visual
 SEP = 8
 LADO_MAX = 160
 ALTO_ROTULO = 34
+# Añadidas con la barra de estado (§4.3.c). Mismo criterio que las tres de
+# arriba: valores de PRUEBA, no de producción, para que este arnés no cambie de
+# veredicto cuando config.py cambie. Coinciden hoy con los de producción y eso
+# es una coincidencia, no un acoplamiento.
+ALTO_BARRA = 6
+HUECO_BARRA = 2
 
 VEREDICTOS = {}
 
@@ -160,7 +166,8 @@ def anotar(clave, ok, detalle=""):
 
 def rejilla(ancho, alto, n):
     """Atajo: siempre con los mismos valores de prueba."""
-    return visual.calcular_rejilla(ancho, alto, n, SEP, LADO_MAX, ALTO_ROTULO)
+    return visual.calcular_rejilla(ancho, alto, n, SEP, LADO_MAX, ALTO_ROTULO,
+                                   ALTO_BARRA, HUECO_BARRA)
 
 
 # Geometría MEDIDA en la PCU en §4.3.b(4c) — el rectángulo real que Dear PyGui
@@ -175,7 +182,9 @@ def rejilla_prod(ancho, alto, n):
     config y las siete primeras no."""
     return visual.calcular_rejilla(ancho, alto, n, config.SEPARACION_CELDA,
                                    config.LADO_CELDA_MAX,
-                                   config.ALTO_ROTULO_CELDA)
+                                   config.ALTO_ROTULO_CELDA,
+                                   config.ALTO_BARRA_ESTADO,
+                                   config.HUECO_MITADES_BARRA)
 
 
 print("=" * 78)

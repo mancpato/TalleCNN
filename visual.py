@@ -230,10 +230,11 @@ class CeldaRejilla(NamedTuple):
     de la franja. `indice` es la posición del modelo en el enjambre y coincide
     con la posición de esta tupla dentro de RejillaCeldas.celdas.
 
-    DOS rectángulos, no uno: el de la IMAGEN (x0, y0, x1, y1) y el de la BANDA
-    DEL RÓTULO (rot_x0, rot_y0, rot_x1, rot_y1), justo debajo. Los dos en las
-    mismas coordenadas y resueltos por la misma función, que es lo que importa
-    — ver calcular_rejilla.
+    TRES rectángulos, no uno: el de la IMAGEN (x0, y0, x1, y1), el de la BANDA
+    DEL RÓTULO (rot_x0, rot_y0, rot_x1, rot_y1), justo debajo, y el de la BARRA
+    DE ESTADO (barra_x0, barra_y0, barra_x1, barra_y1), DENTRO de la imagen.
+    Los tres en las mismas coordenadas y resueltos por la misma función, que es
+    lo que importa — ver calcular_rejilla.
 
     La banda comparte los dos bordes verticales con la imagen (rot_x0 es x0 y
     rot_x1 es x1) y empieza donde la imagen acaba (rot_y0 es y1). Se guardan
@@ -243,6 +244,28 @@ class CeldaRejilla(NamedTuple):
     El ALTO de la banda no es un campo de nadie: es rot_y1 - rot_y0, y
     guardarlo sería una tercera copia del mismo dato — la primera está en
     config.ALTO_ROTULO_CELDA y la segunda en este par de coordenadas.
+
+    ⚠️ LA BARRA VA DENTRO DE LA IMAGEN, NO DEBAJO, y ahí está toda la
+    diferencia con la banda del rótulo. Comparte con la imagen los dos bordes
+    verticales Y TAMBIÉN el inferior —barra_x0 es x0, barra_x1 es x1 y barra_y1
+    es y1— y se SUPERPONE a sus últimas filas de píxeles: barra_y0 vale
+    y1 - alto_barra, que cae dentro del rectángulo de la imagen
+    (y0 <= barra_y0 < y1). La banda del rótulo va debajo y no se superpone a
+    nada; la barra tapa parte del mapa. Confundir las dos lleva a reservarle
+    sitio a la barra, y no lo necesita — ver el párrafo de calcular_rejilla
+    sobre el reparto vertical.
+
+    barra_x0 y barra_x1 se guardan aunque valgan x0 y x1, por la MISMA razón
+    que ya se guardan rot_x0 y rot_x1, y esa razón está escrita dos párrafos
+    más arriba: un campo que hay que deducir es un campo que alguien deducirá
+    mal.
+
+    LAS DOS MITADES SE DAN POR SU FRONTERA, no por su ancho. barra_x_izq_fin es
+    el primer píxel que la mitad izquierda ya NO pinta, y barra_x_der_ini el
+    primero que sí pinta la derecha; entre los dos queda el hueco sin pintar.
+    Dos fronteras y no dos anchos porque quien dibuja necesita coordenadas, y
+    convertir un ancho en coordenada es una suma más — la misma suma en la que
+    se pierde el píxel del reparto impar.
     """
     indice: int
     x0: int
@@ -253,6 +276,12 @@ class CeldaRejilla(NamedTuple):
     rot_y0: int
     rot_x1: int
     rot_y1: int
+    barra_x0: int
+    barra_y0: int
+    barra_x1: int
+    barra_y1: int
+    barra_x_izq_fin: int
+    barra_x_der_ini: int
 
 
 class RejillaCeldas(NamedTuple):
@@ -265,7 +294,8 @@ class RejillaCeldas(NamedTuple):
 
 def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
                      separacion: int, lado_max: int,
-                     alto_rotulo: int) -> RejillaCeldas:
+                     alto_rotulo: int, alto_barra: int,
+                     hueco_barra: int) -> RejillaCeldas:
     """Reparte `n_celdas` celdas cuadradas en una FILA ÚNICA dentro de una
     franja de `ancho_util` × `alto_franja` píxeles, y devuelve el rectángulo
     de cada una.
@@ -301,6 +331,22 @@ def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
     añadirlos. Todo juicio visual hecho entre medias —¿se distingue el mapa?,
     ¿cabe el enjambre de ocho?— habría quedado hecho al tamaño equivocado, y
     esa clase de conclusión no se revisa: se hereda.
+
+    LA BARRA DE ESTADO NO SE DESCUENTA, y es justo lo contrario del párrafo
+    anterior. `alto_barra` no entra en `alto_disponible`, ni en el min() del
+    lado, ni en `alto_ocupado`: la barra se pinta SUPERPUESTA a las últimas
+    filas de la imagen, no debajo de ella, así que no consume alto de franja y
+    `rot_y0` sigue siendo `y1`.
+
+    Se eligió superponerla para no pagar un encogimiento REPARTIDO DE MANERA
+    DESIGUAL. Si la barra reservara su banda, el lado encogería solo en los
+    módulos donde manda el término del alto —Kernel, Pooling y Filtros, los de
+    tres y cuatro modelos, que hoy dan lado 138 y pasarían a 130— y no en los
+    de seis y ocho, donde manda el término del ancho y el lado se quedaría
+    igual, en 118 y 86. Encoger unos módulos y otros no altera la comparación
+    visual ENTRE módulos, que es exactamente lo que el enjambre existe para
+    permitir. Superpuesta, la barra le cuesta lo mismo a todos: nada de tamaño
+    y dos filas de mapa tapadas.
 
     ⚠️ EL TECHO NO SE DISPARA EN PRODUCCIÓN, y por eso hay que ejercitarlo a
     mano. Con los valores provisionales de Panel 1 el término del alto de
@@ -359,8 +405,43 @@ def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
             f"(alto_disponible={alto_disponible}, término de ancho="
             f"{(ancho_util - (n_celdas - 1) * separacion) // n_celdas}).")
 
+    # LAS DOS GUARDAS DE LA BARRA VAN AQUÍ, después del lado, porque las dos
+    # se miden CONTRA EL LADO y no contra los argumentos de entrada: la barra
+    # se pinta dentro de la imagen, así que hasta que no hay lado no se sabe si
+    # cabe. Mismo estilo y misma razón que la guarda de arriba — RuntimeError y
+    # NUNCA assert, porque los assert desaparecen con `python -O` y estas
+    # existen justo contra un fallo mudo.
+    #
+    # Mudo de verdad, y conviene decir en qué consiste: Dear PyGui pinta sin
+    # quejarse un rectángulo de alto cero, de ancho cero o con los bordes
+    # invertidos. No hay excepción, no hay aviso y no se ve nada; la barra
+    # simplemente informaría de menos cosas de las que dice informar.
+    if alto_barra < 1 or alto_barra >= lado:
+        raise RuntimeError(
+            f"calcular_rejilla: alto_barra={alto_barra} no cabe dentro de la "
+            f"imagen de la celda — con lado={lado} tiene que estar entre 1 y "
+            f"{lado - 1}. Por debajo no se dibujaría nada y por encima la "
+            f"barra taparía la celda entera. Entradas: ancho_util="
+            f"{ancho_util}, alto_franja={alto_franja}, n_celdas={n_celdas}, "
+            f"separacion={separacion}, lado_max={lado_max}, "
+            f"alto_rotulo={alto_rotulo}, hueco_barra={hueco_barra}.")
+
+    if lado - hueco_barra < 2:
+        raise RuntimeError(
+            f"calcular_rejilla: hueco_barra={hueco_barra} no deja ancho para "
+            f"las dos mitades — con lado={lado} el ancho pintable es "
+            f"{lado - hueco_barra} y hacen falta 2 como mínimo, uno por mitad. "
+            f"Por debajo de eso una de las dos sale de ancho cero o negativo y "
+            f"la barra deja de tener dos campos. Entradas: ancho_util="
+            f"{ancho_util}, alto_franja={alto_franja}, n_celdas={n_celdas}, "
+            f"separacion={separacion}, lado_max={lado_max}, "
+            f"alto_rotulo={alto_rotulo}, alto_barra={alto_barra}.")
+
     ancho_ocupado = n_celdas * lado + (n_celdas - 1) * separacion
     alto_ocupado = lado + alto_rotulo
+    # El ancho que las dos mitades de la barra se reparten. Fuera del bucle
+    # porque no depende de i: todas las celdas tienen el mismo lado.
+    ancho_pintable = lado - hueco_barra
     x_origen = (ancho_util - ancho_ocupado) // 2
     y_origen = (alto_franja - alto_ocupado) // 2
 
@@ -373,11 +454,39 @@ def calcular_rejilla(ancho_util: int, alto_franja: int, n_celdas: int,
         # dos veces serían dos fórmulas que HOY dan lo mismo, que es
         # exactamente la forma en que una se queda atrás cuando la otra cambia.
         y1 = y0 + lado
+        # REGLA FIJA DEL PÍXEL SOBRANTE: cuando ancho_pintable es impar, el que
+        # sobra va a la mitad DERECHA. Sale así de la división entera —la
+        # izquierda se lleva el suelo y la derecha el resto por diferencia—,
+        # pero se deja escrito como REGLA y no como consecuencia: un reparto
+        # que depende de cómo caiga la aritmética es un reparto que cambia sin
+        # que nadie lo decida.
+        #
+        # ⚠️ NO ES CÓDIGO MUERTO, aunque en una corrida normal no se vea nunca.
+        # Con la ventana en su tamaño POR DEFECTO los cuatro lados son PARES
+        # —138, 138, 118 y 86— y con hueco 2 el ancho pintable también, así que
+        # no sobra ningún píxel y la regla no llega a decidir nada. Pero el
+        # lado NO es una constante: sale de `ancho_util` y de `alto_franja`,
+        # que son fracciones del tamaño de Panel 1, y al REDIMENSIONAR LA
+        # VENTANA aparecen lados impares —basta un píxel menos de franja para
+        # que los de tres y cuatro modelos pasen de 138 a 137—. Entonces la
+        # regla decide, y decide en las ocho celdas a la vez.
+        #
+        # Quien mire la tabla de un solo tamaño de ventana concluirá que esto
+        # se puede simplificar. No se puede: lo que estaría mirando es el caso
+        # en que la regla no actúa, no la ausencia de la regla.
+        barra_x_izq_fin = x0 + ancho_pintable // 2
+        barra_x_der_ini = barra_x_izq_fin + hueco_barra
         celdas.append(CeldaRejilla(indice=i, x0=x0, y0=y0,
                                    x1=x0 + lado, y1=y1,
                                    rot_x0=x0, rot_y0=y1,
                                    rot_x1=x0 + lado,
-                                   rot_y1=y1 + alto_rotulo))
+                                   rot_y1=y1 + alto_rotulo,
+                                   barra_x0=x0,
+                                   barra_y0=y1 - alto_barra,
+                                   barra_x1=x0 + lado,
+                                   barra_y1=y1,
+                                   barra_x_izq_fin=barra_x_izq_fin,
+                                   barra_x_der_ini=barra_x_der_ini))
 
     return RejillaCeldas(lado=lado, separacion=separacion,
                          celdas=tuple(celdas))

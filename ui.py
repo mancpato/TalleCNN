@@ -594,7 +594,8 @@ def sincronizar_celdas():
             _rejilla_actual = visual.calcular_rejilla(
                 ancho_util, alto_franja, n,
                 config.SEPARACION_CELDA, config.LADO_CELDA_MAX,
-                config.ALTO_ROTULO_CELDA)
+                config.ALTO_ROTULO_CELDA, config.ALTO_BARRA_ESTADO,
+                config.HUECO_MITADES_BARRA)
         except RuntimeError as e:
             # La rejilla no cabe. No se dibuja nada, pero se avisa: Panel 1 va
             # sin barra de desplazamiento (no_scrollbar), así que sin este
