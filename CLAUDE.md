@@ -19,6 +19,10 @@ nunca ejecutar con el python del sistema ni instalar nada.
 Hardware primario: CPU o RTX 3060 (o 3050) (CUDA 12.1)
 Sistema operativo: Ubuntu o Pop!_OS, pero debe correr sin problemas en otros.
 
+## Sobre la comunicación:
+
+Haz listas de pendientes sin metáforas explicando sin usar tanta nomenclatura o agregándola entre paréntesis. A veces pasan días, he trabajado en otros proyectos y no recuerdo quien es D67 o H05. Tampoco uses metáforas, refiérete a las cosas por su nombre y no asumas que me acuerdo de listas que fuiste armando poco a poco y nunca presentado. Mi memoria de humano no es como la tuya. 
+
 ## Documentos de referencia
 
 Lee estos cuatro antes de cualquier tarea. **Cada uno manda sobre una cosa
