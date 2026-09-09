@@ -53,9 +53,87 @@ COLOR_NOTIF_TEXTO  = (85,  85,  85,  255)  # #555555
 DURACION_NOTIF_S   = 4.0   # segundos visibles antes de desaparecer
 
 # ── Colores de estado de modelo (compartidos entre paneles) ────────────────
-COLOR_DIVERGENTE = (226, 75,  74,  255)  # #E24B4A
-COLOR_J_ESTRELLA = (204, 0,   0,   255)  # #cc0000
-COLOR_CONVERGIDO = (29,  158, 117, 255)  # #1D9E75 — verde, anillo de estado
+# VOCABULARIO DE ESTADO. Las cinco constantes de abajo SIGNIFICAN algo, y por
+# eso se llaman vocabulario: verde que el modelo convergió (COLOR_CONVERGIDO),
+# ámbar que agotó las épocas sin converger (COLOR_NO_CONVERGIDO), rojo que
+# divergió (COLOR_DIVERGENTE), magenta que el mapa falló (COLOR_FALLO_MAPA, en
+# el subbloque siguiente) y gris que no hay nada que reportar
+# (COLOR_ESTADO_NEUTRO). Los colores de las paletas de §11 son de IDENTIDAD y
+# no significan nada más que "este es el modelo del kernel 5×5".
+#
+# COLOR_J_ESTRELLA no es vocabulario de estado: es la línea J* de Panel 2, vive
+# aquí desde antes y no entra en la regla que viene a continuación.
+#
+# ⚠️ D85 — EXCLUSIVIDAD DEL VOCABULARIO. Ninguna paleta de módulo puede repetir
+# un color del vocabulario de estado. Existe porque el mismo hexadecimal en los
+# dos papeles enseña algo falso: un alumno que aprendió "verde igual
+# convergido" lo ve en el borde de un modelo que no ha convergido. Y no es un
+# riesgo teórico de dos paneles lejanos — la barra de estado se pinta encima
+# del tramo inferior del borde de la celda, así que los dos papeles llegan a
+# tocarse en la parte baja de la misma celda.
+#
+# La comprueba experimentos/verificar_43c_paleta.py. Sin ese arnés la regla
+# sería una intención y no una propiedad: nada impediría que la próxima paleta
+# volviera a pisar un color de estado.
+#
+# QUÉ SE MOVIÓ AL APLICARLA. Había DOS coincidencias exactas, las dos del verde
+# #1D9E75, que era a la vez COLOR_CONVERGIDO, el "None (stride=2)" de Pooling
+# y el "V3 (Aug)" de Variantes. Cedieron las paletas y no el vocabulario,
+# porque un color de identidad es arbitrario —da igual de qué color sea el
+# modelo sin pooling— y uno de estado no.
+#
+# ⚠️ LA REGLA ES DE COINCIDENCIA EXACTA, que es lo único comprobable por
+# máquina. La cercanía perceptual NO queda garantizada y se juzga en pantalla.
+# Las dos parejas más estrechas del reparto, con la diferencia de color ΔE76
+# calculada sobre CIELAB —cálculo hecho al elegir los valores, NO medido en
+# pantalla—, son estas:
+#
+#   · el rojo divergente a 17.9 del coral #D85A30, que es "Avg 2×2" en Pooling
+#     y V7 en Variantes;
+#   · el gris neutro a 17.9 del azul muy claro #B5D4F4, que es ×0.5 en Filtros
+#     y A1 en Profundidad, y a 18.0 del gris cálido #888780, que es A0 en
+#     Profundidad y V0 en Variantes.
+#
+# Son los dos primeros sitios donde mirar si en pantalla algo se confunde. Como
+# referencia, por debajo de 2 dos colores son indistinguibles.
+#
+# ⚠️ ESAS CIFRAS TIENEN FECHA DE CADUCIDAD Y NADA AVISARÁ. Corresponden a los
+# valores de color fijados en D85. Si cambia cualquiera de los implicados —el
+# rojo divergente, el gris neutro, el coral #D85A30, el azul #B5D4F4 o el gris
+# #888780— hay que recalcularlas a mano: ninguna comprobación automática dirá
+# que han dejado de corresponder, ni aquí ni en verificar_43c_paleta.py, donde
+# están repetidas. Ese arnés comprueba coincidencias exactas y no distancias, y
+# allí está escrito por qué no se calculan en vivo.
+#
+# LOS TRES VALORES NUEVOS SON PROVISIONALES, con el mismo trato que
+# ALFA_CAM_MAX y que las cuatro constantes de la rejilla: se revisan en cuanto
+# la barra se vea en pantalla. La calificación es deliberada, porque un valor
+# anotado como definitivo se hereda sin revisar.
+#
+# ⚠️ AVISO SOBRE SVHN. La barra se pinta sobre las filas de abajo de la imagen
+# de la celda. Con Fashion-MNIST, MNIST y EMNIST esas filas son casi negras y
+# la mitad que no se pinta se lee como un hueco vacío, que es la lectura que se
+# busca. SVHN va en TRES CANALES y esas filas son fotografía: pueden salir de
+# cualquier color, así que "sin pintar" no significa lo mismo en los cuatro
+# datasets. Es lo primero que hay que mirar con SVHN cargado.
+#
+# POR QUÉ EL GRIS SE LLAMA NEUTRO Y NO ACTIVO: sirve a los dos casos
+# silenciosos a la vez —el modelo que sigue entrenando y la celda que recibió
+# su paquete sin problema— y los dos significan lo mismo, que no hay nada que
+# reportar. Y por qué no reutiliza COLOR_ATENUADO ni ningún color del tema:
+# retocar el tema no debe cambiar el vocabulario de estado.
+COLOR_DIVERGENTE    = (226, 75,  74,  255)  # #E24B4A — divergió
+COLOR_J_ESTRELLA    = (204, 0,   0,   255)  # #cc0000
+COLOR_CONVERGIDO    = (29,  158, 117, 255)  # #1D9E75 — verde, barra de estado
+COLOR_NO_CONVERGIDO = (255, 179, 0,   255)  # #FFB300 — ámbar, agotó las épocas
+COLOR_ESTADO_NEUTRO = (163, 174, 185, 255)  # #A3AEB9 — gris, nada que reportar
+
+# ── Color de fallo del canal visual ─────────────────────────────────────────
+# EN SUBBLOQUE APARTE A PROPÓSITO. Verde, ámbar y rojo hablan del
+# ENTRENAMIENTO: dicen cómo le fue al modelo. El magenta habla del PROGRAMA:
+# dice que el Grad-CAM de esa celda no se pudo calcular. Está fuera del
+# semáforo porque no es un resultado peor, es otra clase de cosa.
+COLOR_FALLO_MAPA = (216, 27,  140, 255)  # #D81B8C — magenta, el mapa falló
 
 # ── §4.3 Composición de la celda Grad-CAM ───────────────────────────────────
 # D39 — el alfa de composición es MODULADO por el propio mapa, no constante:
@@ -238,7 +316,11 @@ ETIQUETAS_PROF = ["A0", "A1", "A2", "A3", "A4", "A5"]
 # ── §11.4 Pooling — color por tipo ──────────────────────────────────────────
 COLOR_POOL_MAX  = (24,  95,  165, 255)  # #185FA5
 COLOR_POOL_AVG  = (216, 90,  48,  255)  # #D85A30
-COLOR_POOL_NONE = (29,  158, 117, 255)  # #1D9E75
+# D85 — venía del verde #1D9E75, que es COLOR_CONVERGIDO, y tuvo que ceder.
+# El violeta es el MISMO valor que COLOR_KERNEL_5X7 de §11.1, y reutilizar un
+# color entre módulos es correcto: dos módulos nunca están en pantalla a la
+# vez. Ya ocurría antes de esto — el azul #378ADD está en cuatro paletas.
+COLOR_POOL_NONE = (123, 94,  167, 255)  # #7B5EA7 — violeta (= KERNEL_5X7)
 
 PALETA_POOL    = [COLOR_POOL_MAX, COLOR_POOL_AVG, COLOR_POOL_NONE]
 ETIQUETAS_POOL = ["Max 2×2", "Avg 2×2", "Sin pool"]
@@ -247,7 +329,16 @@ ETIQUETAS_POOL = ["Max 2×2", "Avg 2×2", "Sin pool"]
 COLOR_VAR_V0 = (136, 135, 128, 255)  # #888780 — base
 COLOR_VAR_V1 = (55,  138, 221, 255)  # #378ADD — AE
 COLOR_VAR_V2 = (232, 131, 42,  255)  # #E8832A — BN
-COLOR_VAR_V3 = (29,  158, 117, 255)  # #1D9E75 — Aug
+# D85 — venía del verde #1D9E75, que es COLOR_CONVERGIDO, y tuvo que ceder.
+# ⚠️ ESTA PALETA SE QUEDÓ SIN SITIO: ocho colores de identidad más cinco
+# reservados para el vocabulario de estado agotan las familias disponibles, y
+# el hueco que dejó el verde no tenía un relleno cómodo. La orquídea está a
+# 33.8 del magenta COLOR_FALLO_MAPA, que es la MENOR HOLGURA de todo el
+# reparto. La alternativa evaluada fue el marrón #6D4C41, que no cae en ninguna
+# banda reservada pero queda a 25.9 del gris de V0 DENTRO de esta misma paleta,
+# y esa confusión es más cara: es entre dos celdas que sí se ven a la vez. Si
+# algún módulo futuro necesita nueve modelos, este reparto no da más de sí.
+COLOR_VAR_V3 = (160, 81,  149, 255)  # #A05195 — orquídea  (Aug)
 COLOR_VAR_V4 = (83,  74,  183, 255)  # #534AB7 — AE+BN
 COLOR_VAR_V5 = (13,  126, 138, 255)  # #0D7E8A — AE+Aug
 COLOR_VAR_V6 = (184, 134, 11,  255)  # #B8860B — BN+Aug
