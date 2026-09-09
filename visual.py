@@ -693,12 +693,32 @@ def color_barra_celda(recibido: bool, mapa_es_nulo: bool):
 
 class MosaicoGaleria(NamedTuple):
     """Cómo se reparte UNA capa de mapas dentro del rectángulo disponible: el
-    lado de cada miniatura y la forma de la rejilla. No lleva coordenadas —a
-    diferencia de RejillaCeldas, que sí— porque el mosaico se compone en una
-    sola textura y quien la dibuja solo necesita saber dónde va ESA."""
+    lado de cada miniatura, la forma de la rejilla y el tamaño en píxeles que
+    ocupa el mosaico ya compuesto. No lleva coordenadas —a diferencia de
+    RejillaCeldas, que sí— porque el mosaico se compone en una sola textura y
+    quien la dibuja solo necesita saber dónde va ESA.
+
+    ancho_px y alto_px son derivables de los tres primeros campos, y se guardan
+    de todos modos por la misma razón que RejillaCeldas guarda rot_x0: quien
+    crea la textura necesita el tamaño ANTES de componerla —add_dynamic_texture
+    lo fija al crearla y no se puede cambiar después— y componer_mosaico lo
+    recalcula por su cuenta. Sin estos dos campos la misma aritmética viviría
+    en dos archivos, y un día discreparían."""
     lado: int
     columnas: int
     filas: int
+    ancho_px: int
+    alto_px: int
+
+
+def lienzo_hueco(ancho: int, alto: int, color) -> np.ndarray:
+    """RGBA float32 aplanado, todo del color del hueco. Hermano rectangular de
+    textura_negra y con el mismo papel: el buffer inicial que
+    add_dynamic_texture exige al crear una textura cuyo contenido real todavía
+    no existe — porque el modelo seleccionado aún no tiene mapas."""
+    lienzo = np.empty((alto, ancho, 4), dtype=np.float32)
+    lienzo[:, :] = np.array(color, dtype=np.float32) / 255.0
+    return lienzo.flatten()
 
 
 def elegir_lado_miniatura(n_mapas: int, ancho: int, alto: int,
@@ -738,8 +758,12 @@ def elegir_lado_miniatura(n_mapas: int, ancho: int, alto: int,
             continue
         # ceil(n / columnas) con enteros, sin pasar por float.
         filas = -(-n_mapas // columnas)
-        if filas * lado + (filas - 1) * separacion <= alto:
-            return MosaicoGaleria(lado=lado, columnas=columnas, filas=filas)
+        alto_px = filas * lado + (filas - 1) * separacion
+        if alto_px <= alto:
+            return MosaicoGaleria(
+                lado=lado, columnas=columnas, filas=filas,
+                ancho_px=columnas * lado + (columnas - 1) * separacion,
+                alto_px=alto_px)
     return None
 
 

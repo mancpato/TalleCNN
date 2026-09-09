@@ -364,6 +364,11 @@ LUT_GALERIA = "viridis"
 # tiene que poder distinguirse del hueco.
 COLOR_HUECO_GALERIA = (48, 52, 58, 255)
 
+# Lo que la galería escribe mientras el modelo seleccionado no tiene mapas.
+# Aquí y no incrustado en ui.py por la misma razón que TEXTO_ROTULO_ESPERANDO:
+# es texto que se ve, y el texto que se ve vive en config.
+TEXTO_GALERIA_ESPERANDO = "esperando mapas"
+
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A

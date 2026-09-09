@@ -574,8 +574,30 @@ def _dibujar_barra_estado(celda, modelo_dict):
 
 
 def sincronizar_celdas():
-    """Monta, redimensiona y refresca la rejilla del enjambre. La llama
+    """Los DOS niveles de Panel 1, en el orden en que se apilan: la rejilla del
+    enjambre arriba y la galería del modelo seleccionado debajo. La llama
     main.py UNA VEZ POR FRAME, en el segundo tiempo — el de pintar.
+
+    ⚠️ POR QUÉ LA GALERÍA SE LLAMA DESDE AQUÍ Y NO DESDE main.py. Lo natural
+    sería una línea propia en el bucle de main.py, junto a las otras tres
+    sincronizaciones. Está aquí porque §4.4 se declaró con un alcance de tres
+    archivos —config.py, visual.py y ui.py— y main.py no era uno de ellos. No
+    es una dependencia: las dos funciones son independientes y ninguna lee lo
+    que la otra escribe. Cuando §4.6 tenga que tocar main.py de todas formas,
+    esta llamada se sube ahí y este párrafo sobra.
+
+    LA GALERÍA VA FUERA de _sincronizar_rejilla y no dentro, y eso sí importa:
+    aquella tiene seis `return` tempranos —sin panel, sin enjambre, sin fondo
+    del carrete (D52), sin poder medir la franja— y ninguno de los seis es
+    motivo para dejar la galería sin sincronizar. Metida dentro, un carrete sin
+    imagen en el índice activo congelaría también el nivel inferior.
+    """
+    _sincronizar_rejilla()
+    _sincronizar_galeria()
+
+
+def _sincronizar_rejilla():
+    """Monta, redimensiona y refresca la rejilla del enjambre.
 
     Idempotente: si nada ha cambiado, no toca dpg. Los tres motivos por los que
     sí hace algo están separados a propósito, porque cuestan cosas distintas:
@@ -854,6 +876,414 @@ def sincronizar_celdas():
         _dibujar_rotulo(celda, modelo_dict)
         _dibujar_barra_estado(celda, modelo_dict)
         _claves_pintadas[modelo_id] = clave
+
+
+# ── Galería del modelo seleccionado — Panel 1, nivel inferior (§4.4) ───────
+# Mismo estilo que el bloque de la rejilla de arriba: estado privado de módulo,
+# todo reconstruible desde el motor, y la interfaz recordando qué pintó para no
+# repintarlo.
+
+_capas_montadas = None          # nº de capas con el que se montó la barra de
+                                # pestañas; None = no hay galería montada
+_geometria_galeria = None       # (filtros, medida) con la que se crearon las
+                                # texturas vigentes (I25); None = ninguna
+_clave_galeria_pintada = None   # clave de repintado ya volcada a las texturas
+_texturas_galeria = {}          # {indice_capa: tag de su textura}
+_drawlists_galeria = {}         # {indice_capa: tag de su lista de dibujo}
+_tabs_galeria = {}              # {tag de la pestaña: indice_capa}
+_mosaicos_galeria = {}          # {indice_capa: MosaicoGaleria vigente}
+
+TAG_ZONA_GALERIA = "zona_galeria"
+TAG_TABS_GALERIA = "tabs_galeria"
+TAG_REGISTRO_GALERIA = "registro_texturas_galeria"
+
+
+def _clave_galeria(modelo_dict):
+    """Clave de repintado de la galería ENTERA — las tres pestañas a la vez,
+    porque las tres se recomponen del mismo paquete y del mismo modelo.
+
+    Hermana de _clave_celda y con su misma disciplina, pero NO la misma clave:
+    aquélla habla de UNA celda del enjambre y mira su Grad-CAM; ésta habla del
+    modelo SELECCIONADO y mira sus mapas de características. Comparten tres
+    campos y difieren en los otros, y mezclarlas repintaría de más en un lado y
+    de menos en el otro.
+
+    (1) token_visual — INVALIDACIÓN GLOBAL (D50). Reiniciar no cambia la época
+        —vuelve a 0, que puede ser el valor que ya había— pero sí sube el
+        token. Sin este campo, un reinicio dejaría la galería del enjambre
+        anterior en pantalla.
+    (2) feature_maps_epoca — EL AVANCE. La época de los mapas que hay ahora
+        mismo en el diccionario, que es la EFECTIVA de ese modelo (D51) y no la
+        del enjambre: un modelo terminado se queda congelado en su última época
+        sana mientras los demás avanzan.
+    (3) imagen_activa_idx — LA IMAGEN DEL CARRETE. No mueve ni el token ni la
+        época, y los mapas cambian enteros. Hoy nadie lo escribe —el carrete de
+        §7.4 no existe— y entra igualmente, por la misma razón que entra en
+        _clave_celda: el día que exista, la galería ya está lista.
+    (4) modelo_seleccionado — QUÉ MODELO SE MIRA. Éste es el que más se parece
+        a un campo deducible, así que conviene decir por qué no lo es. Hoy,
+        cuando se selecciona otro modelo, app._aplicar_paquete deja su
+        feature_maps a None hasta que llegue su paquete, así que el campo (5)
+        se movería de todas formas y el repintado ocurriría igual. PERO eso es
+        una propiedad de app.py, no de esta clave, y una clave de caché tiene
+        que ser TONTA Y LOCAL — el mismo argumento que _clave_celda usa para
+        rechazar un campo calculado por una función de presentación. Si algún
+        día app.py conservara los mapas de los modelos no seleccionados, sin
+        este campo la galería se quedaría en el modelo anterior EN SILENCIO,
+        con la celda marcada diciendo otra cosa.
+    (5) feature_maps is None — ¿HAY MAPAS? Separa "todavía no ha llegado nada"
+        de "ya hay galería que pintar", que es lo que decide entre el rótulo de
+        espera y el mosaico. NO se deduce de (2): feature_maps_epoca nace en 0
+        y un modelo sin mapas en la época 0 la tiene también en 0.
+
+    NO ENTRA el número de capas ni el de filtros. No es un olvido: eso es
+    ESTRUCTURA y no contenido, y lo gobierna _geometria_galeria, que es quien
+    rehace las texturas. Meterlo aquí repintaría sin que las texturas tuvieran
+    el tamaño nuevo.
+    """
+    return (estados.app.token_visual,
+            modelo_dict["feature_maps_epoca"],
+            orq.motor.imagen_activa_idx,
+            orq.motor.modelo_seleccionado,
+            modelo_dict["feature_maps"] is None)
+
+
+def _alto_zona_galeria():
+    """Alto que le toca al child_window de la galería, o None si todavía no se
+    puede medir.
+
+    Es el espacio LIBRE bajo la franja del enjambre menos las dos reservas de
+    D91 y sus separaciones. El libre se mide, no se calcula desde el viewport:
+    el borde inferior de Panel 1 menos el borde inferior de la lista de dibujo
+    del enjambre, los dos como Dear PyGui los concede.
+
+    ⚠️ DOS MARCOS DE COORDENADAS, y confundirlos da un número plausible y
+    falso. `pos` de Panel 1 es relativo a su padre, la ventana raíz, que está
+    en (0,0) y ocupa el viewport entero — así que ahí `pos` coincide con la
+    pantalla. `rect_min` de una lista de dibujo SÍ viene en pantalla. Los dos
+    valores de esta resta están, por tanto, en el mismo marco. Medido, no
+    supuesto: un child_window anidado da `pos` relativo a su padre, y Dear PyGui
+    2.3.1 ni siquiera expone `rect_min` en el estado de un child_window.
+    """
+    if not (dpg.does_item_exist(config.TAG_PANEL1)
+            and dpg.does_item_exist(TAG_DRAWLIST_ENJAMBRE)):
+        return None
+    est_panel = dpg.get_item_state(config.TAG_PANEL1)
+    est_draw = dpg.get_item_state(TAG_DRAWLIST_ENJAMBRE)
+    if "rect_min" not in est_draw or est_panel["rect_size"][1] <= 0:
+        return None
+
+    fin_franja = est_draw["rect_min"][1] + est_draw["rect_size"][1]
+    libre = (est_panel["pos"][1] + est_panel["rect_size"][1]) - fin_franja
+    alto = (libre - config.RESERVA_CARRETE - config.RESERVA_DESLIZADOR
+            - 2 * config.SEPARACION_GALERIA)
+    return alto if alto > 0 else None
+
+
+def _medir_galeria():
+    """Rectángulo disponible para el mosaico DENTRO de la pestaña activa, como
+    (ancho, alto), o None si todavía no se puede medir.
+
+    EL ALTO SE DESCUENTA DESDE LA ESQUINA QUE DEAR PYGUI CONCEDE a la lista de
+    dibujo, y NO restando los 19 px que midió el arnés de §4.4 para una barra de
+    pestañas. Los 19 sirvieron para dimensionar la reserva; usarlos aquí sería
+    volver a calcular el tamaño PEDIDO en vez de preguntar por el concedido, que
+    es justo lo que _medir_franja evita para la franja del enjambre. Si el tema
+    cambia el relleno de las pestañas, esto lo sigue y aquello no.
+
+    SE MIDE LA PESTAÑA ACTIVA Y NINGUNA OTRA. Una lista de dibujo dentro de una
+    pestaña NO activa no está dispuesta: devuelve rect_min y rect_size a cero.
+    Está medido. Las tres pestañas son estructuralmente idénticas, así que el
+    rectángulo de la activa vale para las tres.
+
+    EL ANCHO SALE DE LA ZONA Y NO DE LA LISTA DE DIBUJO, y es deliberado: el
+    ancho de la zona no depende de lo que tenga dentro, mientras que la región
+    disponible que reporta un hijo sí puede moverse cuando a ese hijo se le
+    cambia el tamaño. Con la segunda fuente, configurar la lista de dibujo
+    podría cambiar la medida que decidió configurarla, y el bloque de geometría
+    entraría en bucle, rehaciendo texturas en cada fotograma.
+
+    ⚠️ NO SE DESCUENTA EL RELLENO INTERIOR de la zona, que §4.4 midió en 1 px.
+    Es sabido y aceptado: el mosaico se compone al mismo ancho con el que se
+    cuentan las columnas, así que lo más que puede recortarse es UNA COLUMNA DE
+    PÍXELES del borde de la última miniatura — no una miniatura entera.
+    """
+    indice = _tabs_galeria.get(dpg.get_value(TAG_TABS_GALERIA)) \
+        if dpg.does_item_exist(TAG_TABS_GALERIA) else None
+    if indice is None or indice not in _drawlists_galeria:
+        return None
+    tag_dl = _drawlists_galeria[indice]
+    if not (dpg.does_item_exist(TAG_ZONA_GALERIA)
+            and dpg.does_item_exist(tag_dl)):
+        return None
+
+    est_dl = dpg.get_item_state(tag_dl)
+    est_zona = dpg.get_item_state(TAG_ZONA_GALERIA)
+    est_panel = dpg.get_item_state(config.TAG_PANEL1)
+    if "rect_min" not in est_dl or est_zona["rect_size"][0] <= 0:
+        return None
+
+    ancho = int(est_zona["rect_size"][0])
+    fondo_zona = (est_panel["pos"][1] + est_zona["pos"][1]
+                  + est_zona["rect_size"][1])
+    alto = int(fondo_zona - est_dl["rect_min"][1])
+    if ancho <= 0 or alto <= 0:
+        return None
+    return ancho, alto
+
+
+def _liberar_alias(tags):
+    """Suelta los alias de una tanda de tags ya borrados.
+
+    ⚠️ delete_item NO LIBERA EL ALIAS EN EL ACTO. Borrar un item y volver a
+    crear otro con el MISMO tag dentro de la misma pasada revienta con
+    "Alias already exists", y no es una excepción tranquila: llega envuelta en
+    un SystemError desde el binario de Dear PyGui, en medio del bucle de
+    dibujo.
+
+    Está MEDIDO, no supuesto, y se descubrió aquí. La rejilla del enjambre hace
+    exactamente lo mismo en _destruir_rejilla y nunca lo pisó, porque su firma
+    solo cambia al cambiar de módulo o de dataset —una vez por sesión, cuando
+    las texturas todavía no existían—. La galería, en cambio, rehace sus
+    texturas cada vez que se redimensiona la ventana o se selecciona un modelo
+    con otro número de filtros, así que da con ello a la segunda.
+    """
+    for tag in tags:
+        if dpg.does_alias_exist(tag):
+            dpg.remove_alias(tag)
+
+
+def _destruir_galeria():
+    """Borra la zona, sus pestañas y las texturas de la galería anterior. Las
+    pestañas y las listas de dibujo son hijas de la zona y se van con ella."""
+    for tag in (TAG_ZONA_GALERIA, TAG_REGISTRO_GALERIA):
+        if dpg.does_item_exist(tag):
+            dpg.delete_item(tag)
+    # Después del borrado y nunca antes: ver _liberar_alias.
+    _liberar_alias([*_texturas_galeria.values(), *_drawlists_galeria.values(),
+                    *_tabs_galeria])
+    _texturas_galeria.clear()
+    _drawlists_galeria.clear()
+    _tabs_galeria.clear()
+    _mosaicos_galeria.clear()
+
+
+def _montar_galeria(n_capas: int, alto_zona: int):
+    """Crea la zona de la galería con una pestaña por bloque convolucional y,
+    dentro de cada una, la lista de dibujo que llevará su mosaico.
+
+    ⚠️ RECONSTRUIR LA BARRA DEVUELVE LA PESTAÑA ACTIVA A LA PRIMERA. Ocurre
+    solo cuando cambia el NÚMERO de capas, que hoy es únicamente al saltar entre
+    modelos del módulo Profundidad (A0 tiene un bloque y A5 tres). Se acepta por
+    ahora y queda anotado; la alternativa —conservar la pestaña y añadir o
+    quitar solo las que sobran— es más código para un caso que el estudiante
+    provoca a propósito y en el que mirar Conv1 es lo razonable.
+    """
+    with dpg.child_window(tag=TAG_ZONA_GALERIA, parent=config.TAG_PANEL1,
+                          height=alto_zona, border=True, no_scrollbar=True,
+                          no_scroll_with_mouse=True):
+        with dpg.tab_bar(tag=TAG_TABS_GALERIA):
+            for i in range(n_capas):
+                tag_tab = f"tab_galeria_{i}"
+                with dpg.tab(label=f"Conv{i + 1}", tag=tag_tab):
+                    tag_dl = f"dl_galeria_{i}"
+                    dpg.add_drawlist(width=1, height=1, tag=tag_dl)
+                    _drawlists_galeria[i] = tag_dl
+                _tabs_galeria[tag_tab] = i
+
+
+def _rehacer_texturas_galeria(filtros, medida):
+    """Recrea UNA textura por capa al tamaño del mosaico que le toca. Devuelve
+    False si no cabe a ningún lado candidato.
+
+    D88 — UNA TEXTURA POR CAPA, NO UNA POR FILTRO. Con 128 filtros y tres capas
+    serían hasta 384 texturas que crear y destruir en cada clic del enjambre, y
+    ese trabajo es SILENCIOSO: una etiqueta reutilizada o una textura huérfana
+    no lanzan nada, pintan una miniatura vieja donde debería haber una nueva y
+    el estudiante compara con un filtro que ya no existe. Con una por capa hay
+    tres cosas que gobernar y el fallo, si lo hay, es VISIBLE: la pestaña entera
+    está mal, no una casilla dentro de ella.
+
+    EL LADO ES COMÚN A LAS TRES PESTAÑAS, y sale de la capa con MÁS filtros. Si
+    cada capa eligiera el suyo, Conv1 con ocho filtros saldría a 48 px y Conv2
+    con dieciséis a 32, y el estudiante leería la diferencia de tamaño como una
+    diferencia del dato cuando solo es cuántos cabían. Calculado sobre la capa
+    más poblada, ese lado cabe en todas por construcción.
+
+    La segunda llamada a elegir_lado_miniatura pasa una lista de UN SOLO
+    candidato, el lado ya elegido: la misma función resuelve columnas y filas de
+    cada capa sin que haya una segunda aritmética que mantener.
+    """
+    ancho, alto = medida
+    mayor = visual.elegir_lado_miniatura(
+        max(filtros), ancho, alto, config.SEPARACION_MINIATURA,
+        config.LADOS_MINIATURA)
+    if mayor is None:
+        # Panel 1 va sin barra de desplazamiento, así que sin este aviso el
+        # fallo sería MUDO: la galería simplemente no estaría. Sale UNA VEZ POR
+        # CADA MEDIDA DISTINTA que no quepa, no una por fotograma, porque quien
+        # llama guarda la geometría que falló — mismo mecanismo que el bloque de
+        # geometría de _sincronizar_rejilla.
+        print(f"[galeria] no cabe: {max(filtros)} filtros no entran en "
+              f"{ancho}×{alto} px ni con miniaturas de "
+              f"{min(config.LADOS_MINIATURA)} px.")
+        _mosaicos_galeria.clear()
+        return False
+
+    if dpg.does_item_exist(TAG_REGISTRO_GALERIA):
+        dpg.delete_item(TAG_REGISTRO_GALERIA)
+    # Después del borrado y nunca antes: ver _liberar_alias. Este es el camino
+    # que lo destapó — se recorre en cada redimensionado.
+    _liberar_alias(_texturas_galeria.values())
+    _texturas_galeria.clear()
+    _mosaicos_galeria.clear()
+
+    with dpg.texture_registry(tag=TAG_REGISTRO_GALERIA):
+        for i, n_filtros in enumerate(filtros):
+            mosaico = visual.elegir_lado_miniatura(
+                n_filtros, ancho, alto, config.SEPARACION_MINIATURA,
+                (mayor.lado,))
+            if mosaico is None:
+                continue
+            tag = f"tex_galeria_{i}"
+            dpg.add_dynamic_texture(
+                mosaico.ancho_px, mosaico.alto_px,
+                visual.lienzo_hueco(mosaico.ancho_px, mosaico.alto_px,
+                                    config.COLOR_HUECO_GALERIA),
+                tag=tag)
+            _texturas_galeria[i] = tag
+            _mosaicos_galeria[i] = mosaico
+
+    # Las listas de dibujo ocupan el rectángulo ENTERO, no el del mosaico: así
+    # el rótulo de espera se ve cuando no hay mapas, y el mosaico queda arriba a
+    # la izquierda cuando los hay.
+    for tag_dl in _drawlists_galeria.values():
+        dpg.configure_item(tag_dl, width=ancho, height=alto)
+    return True
+
+
+def _pintar_galeria(modelo_dict):
+    """Vuelca los mapas del modelo seleccionado a las texturas de las pestañas.
+
+    ⚠️ EL ORDEN DENTRO DE LA LISTA DE DIBUJO IMPORTA: Dear PyGui pinta los
+    hijos en el orden en que se añadieron. Se borra el contenido anterior y se
+    añade UNA sola primitiva —la imagen o el rótulo—, así que aquí no hay nada
+    que se pueda quedar debajo; el aviso queda por si mañana se añade una
+    segunda.
+
+    SIN MAPAS NO ES UN ERROR y no lleva excepción ni línea de consola: el campo
+    vale None hasta que llega el primer paquete, y también en todos los modelos
+    que no son el seleccionado. Se escribe una línea corta y se espera.
+    """
+    mapas = modelo_dict["feature_maps"]
+    lut = visual.LUTS_DISPONIBLES[config.LUT_GALERIA]
+
+    for i, tag_dl in _drawlists_galeria.items():
+        dpg.delete_item(tag_dl, children_only=True)
+        if i not in _mosaicos_galeria:
+            continue
+        if mapas is None or i >= len(mapas):
+            dpg.draw_text((6, 6), config.TEXTO_GALERIA_ESPERANDO,
+                          size=config.TAM_TEXTO_ROTULO,
+                          color=config.COLOR_ATENUADO, parent=tag_dl)
+            continue
+        mosaico = _mosaicos_galeria[i]
+        bloque, ancho_px, alto_px = visual.componer_mosaico(
+            mapas[i], lut, mosaico.lado, mosaico.columnas, mosaico.filas,
+            config.SEPARACION_MINIATURA, config.COLOR_HUECO_GALERIA)
+        dpg.set_value(_texturas_galeria[i], bloque)
+        dpg.draw_image(_texturas_galeria[i], (0, 0), (ancho_px, alto_px),
+                       parent=tag_dl)
+
+
+def _sincronizar_galeria():
+    """Monta, redimensiona y refresca la galería del modelo seleccionado.
+
+    Tres motivos para hacer algo, separados porque cuestan cosas distintas —
+    misma estructura que _sincronizar_rejilla:
+
+    - cambia el NÚMERO DE CAPAS → se rehace la barra de pestañas entera. Solo
+      ocurre en el módulo Profundidad.
+    - cambia la GEOMETRÍA, que aquí son dos cosas a la vez: el rectángulo
+      concedido (redimensionar la ventana) o los filtros por capa del modelo
+      seleccionado (un clic en otra celda del enjambre). Se rehacen las
+      texturas, porque add_dynamic_texture fija sus dimensiones al crearla.
+    - cambia la CLAVE de repintado → se recomponen los mosaicos.
+
+    ⚠️ EL DESFASE DE UN FOTOGRAMA (I25). Dear PyGui concede el tamaño de un item
+    UN FOTOGRAMA DESPUÉS de que se pida con configure_item. Está medido, y en la
+    rejilla del enjambre costó una incidencia: el bloque de geometría recalculaba
+    con las medidas viejas, apagaba su marca, y la medida buena llegaba al
+    fotograma siguiente sin nadie que la recogiera — la rejilla se quedaba del
+    tamaño anterior PARA SIEMPRE.
+
+    Aquí se cierra con el mismo recurso y no con una espera: se guarda la
+    geometría CON LA QUE SE CONSTRUYÓ la galería y se compara con la actual en
+    cada pasada. Comparar funciona con cualquier desfase, y también cuando el
+    gestor de ventanas concede algo distinto de lo que se pidió, que es un caso
+    que configure_item no puede descartar. Esperar un fotograma ataría el
+    arreglo a que el desfase sea de uno, que es lo que hoy se mide pero no algo
+    que Dear PyGui prometa.
+    """
+    global _capas_montadas, _geometria_galeria, _clave_galeria_pintada
+
+    if not dpg.does_item_exist(config.TAG_PANEL1):
+        return
+    if orq.firma_enjambre() is None:
+        return
+
+    modelo_dict = orq.motor.modelos[orq.motor.modelo_seleccionado]
+    filtros = tuple(modelo_dict["arquitectura"]["filtros"])
+
+    alto_zona = _alto_zona_galeria()
+    if alto_zona is None:
+        return
+
+    # (1) Cambió el número de capas: se rehace la barra de pestañas.
+    if len(filtros) != _capas_montadas:
+        _destruir_galeria()
+        _montar_galeria(len(filtros), alto_zona)
+        _capas_montadas = len(filtros)
+        _geometria_galeria = None
+        _clave_galeria_pintada = None
+        # Se vuelve SIN medir: la zona acaba de crearse y su rectángulo todavía
+        # no está concedido. Lo estará al fotograma siguiente, y el bloque (3)
+        # lo recogerá por comparación.
+        return
+
+    # (1-bis) La ventana cambió de tamaño y el alto que le toca a la zona ya no
+    # es el que tiene. Se pide el nuevo; el concedido llegará después y lo
+    # recoge (3).
+    if dpg.get_item_configuration(TAG_ZONA_GALERIA)["height"] != alto_zona:
+        dpg.configure_item(TAG_ZONA_GALERIA, height=alto_zona)
+
+    # (2) y (3) La geometría con la que se construyeron las texturas: el
+    # rectángulo CONCEDIDO más los filtros por capa. Cualquiera de los dos que
+    # se mueva obliga a texturas nuevas, porque sus dimensiones son fijas.
+    medida = _medir_galeria()
+    if medida is None:
+        return
+    geometria = (filtros, medida)
+    if geometria != _geometria_galeria:
+        cabe = _rehacer_texturas_galeria(filtros, medida)
+        # SE GUARDA LA GEOMETRÍA AUNQUE NO QUEPA, y no es simetría con el camino
+        # de éxito: sin esta línea la comparación seguiría siendo cierta en la
+        # pasada siguiente, se volvería a entrar, se volvería a fallar y el
+        # aviso saldría una vez por fotograma. Guardándola sale una vez por cada
+        # tamaño distinto que no quepa, que es la frecuencia con la que informa
+        # en vez de estorbar.
+        _geometria_galeria = geometria
+        _clave_galeria_pintada = None
+        if not cabe:
+            return
+
+    # (4) Refresco. Una clave para las tres pestañas: se recomponen a la vez o
+    # ninguna, porque las tres salen del mismo paquete.
+    clave = _clave_galeria(modelo_dict)
+    if clave == _clave_galeria_pintada:
+        return
+    _pintar_galeria(modelo_dict)
+    _clave_galeria_pintada = clave
 
 
 def al_redimensionar(ancho: int, alto: int):
