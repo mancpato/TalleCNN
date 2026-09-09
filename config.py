@@ -224,17 +224,29 @@ HUECO_MITADES_BARRA = 2    # px sin pintar entre las dos mitades
 # que deja ~172 para la franja del enjambre — 0.36 del alto de Panel 1.
 FRACCION_FRANJA_ENJAMBRE = 0.36
 
-# ✅ VALIDADO EN LA PCU. El ancho que la rejilla puede usar NO es el ancho de
-# Panel 1: hay que descontar el relleno interior y el borde del child_window.
-# Este 18 nació como suposición —dos rellenos de 8 más dos bordes de 1— y
-# §4.3.b(4c) lo comprobó con una medición INDEPENDIENTE: el rectángulo real de
-# la lista de dibujo, que Dear PyGui concede y que no sale de esta resta, midió
-# **750×172** con Panel 1 en 768×479. 768 − 18 = 750. El descuento es exacto.
+# ⚠️ VALOR CONSERVADOR, SIN VALIDAR. Descuenta del ancho de Panel 1 lo que se
+# supone que ocupan el relleno interior y el borde del child_window. Nació como
+# suposición —dos rellenos de 8 más dos bordes de 1— y sigue siéndolo.
 #
-# La medición se hizo con una instrumentación temporal que ya se retiró, en
-# §4.3.b(4c-2): cumplió su función y desapareció con ella. Si algún día cambia
-# el tema de Dear PyGui —el relleno y el borde salen de ahí— este número deja
-# de ser cierto y hay que volver a medirlo, no ajustarlo a ojo.
+# ESTE COMENTARIO DECÍA "VALIDADO EN LA PCU" Y ERA FALSO. El argumento era que
+# §4.3.b(4c) lo había comprobado con una medición independiente: la lista de
+# dibujo midió 750×172 con Panel 1 en 768×479, y 768 − 18 = 750, luego el
+# descuento sería exacto. **El argumento es CIRCULAR**: ui.sincronizar_celdas
+# configura la lista de dibujo con el ancho que sale de restar ESTA MISMA
+# constante, así que medirla de vuelta solo demuestra que Dear PyGui concede lo
+# que se le pide. No mide ningún relleno.
+#
+# LA MEDICIÓN INDEPENDIENTE ES OTRA, y la hizo §4.4 con
+# experimentos/medir_44_espacio.py: a un hijo que pide estirarse dentro de
+# Panel 1 —un add_button con width=-1— Dear PyGui le concede **767 px
+# empezando en x=0**, no 750. Y la lista de dibujo del enjambre ya está pegada
+# al borde izquierdo del panel: su rect_min.x vale 0, el mismo que el del
+# panel. El relleno interior REAL es de **1 px**, no de 18.
+#
+# EL VALOR NO SE TOCA, y eso es una decisión y no un descuido: mover la rejilla
+# del enjambre —cerrada, publicada, y con sus lados de celda ya juzgados en
+# pantalla— para ganar 17 px de ancho no compensa hoy. Lo que se corrige aquí
+# es lo que el comentario AFIRMABA, no el número.
 MARGEN_INTERIOR_PANEL = 18
 
 # El NOMBRE de la clave en visual.LUTS_DISPONIBLES, no la tabla: config.py no
@@ -259,10 +271,12 @@ LUT_CAM = "inferno"
 # para una franja más alta, no porque hoy llegue a actuar.
 #
 # ✅ ESOS CUATRO LADOS SON EL NÚMERO REAL con el viewport por defecto, no una
-# estimación: §4.3.b(4c) midió el rectángulo de la lista de dibujo en 750×172,
-# exactamente el ancho útil calculado, así que el descuento de
-# MARGEN_INTERIOR_PANEL es correcto y estos lados son los que se ven. Siguen
-# cambiando, eso sí, con el tamaño de la ventana.
+# estimación: la lista de dibujo mide 750×172, medido otra vez en §4.4, y de
+# ahí salen. Son los lados que se ven. Siguen cambiando, eso sí, con el tamaño
+# de la ventana.
+#
+# ⚠️ LO QUE YA NO SE AFIRMA es que esa medición valide MARGEN_INTERIOR_PANEL.
+# No la valida, y el porqué está escrito arriba, junto a la constante.
 #
 # ⚠️ EL MARGEN ES ESTRECHO, y conviene no perderlo de vista: con SEIS celdas la
 # rejilla ocupa 748 de 750, y con OCHO, 744. En ventana mínima (1100×720 →
@@ -282,6 +296,73 @@ LUT_CAM = "inferno"
 # que el tamaño de celda de los módulos de POCOS modelos lo gobierna
 # FRACCION_FRANJA_ENJAMBRE, no el ancho disponible — y por tanto la palanca
 # para agrandarlas es esa fracción, no ensanchar la ventana.
+
+# ── §4.4 Galería de mapas de características ────────────────────────────────
+# Lados candidatos de miniatura, de MAYOR A MENOR: visual.elegir_lado_miniatura
+# los prueba en este orden y se queda con el PRIMERO que quepa, así que el
+# orden ES la política y no una comodidad de lectura.
+#
+# El 48 sale de la especificación §7.3, que dice que las miniaturas se muestran
+# "escaladas a ~48×48px". Los otros tres salen de la medición de espacio de
+# §4.4 (experimentos/medir_44_espacio.py), que sobre el rectángulo libre real
+# —750×280 con el viewport por defecto, 642×247 en ventana mínima— contó
+# cuántas miniaturas caben a cada lado. El 16 está para el caso extremo: el
+# máximo de filtros en una sola capa de todo el proyecto es 128, en el módulo
+# Filtros ×4 con SVHN.
+LADOS_MINIATURA = (48, 32, 24, 16)
+
+# PROVISIONAL y declarada, ni medida ni óptima: hacía falta un número para que
+# la cuenta de cuántas miniaturas caben existiera. Mismo trato que ALFA_CAM_MAX
+# y que las constantes de la rejilla.
+SEPARACION_MINIATURA = 4
+
+# Alto que la galería NO usa porque se lo guarda al carrete de imágenes (§7.4).
+#
+# ⚠️ PROVISIONAL, y esta más que ninguna: la especificación §7.4 describe el
+# carrete —una imagen por clase, selección por centroide, borde blanco de 2 px
+# en la activa— pero NO FIJA NINGÚN TAMAÑO DE MINIATURA, así que no hay de
+# dónde derivar este número. Sale de suponer una fila de miniaturas de 48 px
+# con su separación, y quien responde por él es §4.6, cuando el carrete exista
+# de verdad y se pueda medir en vez de suponerse.
+RESERVA_CARRETE = 52
+
+# Alto que la galería NO usa porque se lo guarda el deslizador temporal (§7.5).
+#
+# ✅ MEDIDO, no supuesto, y es la diferencia con la constante de arriba: es el
+# alto real de una fila de add_slider_int CON ETIQUETA bajo el tema de la
+# aplicación, medido en experimentos/medir_44_espacio.py (M6). Calibrado por
+# dos vías independientes que coincidieron —el rect_size del propio widget y el
+# avance vertical entre dos marcas de 1 px puestas antes y después—, lo que
+# importa porque Dear PyGui 2.3.1 no expone rect_size en todos los tipos de
+# widget y la segunda vía es la única disponible para algunos.
+RESERVA_DESLIZADOR = 19
+
+# Separación vertical entre las tres piezas que se reparten el espacio libre de
+# Panel 1: la galería, el carrete y el deslizador.
+SEPARACION_GALERIA = 4
+
+# La tabla de color de la galería, por NOMBRE y no por valor: config.py no
+# importa visual y no debe (misma razón que LUT_CAM). "viridis" lo fija la
+# especificación §7.3, que dice "cada feature map mostrado como miniatura con
+# colormap viridis".
+#
+# ES DISTINTA DE LUT_CAM a propósito, y no por descuido de no reutilizarla: el
+# inferno de la celda del enjambre pinta un mapa de ATENCIÓN superpuesto a una
+# fotografía, y el viridis de aquí pinta una activación que se mira sola. Que
+# los dos niveles de Panel 1 no compartan paleta ayuda a no confundir lo que
+# cada uno enseña.
+LUT_GALERIA = "viridis"
+
+# Color de los huecos del mosaico: las separaciones entre miniaturas y las
+# casillas que sobran en la última fila cuando el número de filtros no es
+# múltiplo del de columnas.
+#
+# Gris oscuro y NO el fondo del tema: el extremo bajo de viridis es un morado
+# muy oscuro, y con un hueco claro cada miniatura quedaría recuadrada por un
+# marco brillante que se lee como estructura del dato. Tampoco negro puro, que
+# se confundiría con una miniatura entera apagada — que es un estado real y
+# tiene que poder distinguirse del hueco.
+COLOR_HUECO_GALERIA = (48, 52, 58, 255)
 
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD

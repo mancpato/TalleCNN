@@ -689,6 +689,144 @@ def color_barra_celda(recibido: bool, mapa_es_nulo: bool):
     return config.COLOR_FALLO_MAPA if mapa_es_nulo else config.COLOR_ESTADO_NEUTRO
 
 
+# ── §4.4 Galería de mapas de características ─────────────────────────────────
+
+class MosaicoGaleria(NamedTuple):
+    """Cómo se reparte UNA capa de mapas dentro del rectángulo disponible: el
+    lado de cada miniatura y la forma de la rejilla. No lleva coordenadas —a
+    diferencia de RejillaCeldas, que sí— porque el mosaico se compone en una
+    sola textura y quien la dibuja solo necesita saber dónde va ESA."""
+    lado: int
+    columnas: int
+    filas: int
+
+
+def elegir_lado_miniatura(n_mapas: int, ancho: int, alto: int,
+                          separacion: int, lados_candidatos) -> MosaicoGaleria | None:
+    """Elige el lado de miniatura más grande con el que los `n_mapas` de una
+    capa caben en un rectángulo de `ancho` × `alto`, y devuelve también en
+    cuántas columnas y filas quedan. None si no caben a ningún lado candidato.
+
+    Aritmética de enteros de principio a fin, igual que calcular_rejilla y por
+    la misma razón: un píxel fraccionario no existe en una textura.
+
+    LA REGLA ES "EL PRIMERO QUE QUEPA", probando de mayor a menor. No se busca
+    el que mejor aproveche el hueco ni el que deje la rejilla más cuadrada: se
+    coge el más grande que entre. Con 8 filtros y sitio de sobra eso da
+    miniaturas de 48 px en una sola fila, y con 128 filtros en ventana mínima
+    baja hasta donde haga falta. La política vive en el ORDEN de
+    config.LADOS_MINIATURA, no aquí dentro.
+
+    DEVOLVER None NO ES UN FALLO DE ESTA FUNCIÓN, es información: significa que
+    ni el candidato más pequeño cabe. Quién decide qué hacer entonces —no
+    dibujar, avisar, o pedir más sitio— es de quien llama, y por eso no hay
+    excepción ni valor de emergencia. Una excepción aquí obligaría a un
+    try/except en el bucle de dibujo, que es el peor sitio del programa para
+    poner uno.
+
+    LAS COLUMNAS SE TOPAN EN `n_mapas`, y conviene decir por qué, porque la
+    fórmula de la que sale este cálculo no lo hace. Con 8 mapas y sitio para 20
+    columnas, no toparlas daría un mosaico de 20 columnas de ancho con 12
+    casillas vacías arrastradas a la derecha: la misma imagen, tres veces más
+    ancha y con un desierto al lado. El tope NO cambia si la capa cabe o no
+    —con columnas >= n_mapas las filas son 1 por las dos vías—, solo evita
+    componer vacío.
+    """
+    for lado in lados_candidatos:
+        columnas = min((ancho + separacion) // (lado + separacion), n_mapas)
+        if columnas <= 0:
+            continue
+        # ceil(n / columnas) con enteros, sin pasar por float.
+        filas = -(-n_mapas // columnas)
+        if filas * lado + (filas - 1) * separacion <= alto:
+            return MosaicoGaleria(lado=lado, columnas=columnas, filas=filas)
+    return None
+
+
+def componer_mosaico(mapas_capa: np.ndarray, lut: np.ndarray, lado: int,
+                     columnas: int, filas: int, separacion: int,
+                     color_hueco):
+    """Compone los mapas de UNA capa en un solo bloque RGBA float32 aplanado,
+    listo para una textura. Devuelve (bloque, ancho_px, alto_px).
+
+    `mapas_capa` es el array (N_filtros, H, W) float32 que gradcam.extraer_
+    feature_maps entrega para esa capa, con los valores CRUDOS post-ReLU.
+
+    LA NORMALIZACIÓN ES POR CAPA (D90). UN solo máximo sobre TODOS los mapas de
+    la capa, y todo se divide por él. Ni por mapa ni por modelo, y la
+    diferencia es pedagógica, no estética: normalizando por mapa individual, un
+    filtro muerto se estiraría a todo el rango y se vería igual de vivo que uno
+    que responde de verdad — exactamente la lectura falsa que la galería existe
+    para no dar. Con un máximo común, el filtro apagado sale oscuro y se ve que
+    lo está, y las miniaturas de una misma capa se pueden comparar entre sí.
+    Por modelo no, porque capas distintas tienen escalas distintas y la capa
+    profunda apagaría entera a la superficial.
+
+    NO SE RESTA EL MÍNIMO. Los valores vienen de después de un ReLU, así que
+    son no negativos por construcción y el mínimo es 0 o mayor: restarlo
+    levantaría el suelo y volvería a estirar el rango, que es justo lo que la
+    normalización por capa evita.
+
+    MÁXIMO NULO: NO SE DIVIDE, y el mosaico sale todo oscuro. Es una capa
+    entera apagada, que en la época cero ocurre de verdad — un estado real del
+    modelo, no un error, y por eso no lleva excepción ni aviso. Dividir por
+    cero daría NaN, y aplicar_lut convertiría los NaN en índice 0 sin quejarse.
+
+    ⚠️ TRAMPA, Y ES LA RAZÓN DE QUE LA DIVISIÓN VAYA EXPLÍCITA: aplicar_lut
+    recorta a [0,1] EN SILENCIO. Una normalización mal hecha no lanza nada —
+    satura los mapas fuertes a amarillo y deja los flojos donde estaban, y el
+    resultado es perfectamente plausible. Es un fallo mudo, del que la pantalla
+    no avisa.
+
+    EL MOSAICO SE COMPONE A LA RESOLUCIÓN DE DESTINO, no a la nativa: cada mapa
+    se lleva de sus H×W a lado×lado por VECINO MÁS PRÓXIMO, con índices enteros
+    de numpy y sin interpolar. Es deliberado que se vea a bloques. La
+    corrección D40 de la especificación dice que la diferencia de granularidad
+    entre modelos —en el módulo Pooling, "sin pool" captura a 7×7 y los otros
+    dos a 14×14— SE DECLARA AL ALUMNO Y NO SE CORRIGE. Una interpolación suave
+    la escondería, que es lo contrario de lo que se pide.
+
+    Los índices salen de ((2i+1)·H) // (2·lado), que es el vecino más próximo
+    de verdad —el centro de cada píxel de destino— y no el truncamiento
+    (i·H)//lado, que sesga medio píxel hacia el origen. Con enteros, sin float.
+
+    LA ÚLTIMA FILA PUEDE QUEDAR INCOMPLETA cuando el número de filtros no es
+    múltiplo del de columnas, y las casillas que sobran se quedan del color del
+    hueco, igual que las separaciones. NO se recolocan las miniaturas para
+    cuadrar la rejilla: el orden de los filtros es el orden del tensor, y
+    moverlos para que la figura quede bonita rompería la única correspondencia
+    que el alumno puede seguir entre la miniatura y el canal que la produjo.
+    """
+    n = int(mapas_capa.shape[0])
+    ancho = columnas * lado + (columnas - 1) * separacion
+    alto = filas * lado + (filas - 1) * separacion
+
+    # El lienzo nace ENTERO del color del hueco: así las separaciones y las
+    # casillas sobrantes quedan pintadas sin ningún caso especial, y lo que se
+    # dibuja encima son solo las miniaturas que existen.
+    lienzo = np.empty((alto, ancho, 4), dtype=np.float32)
+    lienzo[:, :] = np.array(color_hueco, dtype=np.float32) / 255.0
+
+    maximo = float(mapas_capa.max())
+
+    for i in range(n):
+        mapa = mapas_capa[i]
+        if maximo > 0.0:
+            mapa = mapa / maximo
+        h, w = mapa.shape
+        fi = ((2 * np.arange(lado) + 1) * h) // (2 * lado)
+        ci = ((2 * np.arange(lado) + 1) * w) // (2 * lado)
+        ampliado = mapa[fi[:, None], ci[None, :]]
+        rgba = aplicar_lut(ampliado, lut).reshape(lado, lado, 4)
+
+        fila, columna = divmod(i, columnas)
+        y = fila * (lado + separacion)
+        x = columna * (lado + separacion)
+        lienzo[y:y + lado, x:x + lado] = rgba
+
+    return lienzo.flatten(), ancho, alto
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):
