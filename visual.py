@@ -636,6 +636,59 @@ def posicion_lineas_rotulo(celda: CeldaRejilla, linea1: str,
     return ((_x(linea1), y_primera), (_x(linea2), y_segunda))
 
 
+# ── Barra de estado por celda (§4.3.c) ──────────────────────────────────────
+# LAS DOS MITADES CALLAN POR DEFECTO, y esa es la regla que gobierna las dos
+# funciones de abajo: lo normal no pinta color, así que CUALQUIER color en la
+# barra significa que pasó algo. Si la barra fuera un semáforo permanente, el
+# alumno tendría que leer cuatro colores en ocho celdas para enterarse de que
+# no hay nada que mirar.
+
+def color_barra_modelo(estado: str) -> tuple:
+    """Color de la mitad IZQUIERDA de la barra: cómo le fue al modelo.
+
+    Verde convergido, ámbar agotó las épocas sin converger, rojo divergente, y
+    gris neutro mientras sigue entrenando — que es el caso silencioso.
+
+    UN ESTADO DESCONOCIDO LANZA, y nunca se pinta de un color por defecto. Un
+    color por defecto convertiría un estado nuevo que nadie cableó en una celda
+    gris indistinguible de un modelo que entrena con normalidad: el fallo se
+    vería bien y enseñaría algo falso, que es el peor de los dos.
+    """
+    colores = {
+        "activo":        config.COLOR_ESTADO_NEUTRO,
+        "convergido":    config.COLOR_CONVERGIDO,
+        "no_convergido": config.COLOR_NO_CONVERGIDO,
+        "divergente":    config.COLOR_DIVERGENTE,
+    }
+    if estado not in colores:
+        raise RuntimeError(
+            f"color_barra_modelo: estado {estado!r} desconocido. Los válidos "
+            f"son 'activo', 'convergido', 'no_convergido' y 'divergente', que "
+            f"son los cuatro que escribe enjambre.py. Si el enjambre aprendió "
+            f"un estado nuevo, esta tabla se quedó atrás y hay que ampliarla; "
+            f"pintarlo de un color por defecto lo escondería.")
+    return colores[estado]
+
+
+def color_barra_celda(recibido: bool, mapa_es_nulo: bool):
+    """Color de la mitad DERECHA de la barra: cómo le fue al canal visual.
+    Devuelve None cuando NO HAY QUE PINTAR NADA.
+
+    Tres casos y solo tres: si no ha llegado ningún paquete no se pinta —la
+    celda todavía no tiene nada que contar—, si llegó y el mapa es nulo se
+    pinta magenta, y si llegó con mapa se pinta el gris neutro.
+
+    EL MAGENTA ESTÁ FUERA DEL SEMÁFORO A PROPÓSITO. Verde, ámbar y rojo hablan
+    del ENTRENAMIENTO y dicen cómo le fue al modelo; el magenta habla del
+    PROGRAMA y dice que el Grad-CAM de esa celda no se pudo calcular. No es un
+    resultado peor: es otra clase de cosa, y por eso no comparte familia de
+    color con los otros tres.
+    """
+    if not recibido:
+        return None
+    return config.COLOR_FALLO_MAPA if mapa_es_nulo else config.COLOR_ESTADO_NEUTRO
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

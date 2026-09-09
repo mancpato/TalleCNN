@@ -387,8 +387,8 @@ def _medir_franja():
 
 
 def _clave_celda(modelo_dict):
-    """Clave de repintado de UNA celda — textura Y rótulo, la misma para las
-    dos. QUÍNTUPLE desde §4.3.c; era triple, y esa es la revisión de D73.
+    """Clave de repintado de UNA celda — textura, rótulo Y BARRA, la misma
+    para las tres. SÉXTUPLE desde D84; era quíntuple, y antes triple.
 
     Devolver una sola clave para las dos cosas ES el mecanismo del invariante:
     con un único `if` y un único registro, textura y rótulo no pueden pintarse
@@ -439,6 +439,18 @@ def _clave_celda(modelo_dict):
     refactor del texto cambiaría EN SILENCIO cuándo se repinta la celda, y ese
     acoplamiento no se ve al leer ninguno de los dos lados.
 
+    (6) estado — CÓMO LE FUE AL MODELO (D84). Es el que pinta la mitad
+        IZQUIERDA de la barra de estado. La mitad DERECHA ya la cubrían (4) y
+        (5), que miran si llegó el paquete y si el mapa es nulo, pero el estado
+        del modelo no lo cubría ninguno de los cinco: converger no mueve la
+        época efectiva, ni la imagen del carrete, ni el token. Sin este campo,
+        un modelo que converge no repintaría su barra hasta que cambiara otra
+        cosa, y en reposo podría no cambiar nunca.
+
+        Lo escribe el HILO DE ENTRENAMIENTO y se lee aquí, en el principal. No
+        es un acceso nuevo ni hace falta sincronización: app.py ya lo lee desde
+        el hilo principal en `_imprimir_cabecera` y en `_motivo_terminacion`.
+
     ⚠️ SUPOSICIÓN EXPLÍCITA, NO PROPIEDAD ESTRUCTURAL. La quíntuple cierra la
     transición mapa↔sin mapa dentro de una época, pero NO vería un segundo
     paquete que trajera mapa bueno con una probabilidad DISTINTA: los cinco
@@ -453,7 +465,8 @@ def _clave_celda(modelo_dict):
             modelo_dict["grad_cam_epoca"],
             orq.motor.imagen_activa_idx,
             modelo_dict["grad_cam_recibido"],
-            modelo_dict["grad_cam_actual"] is None)
+            modelo_dict["grad_cam_actual"] is None,
+            modelo_dict["estado"])
 
 
 def _dibujar_rotulo(celda, modelo_dict):
@@ -515,6 +528,49 @@ def _dibujar_rotulo(celda, modelo_dict):
             continue
         dpg.draw_text(pos, texto, size=config.TAM_TEXTO_ROTULO, color=color,
                       tag=tag, parent=TAG_DRAWLIST_ENJAMBRE)
+
+
+def _dibujar_barra_estado(celda, modelo_dict):
+    """Dibuja las dos mitades de la barra de estado de UNA celda, borrando
+    antes las de la pasada anterior.
+
+    QUÉ DICE CADA MITAD. La izquierda, cómo le fue al MODELO; la derecha, cómo
+    le fue al CANAL VISUAL de esa celda. Los colores los deciden
+    `visual.color_barra_modelo` y `visual.color_barra_celda`, y la regla que
+    comparten está escrita allí: callar por defecto.
+
+    NO RECALCULA GEOMETRÍA. Los tres rectángulos salen de los campos barra_*
+    de la celda, que `visual.calcular_rejilla` ya resolvió. Es D71 aplicado a
+    lo que se pinta, igual que en el rótulo.
+
+    RECTÁNGULOS MACIZOS. `fill` y `color` con el mismo valor: `fill` pinta el
+    interior y `color` el contorno, y con `fill` solo quedaría un borde blanco
+    de un píxel alrededor —el defecto de `color` es blanco opaco—. El defecto
+    de `fill` es (0, 0, 0, -255), un centinela de "sin relleno" y no un negro.
+
+    LA MITAD DERECHA PUEDE NO EXISTIR. Cuando `color_barra_celda` devuelve
+    None, su tag se borra y no se crea nada: misma regla que el rótulo con la
+    cadena vacía. Un rectángulo transparente sería un item más que mantener,
+    borrar y contar, sin un solo píxel a cambio.
+    """
+    modelo_id = modelo_dict["id"]
+    color_izq = visual.color_barra_modelo(modelo_dict["estado"])
+    color_der = visual.color_barra_celda(
+        modelo_dict["grad_cam_recibido"],
+        modelo_dict["grad_cam_actual"] is None)
+
+    for tag, x_ini, x_fin, color in (
+            (f"barra_izq_{modelo_id}", celda.barra_x0,
+             celda.barra_x_izq_fin, color_izq),
+            (f"barra_der_{modelo_id}", celda.barra_x_der_ini,
+             celda.barra_x1, color_der)):
+        if dpg.does_item_exist(tag):
+            dpg.delete_item(tag)
+        if color is None:
+            continue
+        dpg.draw_rectangle((x_ini, celda.barra_y0), (x_fin, celda.barra_y1),
+                           color=color, fill=color,
+                           tag=tag, parent=TAG_DRAWLIST_ENJAMBRE)
 
 
 def sincronizar_celdas():
@@ -781,9 +837,22 @@ def sincronizar_celdas():
         # es el primer sospechoso, antes que la composición.
         dpg.set_value(_texturas_celda[modelo_id], rgba)
 
-        # El rótulo, en el MISMO paso y bajo la MISMA clave. Que estas dos
-        # líneas estén pegadas no es estilo: es el invariante.
+        # El rótulo y la barra, en el MISMO paso y bajo la MISMA clave. Que
+        # estas tres líneas estén pegadas no es estilo: es el invariante.
+        #
+        # LA BARRA VA AQUÍ Y NO EN EL BLOQUE DE GEOMETRÍA, y el motivo es que
+        # allí solo se repinta al redimensionar la ventana: un modelo que
+        # converge no redimensiona nada, y su barra se quedaría del color
+        # anterior hasta que alguien tocase el borde. Aquí la mueve el sexto
+        # campo de la clave (D84).
+        #
+        # Y VA DESPUÉS DEL set_value DE LA TEXTURA por el orden de creación en
+        # la lista de dibujo: Dear PyGui pinta los hijos en el orden en que se
+        # añadieron, así que un rectángulo creado antes que la imagen quedaría
+        # DEBAJO y no se vería. La imagen se crea en el bloque de geometría,
+        # que ya corrió; estos tags se crean ahora y quedan encima.
         _dibujar_rotulo(celda, modelo_dict)
+        _dibujar_barra_estado(celda, modelo_dict)
         _claves_pintadas[modelo_id] = clave
 
 

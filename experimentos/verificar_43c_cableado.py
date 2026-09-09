@@ -157,7 +157,8 @@ def modelo_falso(i):
             "arquitectura": {}, "snapshots": {0: {}},
             "grad_cam_actual": None, "grad_cam_epoca": 0,
             "grad_cam_recibido": False,
-            "feature_maps": None, "feature_maps_epoca": 0}
+            "feature_maps": None, "feature_maps_epoca": 0,
+            "estado": "activo"}
 
 
 def montar(n=3, token=1):
