@@ -513,7 +513,12 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > dibuja lo mismo. **Panel 1 pinta hoy el enjambre**: una celda por modelo, el
 > fondo del carrete, el Grad-CAM encima, el borde del color del modelo y la
 > selección por clic. El aviso de **celdas fallidas** sí sigue en consola, y es
-> permanente hasta que el anillo de estado de §4.3.c lo muestre en pantalla.
+> permanente hasta que la pantalla lo muestre.
+>
+> ⚠️ **Corregido — §4.3.c**: ya lo muestra. La **barra de estado** (`1360ad0`)
+> deja su mitad derecha **sin pintar** mientras no ha llegado nada y la pinta
+> **magenta** si el mapa falló, y el rótulo dice `esperando` frente a
+> `sin mapa`. El aviso de consola sigue existiendo, pero ya no es la única vía.
 
 > ⚠️ **Implementado — D68 (§4.3.b): EL PRESUPUESTO VERTICAL DE PANEL 1.** El
 > bullet de arriba no dice cuánto alto le toca al enjambre dentro del panel, y
@@ -688,6 +693,16 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 - **Predicción actual**: clase predicha + probabilidad (e.g., "Zapatilla 94.2%"), actualizada cada época.
 - **Borde de color** alrededor de la celda: color propio del modelo en el esquema del módulo (§11). Grosor 3px. Si el modelo está seleccionado: grosor 5px. Si divergente o no-convergido: borde rojo `#E24B4A`.
 
+> ⚠️ **Corregido — §4.3.c (`1360ad0`): el borde NO cambia a rojo.** El borde es
+> **siempre** el color de identidad del modelo, y lo único que lo altera es la
+> selección, que sube el grosor de 3 a 5. Quien dice el estado es la **barra de
+> estado** descrita abajo, que además **separa** dos casos que el borde rojo
+> juntaba: divergente en rojo `#E24B4A` y no convergido en ámbar `#FFB300`.
+>
+> El motivo es **D85**: un mismo color en dos papeles enseña algo falso. Si el
+> borde pudiera ser rojo por estado, el rojo dejaría de significar identidad sin
+> dejar de usarse para identidad en otras celdas.
+
 > ⚠️ **§4.3.c — lo construido difiere de estos tres bullets.** El rótulo bajo
 > cada celda tiene **dos líneas**: arriba el nombre de la clase predicha,
 > completo y **sin truncar** (RP06); abajo la probabilidad y la época en la
@@ -709,8 +724,39 @@ Una celda por modelo activo del enjambre, dispuestas en fila horizontal. Cada ce
 > campo queda entero a `None`, así que no existen ni la clase ni la
 > probabilidad que rotular.
 >
-> El **borde rojo del divergente** del tercer bullet **sigue pendiente**: va con
-> el anillo de estado, no aquí.
+> ⚠️ **Implementado — §4.3.c: LA BARRA DE ESTADO POR CELDA** (`66139e3`
+> geometría, `79c4ada` colores, `1360ad0` dibujo).
+>
+> Una barra de **6 píxeles** de alto, **superpuesta** al pie de la imagen de la
+> celda —dentro de su rectángulo, no debajo—, partida en **dos mitades** con un
+> hueco de **2 píxeles** sin pintar entre ellas. Cuando el ancho pintable es
+> impar, el píxel que sobra va a la mitad derecha.
+>
+> - **Mitad izquierda — el estado del MODELO.** Siempre pintada:
+>   `activo` gris `#A3AEB9`, `convergido` verde `#1D9E75`, `no_convergido`
+>   ámbar `#FFB300`, `divergente` rojo `#E24B4A`. Un estado que no sea uno de
+>   los cuatro **lanza `RuntimeError`**, y no se pinta de un color por defecto.
+> - **Mitad derecha — el estado de la CELDA.** Si no ha llegado ningún paquete
+>   **no se pinta nada**; si llegó y el mapa es nulo, magenta `#D81B8C`; si
+>   llegó con mapa, el mismo gris neutro.
+>
+> La regla es **callar por defecto**: lo normal va en gris, así que cualquier
+> otro color significa que pasó algo. El magenta está **fuera del semáforo** a
+> propósito: verde, ámbar y rojo hablan del entrenamiento, el magenta habla del
+> programa.
+>
+> ⚠️ **RIESGO PEDAGÓGICO ACEPTADO: la barra tapa el mapa.** Al superponerse,
+> oculta las filas de abajo de la imagen —una o dos de las 28 de origen, con
+> celdas de 86 px—. La celda del enjambre es la **única vista del mapa de
+> activación en todo el programa**: §7.3 es la galería de mapas de
+> características, no un Grad-CAM ampliado, así que lo que la barra tapa no se
+> puede mirar en ningún otro sitio. Se aceptó a cambio de que la barra no
+> reservara banda propia, que habría encogido el lado de celda solo en los
+> módulos de tres y cuatro modelos (**D83**).
+>
+> Del borde de color del modelo, de grosor 3, **asoman 2 píxeles** por debajo de
+> la barra, así que la identidad se sigue leyendo. Medido sobre los píxeles de
+> una captura.
 
 **Cálculo asíncrono**: el Grad-CAM de cada modelo se calcula en un hilo separado cada época. El entrenamiento no espera al cálculo visual. Los mapas se actualizan en la UI cuando el cálculo termina, lo que puede ser 1–2 épocas después en CPU. La etiqueta de época muestra cuándo fue el último Grad-CAM calculado.
 
@@ -1544,9 +1590,14 @@ visiblemente: solo desfasa un frame lo que se aplica o lo que se publica.
 >
 > El aviso de **celdas fallidas SE QUEDA**, y es **permanente** por ahora: una
 > línea por paquete con la época, los ids fallidos y los mensajes de error
-> deduplicados. Sigue haciendo falta porque en pantalla una celda fallida
-> **todavía no se distingue** de una que aún no ha recibido nada —las dos acaban
-> pintando algo plausible—; las separará el **anillo de estado de §4.3.c**.
+> deduplicados.
+>
+> ⚠️ **Corregido — §4.3.c**: la frase original decía que en pantalla una celda
+> fallida **no se distingue** de una que aún no ha recibido nada. Dejó de ser
+> cierto. El **rótulo** las separa —`sin mapa` frente a `esperando`— y la
+> **barra de estado** también: su mitad derecha no se pinta si no ha llegado
+> nada y sale **magenta** si el mapa falló. El aviso de consola se queda porque
+> lleva los mensajes de error, que la pantalla no muestra.
 
 ### 13.6 Cierre ordenado de los dos hilos
 

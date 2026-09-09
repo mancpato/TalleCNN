@@ -2621,7 +2621,7 @@ por qué la frontera se cruzó y con qué autorización.
 | `dbe4e48` | **La rejilla en pantalla — los primeros píxeles.** `config.MARGEN_INTERIOR_PANEL`, `config.LUT_CAM` y los tags de la lista de dibujo; en `ui.py`, `sincronizar_celdas`, `marcar_geometria_sucia`, `_medir_franja`, `_destruir_rejilla` y `al_redimensionar`. |
 | `28faa2e` | **La clave viaja por las colas (D76).** `visualizador.ClaveVisual`, tipo con nombre, publicada por `app.solicitar_visual` y comparada **tal cual** en `app.procesar_paquetes`. **Arregla I20**, el canal roto. Arnés `experimentos/verificar_43b_clave.py`, **4/4**, cuyo control negativo **reproduce ese bug exacto**. |
 | `8cbb1b8` | **Bordes de color y selección por clic.** `app.seleccionar_modelo`, y en `ui.py` el manejador `_cb_clic_enjambre` apoyado en `visual.celda_en_punto`. Grosor **3 px**, **5 px** en el seleccionado, con el color leído del **diccionario del modelo** y no de una tabla local. |
-| `b429ca4` | **Retirada de las dos instrumentaciones temporales**: la línea por época de D61(2) y la medición del rectángulo de §4.3.b(4b). **El aviso de celdas fallidas SE QUEDA**: es permanente hasta que el anillo de estado de §4.3.c distinga en pantalla "falló" de "aún no ha llegado nada". |
+| `b429ca4` | **Retirada de las dos instrumentaciones temporales**: la línea por época de D61(2) y la medición del rectángulo de §4.3.b(4b). **El aviso de celdas fallidas SE QUEDA**: es permanente hasta que la pantalla distinga "falló" de "aún no ha llegado nada". ✅ Lo hace la **barra de estado** (`1360ad0`), no el anillo que aquí se anticipaba: el anillo nunca existió. |
 
 Los tres archivos que tocó `f5f7f49` quedaron **byte a byte idénticos a su
 estado previo a §4.3.a**: el andamio no dejó ni un espaciado ni un comentario
@@ -2993,15 +2993,24 @@ comprobado, uno por uno:
 
 ---
 
-### §4.3.c — el rótulo por celda (D77–D82) ⏳ EN CURSO
+### §4.3.c — los adornos por celda (D77–D87) ✅ CERRADA
 
-Los adornos de la celda que sí se construyeron: el **rótulo de dos líneas**
-bajo cada celda del enjambre, con el nombre de la clase predicha, la
-probabilidad y la época del mapa. **Quedan fuera y siguen pendientes** el
-anillo de estado, el borde rojo del divergente, la marca de la época cero
-(**D67**, que responde a **RP04**) y el aviso de normalización de D39/D40.
+Dos adornos: el **rótulo de dos líneas** bajo cada celda, con el nombre de la
+clase predicha, la probabilidad y la época del mapa; y la **barra de estado**
+superpuesta al pie de la imagen, partida en dos mitades. Lo que estaba previsto
+y **no se construyó** —la marca de la época cero y el aviso de normalización—
+quedó **descartado** por **D86** y **D87**, no pendiente.
 
-Siete commits de código, de `66c1838` a `ebe471d`.
+Diez commits de código: de `66c1838` a `ebe471d` el rótulo, y después
+`66139e3` (la geometría de la barra), `79c4ada` (sus colores) y `1360ad0` (el
+dibujo).
+
+**Lo que no se ha visto en pantalla.** De los cinco colores del vocabulario de
+estado solo se ha observado el **ámbar**: en la corrida de verificación los tres
+modelos agotaron las épocas sin converger. El **verde**, el **rojo** y el
+**magenta** existen en el código y nunca se han visto. El verde y el rojo
+necesitan un enjambre que converja o diverja; el magenta, un fallo del cálculo
+del Grad-CAM.
 
 #### D77 — el punto medio sustituye a la raya larga en las cadenas visibles
 
@@ -3168,6 +3177,93 @@ en reposo durante sesenta fotogramas. El mutante que saca el rótulo del
 condicional produce **480** repintados en esos mismos sesenta fotogramas: ese
 número es la prueba de que el ahorro de **D73** sigue vivo y de que el arreglo
 no se hizo repintando siempre.
+
+#### D83 — la geometría de la barra de estado, seis campos por celda
+
+`CeldaRejilla` pasa de 9 campos a 15 y `calcular_rejilla` de 6 parámetros a 8.
+La barra **se superpone** al pie de la imagen en vez de reservar banda propia,
+así que `alto_rotulo`, `alto_ocupado` y los campos `rot_*` no cambian y
+`rot_y0` sigue siendo `y1`. Reservarle banda habría encogido el lado de celda
+de 138 a 130 **solo** en los módulos de tres y cuatro modelos, donde manda el
+término del alto, y no en los de seis y ocho: un encogimiento desigual altera
+la comparación entre módulos, que es para lo que existe el enjambre.
+
+Se anota aquí a posteriori: la decisión se tomó y se implementó en `66139e3`
+pero nunca se registró.
+
+#### D84 — la clave de repintado pasa a SÉXTUPLE
+
+El sexto campo es `estado`, y es el que pinta la mitad izquierda de la barra.
+Los campos (4) y (5) —si llegó el paquete y si el mapa es nulo— ya cubrían la
+mitad derecha, pero **ninguno de los cinco cubría el estado del modelo**:
+converger no mueve la época efectiva, ni la imagen del carrete, ni el token.
+Sin este campo, un modelo que converge no repintaría su barra hasta que
+cambiara otra cosa, y en reposo podría no cambiar nunca.
+
+El estado lo escribe el hilo de entrenamiento y lo lee el bucle de dibujo. No
+es un acceso nuevo: `app.py` ya lo leía desde el hilo principal en
+`_imprimir_cabecera` y en `_motivo_terminacion`.
+
+**Coste lateral, y no es menor**: los dos arneses que ejercitan
+`ui.sincronizar_celdas` mueren con `KeyError` si su modelo falso no trae el
+campo. Un campo nuevo en la clave obliga a revisar todos los dobles.
+
+Implementada en `1360ad0`, junto con el dibujo de la barra.
+
+#### D85 — el vocabulario de estado tiene sus colores en exclusiva
+
+Cinco constantes significan algo —verde convergido, ámbar agotó las épocas,
+rojo divergente, magenta el mapa falló, gris nada que reportar— y **ninguna
+paleta de módulo puede repetir un color del vocabulario**. Los colores de §11
+son de identidad y no significan nada más que "este es el modelo del kernel
+5×5"; el mismo hexadecimal en los dos papeles enseña algo falso, porque un
+alumno que aprendió "verde igual convergido" lo ve en el borde de un modelo que
+no ha convergido. Y los dos papeles llegan a tocarse: la barra tapa el tramo
+inferior del borde de la celda.
+
+Había **dos coincidencias exactas**, las dos del verde `#1D9E75`. Cedieron las
+paletas y no el vocabulario, porque un color de identidad es arbitrario y uno
+de estado no: Pooling "None (stride=2)" pasó a violeta `#7B5EA7` y Variantes
+"V3 (Aug)" a orquídea `#A05195`.
+
+Forma parte de la decisión **el criterio de cuándo dos colores son el mismo**:
+se comparan las tres componentes de color y **no la opacidad**, porque la
+opacidad no cambia lo que el alumno ve. Es la dirección estricta — falla en
+todos los casos en que fallaría comparar cuatro, y además en los que solo
+difieren en opacidad.
+
+La regla es de **coincidencia exacta**, que es lo único comprobable por
+máquina, y la comprueba `experimentos/verificar_43c_paleta.py`. La **cercanía
+perceptual no queda garantizada** y se juzga en pantalla: las dos parejas más
+estrechas del reparto están anotadas en `config.py` con su diferencia de color,
+y son cifras que caducan si alguno de esos colores cambia, sin que nada avise.
+
+Implementada en `79c4ada`.
+
+#### D86 — SE DESCARTA la marca de la época cero (responde a RP04)
+
+**D67** decidió marcar la época cero con una tabla de color distinta. Se
+descarta, y con ello **RP04 queda respondida por esta decisión y no por D67**.
+
+**Motivo**: D67 se diseñó cuando no había rótulo bajo la celda. El rótulo
+muestra la probabilidad de la clase predicha, y en la época cero sale **pegada
+al azar** —11 % y 12 % sobre diez clases, visto en pantalla—. Eso delata la
+situación por una vía que el alumno puede **razonar**, en vez de por una
+convención de color que hay que aprenderse.
+
+**Lo que el rótulo NO cubre, y se acepta**: la probabilidad delata que el
+modelo no clasifica, pero **no dice nada sobre el mapa de activación**. El mapa
+de la época cero sigue saliendo con estructura aparente, porque la
+normalización min-max estira a [0,1] también un mapa de amplitud bruta cien
+veces menor. Ese resto se explica en clase. Queda anotado para que la decisión
+se pueda revisar con conocimiento de lo que deja fuera.
+
+#### D87 — SE DESCARTA el aviso emergente de normalización
+
+Una celda del enjambre es una **primitiva de dibujo**, no un control: no admite
+emergente propio ni manejador de ratón individual. Habría que resolver el
+sobrevuelo con un manejador sobre la lista de dibujo entera y `celda_en_punto`,
+como se hizo con el clic. Cuesta más de lo que informa.
 
 ---
 
@@ -3550,6 +3646,12 @@ entrenada**, porque la normalización min-max estira a [0,1] también un mapa
 casi plano. El rótulo, el umbral o el aviso de "aún no ha aprendido" tienen que
 colgar de la amplitud bruta.
 
+✅ **RESPONDIDA por D86**, no por D67. El rótulo de §4.3.c muestra la
+probabilidad de la clase predicha, que en la época cero sale pegada al azar, y
+eso delata la situación por una vía que el alumno puede razonar. Queda fuera lo
+que el rótulo no cubre —el mapa sigue saliendo con estructura aparente—, y ese
+resto se acepta y se explica en clase. Ver D86.
+
 **RP05 — EL ANDAMIO DE §4.3.a DESINCRONIZA EL ENJAMBRE.** `_andamio_celda_43a`
 entrena **una época del modelo `id=0`** ANTES de que el usuario pulse
 "Entrenar enjambre". Como `paso_modelo` **anexa al historial y guarda
@@ -3704,6 +3806,25 @@ cubierta y caer por el camino declarado— no lo cubre.
 única** que lo hace. Si alguien la ve redundante con su hermana y la quita, ese
 campo vuelve a ser inverificable y el mutante vuelve a pasar. Queda anotado
 también en la cabecera de `experimentos/verificar_43c_cableado.py`.
+
+### A9 — el mensaje de un commit se verifica ANTES de publicar, con un diff mecánico
+
+Se escribe el mensaje a un archivo, se confirma con `git commit -F`, y **antes
+del push** se compara el cuerpo del commit contra ese archivo:
+
+```
+diff <(cat /tmp/mensaje.txt; echo) <(git log -1 --pretty=%B)
+```
+
+La comparación va contra `cat archivo; echo` porque el cuerpo que devuelve git
+lleva un **salto de línea final** que el archivo no tiene; sin el `echo`, el
+diff sale sucio por esa única diferencia y se aprende a ignorarlo.
+
+**De dónde sale**: un commit se publicó con el mensaje en inglés, contra la
+convención del proyecto. La verificación de entonces miró los trailers y el
+recuento de archivos, pero **no el texto**, y el fallo pasó. Corregirlo obligó a
+reescribir un commit ya publicado y a un `push --force-with-lease`, que es lo
+que esta regla existe para no volver a necesitar.
 
 ---
 

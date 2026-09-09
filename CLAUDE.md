@@ -180,24 +180,21 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**§4.3.c está en curso.** Ya se pintan las celdas del enjambre con su mapa de
-activación, su borde de color y el rótulo de dos líneas debajo. El último
-commit publicado es `79c4ada`, que fijó los cinco colores del vocabulario de
-estado y la regla de exclusividad frente a las paletas de módulo (D85).
+**§4.3.c está CERRADA.** Cada celda del enjambre pinta su mapa de activación,
+su borde de color, el rótulo de dos líneas debajo y la barra de estado
+superpuesta al pie de la imagen. El último commit publicado es `1360ad0`, que
+dibujó la barra.
 
-**Lo siguiente es dibujar la barra de estado**, y no hay ninguna decisión de
-diseño abierta: las tres que había se cerraron. La barra mide 6 píxeles, se
-pinta superpuesta al pie de la imagen de cada celda, va partida en dos mitades
-con un hueco de 2 píxeles, y sus rectángulos ya están calculados como campos de
-`CeldaRejilla`. La mitad izquierda dice el estado del modelo y la derecha el de
-la celda. Falta: las dos funciones de color en `visual.py`, el sexto campo en
-la clave de repintado (D84, aún sin escribir), y el dibujo en el bloque de
-refresco por celda de `ui.sincronizar_celdas`.
+Lo que estaba previsto y **no se construyó** quedó descartado, no pendiente: la
+marca de la época cero (D86, que sustituye a D67 como respuesta al riesgo
+pedagógico RP04, porque el rótulo ya delata la situación con la probabilidad) y
+el aviso emergente de normalización (D87, porque una celda es una primitiva de
+dibujo y no admite emergente propio).
 
-**Un detalle que muerde en cuanto se toque la clave**: el doble `modelo_falso`
-de `experimentos/verificar_43c_cableado.py` no incluye el campo del estado del
-modelo, así que sus nueve verificaciones morirán con `KeyError` en cuanto la
-clave lo lea. Va en el mismo paso o el arnés se cae entero y parece otra cosa.
+**Lo siguiente es §4.4**, la galería del modelo seleccionado, en el nivel
+inferior de Panel 1.
 
-Después de la barra queda la marca de la época cero (D67) y el aviso de
-normalización, y con eso §4.3.c cierra.
+**Un resto que conviene no perder**: de los cinco colores del vocabulario de
+estado solo se ha visto el **ámbar** en pantalla, porque en la corrida de
+verificación los tres modelos agotaron las épocas sin converger. El verde, el
+rojo y el magenta existen en el código y nunca se han observado.
