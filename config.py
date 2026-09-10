@@ -588,29 +588,55 @@ MODULOS_DISPONIBLES = ("kernel", "filtros", "profundidad", "pooling",
 ETIQUETAS_MODULO    = ("Kernel", "Filtros", "Profundidad", "Pooling",
                        "Variantes")
 
-# Color de fondo de un botón de módulo que NO es el activo. Es el mismo valor
-# que el FrameBg del tema, y eso es deliberado: un módulo inactivo tiene que
-# leerse como fondo, no como un control que espera un clic. El activo se queda
-# con el azul de botón del tema global, sin tema propio.
+# El azul de botón del tema. Estaba incrustado en ui.construir_tema_global y
+# sube aquí porque ahora lo usan DOS sitios: ese tema y el botón del módulo
+# activo, que necesita recuperar el aspecto normal por encima del tema de
+# estado deshabilitado (D99). Duplicar el literal haría que retocar el tema
+# dejara el módulo activo de otro color sin que nadie lo notase.
 #
-# No entra en la regla de exclusividad de D85: no es vocabulario de estado ni
-# identidad de módulo, es cromo de la interfaz.
-COLOR_MODULO_INACTIVO = (220, 226, 232, 255)
+# ⚠️ NO ES COLOR_KERNEL_3X3 aunque compartan el tono. Aquel es IDENTIDAD del
+# modelo de kernel 3×3 en el enjambre; éste es cromo de la interfaz. Que hoy
+# coincidan es herencia del tema de la suite, no una relación que haya que
+# conservar: si uno cambia, el otro no tiene por qué seguirlo.
+COLOR_BOTON = (55, 138, 221, 200)
+
+# ── §9.3 Aspecto de un control deshabilitado (D98) ──────────────────────────
+# Fondo de marco y de botón de cualquier control que esté deshabilitado. El
+# texto de esos controles usa COLOR_ATENUADO, que ya existía en el tema y hasta
+# ahora no estaba atado a nada.
+#
+# Gris muy claro y plano, a medio camino entre el fondo del panel y el fondo de
+# marco normal: un control apagado tiene que leerse como parte del fondo, no
+# como un control esperando un clic.
+COLOR_DESHABILITADO_FONDO = (228, 232, 236, 255)
 
 # ── §3.1 Barra global — reparto entrenamiento / prueba ──────────────────────
-# El rango y el paso salen de la tabla de §3.1 de la especificación.
+# ⚠️ LAS CUATRO ESTÁN SIN USO, Y SE QUEDAN A PROPÓSITO. El rango y el paso salen
+# de la tabla de §3.1 de la especificación, y el deslizador que los consumía se
+# retiró en D100. NO están descartadas: lo que sigue abierto es qué significa
+# mover ese reparto —rehacer la división de los conjuntos, o mover el recorte
+# de N_TRAIN_DEFECTO—, y esa decisión no se tomó. Borrarlas obligaría a volver
+# a buscar en la especificación de dónde salían 70, 90 y 5.
 #
-# ⚠️ EL VALOR POR DEFECTO ES PROVISIONAL Y NO CORRESPONDE A NADA QUE HOY EXISTA.
-# Hoy el reparto NO es un parámetro del programa: lo fija torchvision con sus
-# conjuntos train y test ya separados, y N_TRAIN_DEFECTO recorta el train por
-# encima de eso. No hay ningún valor real que este deslizador esté mostrando,
-# así que 80 es el centro del rango y nada más. Cuando el control se conecte,
-# el primer trabajo es decidir qué significa mover esto — rehacer el reparto o
-# recortar— y no cablearlo a lo que haya.
+# POR QUÉ SE RETIRÓ EL DESLIZADOR, y esto es lo que impide que alguien lo
+# restaure: el reparto que mostraba NO EXISTE en el programa. N_TRAIN_DEFECTO
+# recorta el entrenamiento a 10000 y N_TEST_DEFECTO es None porque el conjunto
+# de prueba NO SE RECORTA NUNCA —decisión firme, escrita unas líneas más
+# abajo—. Con eso, el reparto REAL, medido sobre los conjuntos que torchvision
+# descarga:
 #
-# ⚠️ EL PASO DE 5 NO SE APLICA TODAVÍA. add_slider_int no tiene parámetro de
-# paso: se consigue redondeando en el callback, y este control no tiene
-# callback porque está inerte. Queda como deuda del día que se conecte.
+#     Fashion-MNIST  10000 / 10000  → 50.0 %
+#     MNIST          10000 / 10000  → 50.0 %
+#     EMNIST-Letters 10000 / 20800  → 32.5 %
+#     SVHN           10000 / 26032  → 27.8 %
+#
+# NINGUNO DE LOS CUATRO CABE ENTRE 70 Y 90. No es que 80 fuera un mal valor por
+# defecto: es que la verdad no era representable en ese control. Un armazón
+# puede estar apagado; no puede afirmar algo falso.
+#
+# ⚠️ EL PASO DE 5 NUNCA LLEGÓ A APLICARSE. add_slider_int no tiene parámetro de
+# paso: se consigue redondeando en el callback, y aquel control no tenía
+# callback porque estaba inerte. Queda como deuda del día que se decida.
 SPLIT_TRAIN_MIN     = 70
 SPLIT_TRAIN_MAX     = 90
 SPLIT_TRAIN_PASO    = 5
@@ -624,11 +650,20 @@ SPLIT_TRAIN_DEFECTO = 80
 OPTIMIZADOR_NOMBRE = "Adam"
 
 # ⚠️ LA FLECHA DE LA NOTACIÓN DE §3.1 NO ES LA DE LA ESPECIFICACIÓN, y es
-# deliberado. La spec escribe Conv(8)→Pool→… con la flecha U+2192, que NO está
-# en Latin-1 y que la fuente incrustada de Dear PyGui no cubre: saldría como
-# '?' en pantalla, que es exactamente I17 —la raya larga U+2014— otra vez. En
-# todo el proyecto esa flecha aparece solo en comentarios y en salida de
-# consola, nunca en una cadena que llegue a dpg. Se sustituye por '->' en ASCII.
+# deliberado. La spec escribe Conv(8)→Pool→… con la flecha U+2192, y la fuente
+# incrustada de Dear PyGui no la cubre: saldría como '?' en pantalla, que es
+# exactamente I17 —la raya larga U+2014— otra vez. Se sustituye por '->' en
+# ASCII. En todo el proyecto esa flecha aparece solo en comentarios y en salida
+# de consola, nunca en una cadena que llegue a dpg.
+#
+# ⚠️ EL MOTIVO NO ES "no está en Latin-1", y este comentario lo dijo mal hasta
+# que se corrigió. Lo que la fuente no cubre es la PUNTUACIÓN GENERAL y los
+# bloques de símbolos —la raya larga y la flecha caen ahí—, mientras que los
+# ACENTOS y la equis multiplicativa SÍ se dibujan, y eso está confirmado en
+# pantalla desde §4.3.c. La distinción importa porque el motivo equivocado
+# lleva a la regla equivocada: no es "cualquier carácter de Latin-1 es seguro",
+# es "cualquier carácter que no se haya visto en pantalla hay que comprobarlo".
+# El punto medio U+00B7 está confirmado y es el separador que usa el proyecto.
 FLECHA_NOTACION = "->"
 
 # ── Dispositivo de cómputo ───────────────────────────────────────────────────

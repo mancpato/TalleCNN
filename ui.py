@@ -80,6 +80,69 @@ _ultimo_show_reiniciar = None
 _ancho_izq_pintado = None
 
 
+# Último texto escrito en el reparto (D44). None = todavía ninguno.
+_ultimo_reparto = None
+
+
+def _sincronizar_reparto():
+    """Escribe en la barra global los tamaños REALES de los dos conjuntos
+    cargados y el porcentaje que sale de ellos: "10000 train · 10000 test
+    (50 %)".
+
+    D100 — SUSTITUYE AL DESLIZADOR DE REPARTO DE §3.1, y el motivo no es que
+    aquel estuviera apagado sino que AFIRMABA ALGO FALSO. Su rango iba de 70 a
+    90, y el reparto real del programa —N_TRAIN_DEFECTO recorta el
+    entrenamiento a 10000, N_TEST_DEFECTO es None porque el conjunto de prueba
+    no se recorta nunca— es 50.0 % en Fashion-MNIST y MNIST, 32.5 % en
+    EMNIST-Letters y 27.8 % en SVHN. Medido sobre los conjuntos que torchvision
+    descarga, no estimado. NINGUNO DE LOS CUATRO CABE EN ESE RANGO: no era un
+    mal valor por defecto, era que la verdad no se podía representar allí. Un
+    armazón puede estar apagado; no puede mentir.
+
+    **Alternativa rechazada**: ensanchar el rango del deslizador hasta que los
+    cuatro valores cupieran. Seguiría sugiriendo que ese número se puede mover,
+    y hoy no se puede — y cuando se pueda, habrá que decidir antes qué
+    significa moverlo, que es una decisión abierta y no una de dibujo.
+
+    LOS NÚMEROS SALEN DE LOS CONJUNTOS CARGADOS, no de las constantes: si
+    mañana cambia el recorte, o el conjunto de datos, el texto cambia solo y
+    nadie tiene que acordarse de nada.
+
+    ⚠️ ES EL PRIMER CONSUMIDOR REAL DE LA DISCIPLINA DE D95 —repintar por
+    fotograma desde el estado, con caché de idempotencia (D44)— y por eso no se
+    puede pintar al construir: cuando `construir_barra_global` corre, los
+    conjuntos NO ESTÁN CARGADOS. `main.py` llama a `app.arrancar()` después de
+    `ui.construir_ventana_raiz()`, y es `arrancar()` quien llama a
+    `cargar_dataset()`. El texto nace vacío y aparece en el primer fotograma
+    posterior a la carga. La caché evita las 60 escrituras por segundo que
+    costaría reescribir lo mismo.
+
+    El separador es el punto medio U+00B7, que está CONFIRMADO en pantalla
+    desde §4.3.c. Sin separador de millares: no se ha comprobado ningún
+    carácter para eso y I17 dice qué pasa cuando se supone en vez de mirar.
+    """
+    global _ultimo_reparto
+
+    if not dpg.does_item_exist("txt_reparto"):
+        return
+
+    tr = orq.motor.loader_train
+    te = orq.motor.loader_test
+    if tr is None or te is None:
+        # Todavía no hay conjuntos. No es un error: es el hueco entre construir
+        # la interfaz y arrancar el motor.
+        texto = ""
+    else:
+        n_tr, n_te = len(tr.dataset), len(te.dataset)
+        total = n_tr + n_te
+        pct = (100.0 * n_tr / total) if total else 0.0
+        texto = f"{n_tr} train · {n_te} test ({pct:.0f} %)"
+
+    if texto != _ultimo_reparto:
+        dpg.set_value("txt_reparto", texto)
+        _ultimo_reparto = texto
+
+
 def _sincronizar_spacer_barra():
     """Recalcula el espaciador del logo cuando el ancho real de los controles
     de la barra deja de ser el que se usó para calcularlo.
@@ -155,6 +218,7 @@ def sincronizar_controles():
     # barra y por tanto no se puede calcular al construirla. Va aquí y no en
     # main.py porque main.py está fuera del alcance de esta tanda; su sitio
     # natural es una línea propia del bucle de dibujo.
+    _sincronizar_reparto()
     _sincronizar_spacer_barra()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
@@ -215,6 +279,43 @@ def recalcular_paneles(ancho: int, alto: int):
         _ajustar_spacer_barra(ancho, _ancho_logo_actual["valor"])
 
 
+# ── I27 — la configuración de Dear PyGui NO ES AUTORIDAD SOBRE SU CONDUCTA ──
+# Tres casos ya, y por eso deja de ser anécdota y pasa a ser un patrón que hay
+# que dar por supuesto al escribir contra esta biblioteca:
+#
+# (1) `enabled=False` NO BLOQUEA LA INTERACCIÓN. Apaga el callback —eso lo
+#     verificó el Patrón 1 de experimentos/05_controles.py en la Etapa 0— y
+#     aplica el tema deshabilitado, que es literalmente lo que promete su
+#     documentación instalada: "turns off functionality of widget and applies
+#     the disabled theme". Pero el deslizador SE ARRASTRA y vuelve solo, y el
+#     desplegable SE ABRE. Observado en pantalla, no deducido.
+# (2) `delete_item` NO LIBERA EL ALIAS en la misma pasada, y recrear con el
+#     mismo tag revienta con "Alias already exists" envuelto en un SystemError
+#     desde el binario. Es I26, resuelta en la galería y todavía viva en la
+#     rejilla del enjambre.
+# (3) UN `tab_bar` DICE ACEPTAR `enabled` Y LO RECHAZA. `get_item_configuration`
+#     devuelve la clave con valor True para un tab_bar y para un tab, pero
+#     `configure_item(tag, enabled=False)` lanza SystemError. La clave existe
+#     para leerla y no para escribirla. Es lo que llevó a D95.
+#
+# LO QUE LOS TRES TIENEN EN COMÚN: preguntarle a Dear PyGui por la
+# configuración de un item devuelve lo que se le pidió, no lo que hace. La
+# única autoridad sobre la conducta es la pantalla.
+#
+# ⚠️ Y UN HUECO DE COBERTURA QUE CONVIENE NO REPETIR. El Patrón 1 de la Etapa 0
+# verificó UNA cosa —que el callback no dispara— y de ahí se dio por supuesta
+# OTRA —que el control es inerte—. Son distintas: un control puede no llamar a
+# nadie y seguir moviéndose bajo el dedo, que es exactamente lo que pasaba. Una
+# verificación cubre lo que ejercita y ni un milímetro más.
+#
+# ESTADO: (1) NO TIENE ARREGLO desde este archivo. Dear PyGui no expone la
+# desactivación real de ImGui, así que lo que hay es mitigación: el tema de D98
+# atenúa el control e IGUALA los colores de paso del ratón a los de reposo,
+# para quitarle la señal de que reacciona. Un control que se arrastra y vuelve
+# parece roto; uno atenuado que se arrastra y vuelve parece apagado, y esa
+# segunda lectura es la que se busca.
+
+
 def construir_tema_global() -> int:
     """Tema claro de la suite. Devuelve el tag del tema para bind_theme."""
     with dpg.theme() as tema:
@@ -234,7 +335,7 @@ def construir_tema_global() -> int:
             dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive,
                                 (180, 194, 208, 255), category=dpg.mvThemeCat_Core)
             dpg.add_theme_color(dpg.mvThemeCol_Button,
-                                (55, 138, 221, 200), category=dpg.mvThemeCat_Core)
+                                config.COLOR_BOTON, category=dpg.mvThemeCat_Core)
             dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered,
                                 (55, 138, 221, 255), category=dpg.mvThemeCat_Core)
             dpg.add_theme_color(dpg.mvThemeCol_ButtonActive,
@@ -267,6 +368,50 @@ def construir_tema_global() -> int:
                                 (55, 138, 221, 255), category=dpg.mvThemeCat_Core)
             dpg.add_theme_color(dpg.mvThemeCol_Separator,
                                 config.COLOR_BORDE, category=dpg.mvThemeCat_Core)
+
+        # ── D98 — CÓMO SE VE UN CONTROL DESHABILITADO ───────────────────────
+        # `theme_component(..., enabled_state=False)` es el mecanismo que Dear
+        # PyGui ofrece para esto, y lo dice su propia documentación instalada:
+        # el parámetro `enabled` de cualquier widget "turns off functionality of
+        # widget and applies the disabled theme". Ese tema deshabilitado
+        # EXISTE, pero hasta ahora este proyecto no lo había definido, así que
+        # estaba vacío y un control apagado se dibujaba EXACTAMENTE IGUAL que
+        # uno vivo. El botón del dado de la barra global y el botón "Reiniciar"
+        # de Panel 3 eran indistinguibles en pantalla.
+        #
+        # **Alternativa rechazada**: atenuar a mano cada control, poniéndole un
+        # color al construirlo. Se rechaza porque el aspecto de "apagado"
+        # dejaría de ser una propiedad del ESTADO y pasaría a ser una propiedad
+        # de quién se acordó de pintarlo: el control número doce que alguien
+        # añada nacería con aspecto normal, y el fallo sería mudo. Con el tema,
+        # todo lo que se deshabilite se atenúa sin que nadie tenga que
+        # acordarse, hoy y cuando estos controles se conecten y empiecen a
+        # apagarse y encenderse según la tabla de §9.3.
+        #
+        # LOS COLORES DE PASO DEL RATÓN SE IGUALAN A LOS DE REPOSO, y no es
+        # adorno: es lo único que este tema puede hacer contra I27. Dear PyGui
+        # NO bloquea la interacción de un control deshabilitado —el deslizador
+        # se arrastraba y el desplegable se abría—, así que al menos se le quita
+        # la señal de "esto reacciona": un control que no se ilumina al pasar
+        # por encima invita mucho menos a pulsarlo.
+        with dpg.theme_component(dpg.mvAll, enabled_state=False):
+            for col in (dpg.mvThemeCol_Text, dpg.mvThemeCol_TextDisabled):
+                dpg.add_theme_color(col, config.COLOR_ATENUADO,
+                                    category=dpg.mvThemeCat_Core)
+            for col in (dpg.mvThemeCol_FrameBg, dpg.mvThemeCol_FrameBgHovered,
+                        dpg.mvThemeCol_FrameBgActive, dpg.mvThemeCol_Button,
+                        dpg.mvThemeCol_ButtonHovered,
+                        dpg.mvThemeCol_ButtonActive,
+                        dpg.mvThemeCol_Header, dpg.mvThemeCol_HeaderHovered,
+                        dpg.mvThemeCol_HeaderActive):
+                dpg.add_theme_color(col, config.COLOR_DESHABILITADO_FONDO,
+                                    category=dpg.mvThemeCat_Core)
+            dpg.add_theme_color(dpg.mvThemeCol_SliderGrab,
+                                config.COLOR_BORDE,
+                                category=dpg.mvThemeCat_Core)
+            dpg.add_theme_color(dpg.mvThemeCol_SliderGrabActive,
+                                config.COLOR_BORDE,
+                                category=dpg.mvThemeCat_Core)
     return tema
 
 
@@ -363,12 +508,10 @@ def _controles_barra_global():
                   default_value=estados.app.dataset,
                   width=150, enabled=False)
     dpg.add_spacer(width=12)
-    dpg.add_slider_int(tag="slider_split_train",
-                       label="% train",
-                       default_value=config.SPLIT_TRAIN_DEFECTO,
-                       min_value=config.SPLIT_TRAIN_MIN,
-                       max_value=config.SPLIT_TRAIN_MAX,
-                       width=110, enabled=False)
+    # D100 — EL REPARTO ES UN TEXTO CON LOS TAMAÑOS REALES, NO UN DESLIZADOR.
+    # Nace VACÍO y lo rellena `_sincronizar_reparto` en cuanto los conjuntos
+    # estén cargados; ver allí el porqué de las dos cosas.
+    dpg.add_text("", tag="txt_reparto", color=config.COLOR_TEXTO)
     dpg.add_spacer(width=12)
     dpg.add_text(f"semilla: {orq.motor.semilla}", tag="txt_semilla",
                  color=config.COLOR_TEXTO)
@@ -462,10 +605,37 @@ def construir_modulos():
     motor cuesta lo mismo y no deja de ser cierto cuando alguien cambie la
     constante por defecto.
     """
-    with dpg.theme() as tema_inactivo:
-        with dpg.theme_component(dpg.mvButton):
-            dpg.add_theme_color(dpg.mvThemeCol_Button,
-                                config.COLOR_MODULO_INACTIVO,
+    # D99 — EL MÓDULO ACTIVO SE DISTINGUE POR AUSENCIA DE ATENUACIÓN. Los cinco
+    # botones están deshabilitados, así que los cinco reciben el tema de estado
+    # deshabilitado de D98; el activo lleva encima un tema propio que le
+    # devuelve el aspecto NORMAL. Los otros cuatro no llevan nada: se quedan
+    # atenuados como cualquier otro control apagado del programa.
+    #
+    # ⚠️ POR QUÉ EL INTENTO ANTERIOR NO SE VEÍA, que es lo que enseña este
+    # bloque: el tema del botón inactivo se declaraba con
+    # `theme_component(dpg.mvButton)`, que por omisión lleva `enabled_state=True`
+    # y por tanto NO SE APLICA a un botón deshabilitado. Los cinco salían
+    # idénticos y el color declarado no llegaba a la pantalla — sin error, sin
+    # aviso, sin nada que mirar salvo la propia pantalla.
+    #
+    # ⚠️ ESTO MEZCLA DOS SIGNIFICADOS, y se acepta a sabiendas. Atenuado
+    # significa "esta pieza no está disponible ahora", y aquí significa además
+    # "este módulo no es el que está corriendo". Un alumno leerá el botón normal
+    # como "éste es el módulo activo", que es lo que se busca, y podría leerlo
+    # también como "éste sí se puede pulsar", que hoy es falso.
+    # **Alternativa rechazada**: un tercer tratamiento visual solo para separar
+    # las dos cosas. Añadiría vocabulario para distinguir algo que DEJA DE
+    # EXISTIR en cuanto los módulos se conecten — ese día los cinco estarán
+    # habilitados y la única lectura posible del resaltado será la buena.
+    with dpg.theme() as tema_modulo_activo:
+        with dpg.theme_component(dpg.mvButton, enabled_state=False):
+            # Los tres estados con el MISMO color: el botón no es pulsable
+            # todavía, así que no debe iluminarse al pasar por encima.
+            for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered,
+                        dpg.mvThemeCol_ButtonActive):
+                dpg.add_theme_color(col, config.COLOR_BOTON,
+                                    category=dpg.mvThemeCat_Core)
+            dpg.add_theme_color(dpg.mvThemeCol_Text, config.COLOR_TEXTO,
                                 category=dpg.mvThemeCat_Core)
 
     activo = orq.motor.modulo_activo
@@ -476,11 +646,8 @@ def construir_modulos():
             tag = f"btn_modulo_{clave}"
             dpg.add_button(tag=tag, label=etiqueta, width=110, height=22,
                            enabled=False)
-            # Solo el INACTIVO lleva tema propio. El activo se queda con el
-            # azul de botón del tema global, así que si alguien retoca el tema
-            # el resaltado lo sigue solo.
-            if clave != activo:
-                dpg.bind_item_theme(tag, tema_inactivo)
+            if clave == activo:
+                dpg.bind_item_theme(tag, tema_modulo_activo)
             dpg.add_spacer(width=4)
 
 
