@@ -26,6 +26,27 @@ RUTA_DATOS    = RAIZ_PROYECTO / "datos"
 
 # ── Layout ───────────────────────────────────────────────────────────────────
 BARRA_H = 60
+
+# Alto que la fila de módulos (§3.2) le quita a los cuatro paneles. Entra en
+# ui.calcular_geometria junto a BARRA_H, y por eso está aquí y no en el bloque
+# de §3.2: es layout, no contenido.
+#
+# ⚠️ SALE DE LOS PANELES, no de ninguna holgura. La ventana tiene el alto que
+# tiene y calcular_geometria reparte TODO lo que sobra tras descontar la barra,
+# así que cada píxel de esta constante es un píxel que la fila superior y la
+# inferior dejan de tener.
+#
+# ✅ 22 ES EL ALTO MEDIDO de la fila, no una estimación con holgura: es lo que
+# Dear PyGui concede a `grp_modulos`, y coincide con la altura que se le pide a
+# cada botón. La fila queda a ras entre la barra y los paneles, sin separación,
+# igual que la barra ya estaba a ras de los paneles antes de esta tanda — el
+# tema de la ventana raíz pone ItemSpacing a cero.
+#
+# El primer valor probado fue 30, y la medición lo delató: los paneles perdían
+# 30 px mientras la fila usaba 22, es decir 8 px que no eran de nadie. Un
+# número con holgura aquí no falla, solo encoge los paneles en silencio.
+ALTO_MODULOS = 22
+
 ANCHO_DEF, ALTO_DEF = 1280, 800
 ANCHO_MIN, ALTO_MIN = 1100, 720
 
@@ -547,6 +568,68 @@ NOMBRES_CLASE_POR_DATASET = {
 
 # ── Módulo del enjambre por defecto ─────────────────────────────────────────
 MODULO_DEFECTO = "kernel"
+
+# ── §3.2 Los cinco módulos, para la fila de pestañas ────────────────────────
+# DOS LISTAS PARALELAS, no un diccionario, y por la misma razón que
+# PALETA_KERNEL y ETIQUETAS_KERNEL van separadas: la clave es lo que el motor
+# entiende y la etiqueta es lo que el alumno lee, y son cosas distintas que
+# cambian por motivos distintos.
+#
+# ⚠️ LAS CLAVES TIENEN QUE SER LAS DE enjambre._DESPACHO, exactamente y en su
+# mismo orden. No se importan de allí porque _DESPACHO es privado y porque
+# ui.py no importa enjambre —la frontera es ui → app → estados—, así que esta
+# tabla es una COPIA y nada la comprueba hoy. El día que la fila de módulos
+# deje de ser inerte, quien la conecte pasará estas claves a
+# app.regenerar_enjambre y una clave mal escrita reventará allí con el
+# ValueError que generar_enjambre ya lanza. Mientras tanto, una discrepancia
+# sería MUDA: la pestaña se dibujaría igual.
+MODULOS_DISPONIBLES = ("kernel", "filtros", "profundidad", "pooling",
+                       "variantes")
+ETIQUETAS_MODULO    = ("Kernel", "Filtros", "Profundidad", "Pooling",
+                       "Variantes")
+
+# Color de fondo de un botón de módulo que NO es el activo. Es el mismo valor
+# que el FrameBg del tema, y eso es deliberado: un módulo inactivo tiene que
+# leerse como fondo, no como un control que espera un clic. El activo se queda
+# con el azul de botón del tema global, sin tema propio.
+#
+# No entra en la regla de exclusividad de D85: no es vocabulario de estado ni
+# identidad de módulo, es cromo de la interfaz.
+COLOR_MODULO_INACTIVO = (220, 226, 232, 255)
+
+# ── §3.1 Barra global — reparto entrenamiento / prueba ──────────────────────
+# El rango y el paso salen de la tabla de §3.1 de la especificación.
+#
+# ⚠️ EL VALOR POR DEFECTO ES PROVISIONAL Y NO CORRESPONDE A NADA QUE HOY EXISTA.
+# Hoy el reparto NO es un parámetro del programa: lo fija torchvision con sus
+# conjuntos train y test ya separados, y N_TRAIN_DEFECTO recorta el train por
+# encima de eso. No hay ningún valor real que este deslizador esté mostrando,
+# así que 80 es el centro del rango y nada más. Cuando el control se conecte,
+# el primer trabajo es decidir qué significa mover esto — rehacer el reparto o
+# recortar— y no cablearlo a lo que haya.
+#
+# ⚠️ EL PASO DE 5 NO SE APLICA TODAVÍA. add_slider_int no tiene parámetro de
+# paso: se consigue redondeando en el callback, y este control no tiene
+# callback porque está inerte. Queda como deuda del día que se conecte.
+SPLIT_TRAIN_MIN     = 70
+SPLIT_TRAIN_MAX     = 90
+SPLIT_TRAIN_PASO    = 5
+SPLIT_TRAIN_DEFECTO = 80
+
+# El nombre del optimizador, para la notación compacta de la barra global.
+# ⚠️ ES UNA COPIA: el optimizador de verdad lo instancia enjambre._crear_modelo
+# con optim.Adam y los hiperparámetros fijos LR, BETAS, EPS y WEIGHT_DECAY de
+# ese archivo. Si allí cambia, aquí hay que cambiarlo a mano — nada lo
+# comprueba, y la barra seguiría anunciando el optimizador anterior.
+OPTIMIZADOR_NOMBRE = "Adam"
+
+# ⚠️ LA FLECHA DE LA NOTACIÓN DE §3.1 NO ES LA DE LA ESPECIFICACIÓN, y es
+# deliberado. La spec escribe Conv(8)→Pool→… con la flecha U+2192, que NO está
+# en Latin-1 y que la fuente incrustada de Dear PyGui no cubre: saldría como
+# '?' en pantalla, que es exactamente I17 —la raya larga U+2014— otra vez. En
+# todo el proyecto esa flecha aparece solo en comentarios y en salida de
+# consola, nunca en una cadena que llegue a dpg. Se sustituye por '->' en ASCII.
+FLECHA_NOTACION = "->"
 
 # ── Dispositivo de cómputo ───────────────────────────────────────────────────
 DISPOSITIVOS_DISPONIBLES = ["CPU", "CUDA (auto)"]

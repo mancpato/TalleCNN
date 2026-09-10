@@ -16,8 +16,19 @@ import app as orq
 
 def calcular_geometria(ancho: int, alto: int) -> dict:
     """Calcula las dimensiones de los cuatro paneles para un tamaño de
-    viewport dado. Pura — no toca dpg."""
-    alto_disp = alto - config.BARRA_H - 2
+    viewport dado. Pura — no toca dpg.
+
+    Se descuentan DOS bandas fijas del alto de la ventana, no una: la barra
+    global (§3.1) y la fila de módulos (§3.2). Lo que quede se reparte entre la
+    fila superior y la inferior con PROP_VERTICAL.
+
+    ⚠️ LA FILA DE MÓDULOS SALE DE LOS PANELES. No había holgura que gastar: esta
+    función reparte TODO lo que sobra, así que los 30 px de
+    config.ALTO_MODULOS son 30 px que los cuatro paneles dejan de tener. Se
+    midió lo que cuesta antes de dejarlo así, y lo que había que proteger era la
+    galería de §4.4, cuyo lado de miniatura se recalcula contra el alto del
+    panel."""
+    alto_disp = alto - config.BARRA_H - config.ALTO_MODULOS - 2
     ancho_izq = int(ancho * config.PROP_HORIZONTAL)
     ancho_der = ancho - ancho_izq
     alto_sup  = int(alto_disp * config.PROP_VERTICAL)
@@ -64,6 +75,46 @@ def cb_epocas_max_soltar(sender, app_data):
 _ultima_etiqueta_btn = None
 _ultimo_show_reiniciar = None
 
+# Ancho de `grp_barra_izquierda` con el que se calculó por última vez el
+# espaciador que empuja el logo a la derecha. None = todavía ninguno.
+_ancho_izq_pintado = None
+
+
+def _sincronizar_spacer_barra():
+    """Recalcula el espaciador del logo cuando el ancho real de los controles
+    de la barra deja de ser el que se usó para calcularlo.
+
+    ⚠️ POR QUÉ HACE FALTA, Y ES I25 OTRA VEZ. `_ajustar_spacer_barra` mide
+    `grp_barra_izquierda` con `get_item_rect_size`, y `construir_barra_global`
+    la llama en el mismo momento en que acaba de crear ese grupo — cuando Dear
+    PyGui todavía **no le ha concedido tamaño y devuelve 0**. El espaciador
+    salía, por tanto, calculado contra un ancho de cero.
+
+    Hasta esta tanda eso no se notaba porque el grupo **estaba vacío de
+    verdad**: contenía un solo texto sin contenido. Con los cuatro controles de
+    §3.1 dentro mide 821 px, y el espaciador se quedaba 821 px de más: **el
+    logo salía empujado fuera de la ventana** y no volvía hasta que el usuario
+    redimensionase, porque `recalcular_paneles` es el único otro sitio que lo
+    recalcula. Medido, no supuesto.
+
+    Se COMPARA el ancho en vez de esperar un fotograma fijo, que es el mismo
+    recurso que el bloque (2-ter) de `_sincronizar_rejilla` y por la misma
+    razón: comparar funciona con cualquier desfase.
+
+    No oscila: ajustar el espaciador cambia dónde queda el logo, no el ancho
+    del grupo que se mide, así que la comparación converge en una pasada.
+    """
+    global _ancho_izq_pintado
+
+    if not dpg.does_item_exist("grp_barra_izquierda"):
+        return
+    ancho_izq = int(dpg.get_item_rect_size("grp_barra_izquierda")[0])
+    if ancho_izq <= 0 or ancho_izq == _ancho_izq_pintado:
+        return
+    _ajustar_spacer_barra(dpg.get_viewport_client_width(),
+                          _ancho_logo_actual["valor"])
+    _ancho_izq_pintado = ancho_izq
+
 
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
@@ -74,8 +125,37 @@ def sincronizar_controles():
     La llama main.py una vez por frame, después de app.procesar_eventos(), así
     que una transición nacida de un evento del hilo se ve en el mismo frame.
     Idempotente: no llama a dpg si nada cambió. Conserva las guardas
-    does_item_exist porque puede correr antes de que los tags existan."""
+    does_item_exist porque puede correr antes de que los tags existan.
+
+    ⚠️ D95 — ESTA ES LA DISCIPLINA DE SINCRONIZACIÓN DEL PROYECTO, y desde el
+    armazón de controles no hay empate: **repintar por fotograma desde el
+    estado, con caché de idempotencia** (D44). Todo control que se conecte se
+    escribe así.
+
+    **Alternativa rechazada: el callback que se autocorrige**, que es como
+    funciona hoy `slider_epocas_max` con `cb_epocas_max_soltar`. Se rechaza por
+    dos motivos y el primero es dirimente: **un control inerte no tiene
+    callback donde agarrarse**. Los cuatro controles de la barra global y los
+    cinco botones de módulo nacen sin `callback=`, así que si la sincronización
+    viviera en el callback, no habría ninguna. El segundo es que el estado es
+    la única fuente de verdad —D31 y D44 lo fijaron para la máquina de
+    estados— y un control que se corrige a sí mismo tiene una segunda.
+
+    `slider_epocas_max` **queda como la excepción documentada**, no como la
+    mitad de un empate: funciona, y reescribirlo no entraba en esta tanda.
+    Esto cierra la nota diferida de §4.3 que decía que quien añadiera el cuarto
+    widget de Panel 3 no tendría una regla que seguir. Ya la tiene, y es ésta.
+
+    Los nueve controles del armazón NO aparecen aquí todavía, y es correcto:
+    están deshabilitados y sus valores no cambian, así que no hay nada que
+    repintar. Entran en esta función en cuanto alguno se conecte."""
     global _ultima_etiqueta_btn, _ultimo_show_reiniciar
+
+    # El espaciador del logo, que depende del ancho REAL de los controles de la
+    # barra y por tanto no se puede calcular al construirla. Va aquí y no en
+    # main.py porque main.py está fuera del alcance de esta tanda; su sitio
+    # natural es una línea propia del bucle de dibujo.
+    _sincronizar_spacer_barra()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -219,24 +299,189 @@ def construir_logo(tex_logo: int, ancho_logo: int, alto_logo: int):
     dpg.add_image(tex_logo, width=ancho_logo, height=alto_logo)
 
 
+def notacion_arquitectura(dataset: str) -> str:
+    """Notación compacta de la arquitectura Base del dataset más el
+    optimizador, tal como la pide §3.1: Conv(8)->Pool->Conv(16)->Pool->FC(64)
+    ->10 · Adam.
+
+    Se COMPONE aquí y no hay constante con el texto ya hecho, porque el texto
+    depende del dataset —la spec dice "Varía al cambiar dataset"— y una
+    constante por dataset sería cuatro copias de la misma aritmética que
+    config.ARQUITECTURA_BASE_POR_DATASET ya contiene. Vive en ui.py y no en
+    config.py porque config.py no lleva lógica.
+
+    ⚠️ DESCRIBE LA ARQUITECTURA BASE, NO EL ENJAMBRE QUE SE ESTÁ VIENDO. Los
+    cinco módulos varían justo esto —el kernel, el número de filtros, la
+    profundidad, el pooling—, así que en el módulo Filtros ninguno de los
+    cuatro modelos en pantalla tiene los filtros que esta línea anuncia. Es lo
+    que §3.1 pide: la barra global describe el punto de partida común, y de las
+    variaciones habla el rótulo de cada celda. Quien lo conecte no debe
+    "arreglarlo" haciéndolo seguir al modelo seleccionado.
+
+    El pooling se da por hecho tras cada bloque porque es lo que hace la Base
+    de los cuatro datasets: pool_despues=(True, True) en enjambre.py para todos
+    los módulos salvo el de Pooling, que es precisamente el que lo varía.
+    """
+    base = config.ARQUITECTURA_BASE_POR_DATASET[dataset]
+    f = config.FLECHA_NOTACION
+    partes = [f"Conv({n}){f}Pool" for n in base["filtros_base"]]
+    partes.append(f"FC({base['fc_oculta']})")
+    partes.append(str(base["n_clases"]))
+    return f.join(partes) + f" · {config.OPTIMIZADOR_NOMBRE}"
+
+
+def _controles_barra_global():
+    """Los cuatro controles de §3.1, TODOS INERTES: se dibujan y se
+    deshabilitan. Van dentro de `grp_barra_izquierda`, que es el grupo que
+    `_ajustar_spacer_barra` mide para empujar el logo a la derecha — así que
+    ensanchar esto no descoloca el logo, solo le deja menos sitio.
+
+    D94 — UN CONTROL QUE TODAVÍA NO FUNCIONA SE DIBUJA DESHABILITADO. Atenuado
+    y sin `callback=`, con el Patrón 1 verificado en la Etapa 0
+    (`experimentos/05_controles.py`), cuya propiedad medida es que un control
+    deshabilitado NO dispara su callback. **Alternativa rechazada**: dibujarlo
+    con aspecto normal y sin conectar. Un control que se ve vivo invita a
+    pulsarlo y **miente sobre lo que hace**; uno atenuado dice la verdad, que es
+    "esto existirá y todavía no". El coste de la alternativa no es estético: un
+    alumno que pulsa y no ve reacción concluye que el programa se ha colgado.
+
+    D96 — LOS VALORES SON LOS REALES, NO VALORES DE DIBUJO. El desplegable marca
+    `estados.app.dataset`, que es el conjunto de datos que de verdad está
+    cargado, y la semilla sale de `orq.motor.semilla`. **Alternativa
+    rechazada**: marcar siempre el primero de la lista y escribir un número de
+    ejemplo, que es más simple y **miente desde el arranque** — hoy coincidirían
+    por casualidad, porque los dos por defecto son los primeros, y dejaría de
+    coincidir en cuanto alguien cambie una constante.
+
+    La semilla se LEE del motor por la frontera ui → app, que es la permitida.
+    Es un texto y no un campo editable, y lo seguirá siendo cuando se conecte:
+    §3.1 dice "Entero visible, no editable", y quien la cambia es el botón del
+    dado.
+    """
+    dpg.add_combo(config.DATASETS_DISPONIBLES,
+                  tag="combo_dataset",
+                  default_value=estados.app.dataset,
+                  width=150, enabled=False)
+    dpg.add_spacer(width=12)
+    dpg.add_slider_int(tag="slider_split_train",
+                       label="% train",
+                       default_value=config.SPLIT_TRAIN_DEFECTO,
+                       min_value=config.SPLIT_TRAIN_MIN,
+                       max_value=config.SPLIT_TRAIN_MAX,
+                       width=110, enabled=False)
+    dpg.add_spacer(width=12)
+    dpg.add_text(f"semilla: {orq.motor.semilla}", tag="txt_semilla",
+                 color=config.COLOR_TEXTO)
+    dpg.add_spacer(width=6)
+    # El dado de §3.1. Sin `callback=`: no hay nada que llamar todavía, y
+    # dejarlo sin conectar es más honesto que apuntarlo a una función vacía.
+    dpg.add_button(tag="btn_semilla", label="Dado", width=52, height=22,
+                   enabled=False)
+    dpg.add_spacer(width=12)
+    dpg.add_text(notacion_arquitectura(estados.app.dataset),
+                 tag="txt_arquitectura", color=config.COLOR_ATENUADO)
+
+
 def construir_barra_global(ancho_viewport: int, tex_logo: int,
                             ancho_logo: int, alto_logo: int):
-    """Construye la barra global con texto/controles a la izquierda y
-    el logo al extremo derecho. El spacer se recalcula en cada resize
-    via recalcular_paneles(), igual que los paneles."""
+    """Construye la barra global de §3.1: los cuatro controles a la izquierda
+    y el logo al extremo derecho. El spacer se recalcula en cada resize
+    via recalcular_paneles(), igual que los paneles.
+
+    D97 — SE CONSTRUYE UNA VEZ Y VIVE TODA LA SESIÓN. Ni esta barra ni la fila
+    de módulos se destruyen ni se reconstruyen nunca. **Alternativa
+    rechazada**: rehacerlas al cambiar de módulo, que es lo que haría falta si
+    su contenido dependiera del módulo activo — y no depende, justamente porque
+    §3.1 dice "persiste independientemente del módulo activo".
+
+    **El motivo no es de gusto, es un fallo MUDO que está registrado como nota
+    diferida de §4.3**: un widget reconstruido nace con su valor por defecto
+    mientras la caché de idempotencia de `sincronizar_controles` sigue creyendo
+    haber pintado el valor anterior, así que el sincronizador **se salta la
+    escritura** y la interfaz queda desfasada sin error, sin excepción y sin
+    nada que mirar. Construyendo una sola vez, ese fallo **no puede ocurrir
+    aquí**. Los controles específicos por módulo (§9.2) SÍ cambian de forma al
+    cambiar de módulo, y esa tanda tendrá que enfrentarlo de verdad.
+    """
     with dpg.child_window(tag=config.TAG_BARRA, width=ancho_viewport,
                           height=config.BARRA_H, border=True,
                           no_scrollbar=True):
         with dpg.group(horizontal=True):
             dpg.add_spacer(width=16)
-            with dpg.group(horizontal=True, tag="grp_barra_izquierda"):
-                dpg.add_text("", tag="txt_barra_info",
-                             color=(100, 100, 140, 255))
+            # Grupo vertical con espaciador de centrado, el mismo recurso que
+            # ya usaba el logo: sin él los controles se pegan al borde superior
+            # de una barra de 60 px y quedan descolgados del logo, que sí está
+            # centrado.
+            with dpg.group():
+                dpg.add_spacer(height=(config.BARRA_H - 22) // 2)
+                with dpg.group(horizontal=True, tag="grp_barra_izquierda"):
+                    dpg.add_text("", tag="txt_barra_info",
+                                 color=(100, 100, 140, 255))
+                    _controles_barra_global()
             dpg.add_spacer(width=1, tag="spacer_barra_derecha")
             with dpg.group():
                 dpg.add_spacer(height=(config.BARRA_H - alto_logo) // 2)
                 construir_logo(tex_logo, ancho_logo, alto_logo)
         _ajustar_spacer_barra(ancho_viewport, ancho_logo)
+
+
+def construir_modulos():
+    """La fila de módulos de §3.2: cinco controles, uno por módulo, con el del
+    módulo activo resaltado. Va entre la barra global y los cuatro paneles.
+
+    D95 — SON BOTONES DESHABILITADOS Y NO UN `tab_bar`, y es una limitación
+    MEDIDA de Dear PyGui 2.3.1, no una preferencia. Ni `add_tab_bar` ni
+    `add_tab` ni `add_tab_button` aceptan `enabled` en su firma;
+    `get_item_configuration` **sí devuelve la clave `enabled` con valor True**
+    para un tab_bar y para un tab, así que parece que se puede, pero
+    `configure_item(tag, enabled=False)` sobre cualquiera de los dos **se
+    rechaza con un SystemError desde el binario** — la clave existe para leerla
+    y no para escribirla. La misma forma de fallo que I26.
+
+    La consecuencia es que un `tab_bar` no puede cumplir a la vez las dos cosas
+    que este armazón necesita: **verse deshabilitado** (D94) y **no hacer nada
+    al pulsarlo**. Sin `callback` sigue cambiando de pestaña, y no hay forma de
+    atenuarlo. Un botón deshabilitado cumple las dos por construcción.
+
+    **Alternativas rechazadas, las dos por lo mismo**: un `tab_bar` sin
+    callback deja la marca donde el usuario la ponga mientras el módulo real
+    sigue siendo otro —la interfaz mintiendo en pantalla, que es justo lo que
+    D96 prohíbe—; y un `tab_bar` corregido cada fotograma desde el estado sería
+    inerte de hecho, pero enseñaría un parpadeo al hacer clic y seguiría sin
+    poder atenuarse.
+
+    **Precio, y conviene tenerlo escrito**: esto NO es un `tab_bar`, así que
+    cuando los módulos se conecten no basta con añadir `callback=`; habrá que
+    decidir si se quedan como botones —que ya se ven y ya funcionan— o si se
+    migran al widget de pestañas, y esa migración toca el layout.
+
+    D96 — EL RESALTADO VA EN EL MÓDULO ACTIVO DE VERDAD, que sale de
+    `orq.motor.modulo_activo`, no en el primero de la lista. Hoy coinciden
+    porque `config.MODULO_DEFECTO` es "kernel" y kernel es el primero, y esa
+    coincidencia es exactamente lo que haría invisible el error: leerlo del
+    motor cuesta lo mismo y no deja de ser cierto cuando alguien cambie la
+    constante por defecto.
+    """
+    with dpg.theme() as tema_inactivo:
+        with dpg.theme_component(dpg.mvButton):
+            dpg.add_theme_color(dpg.mvThemeCol_Button,
+                                config.COLOR_MODULO_INACTIVO,
+                                category=dpg.mvThemeCat_Core)
+
+    activo = orq.motor.modulo_activo
+    with dpg.group(horizontal=True, tag="grp_modulos"):
+        dpg.add_spacer(width=16)
+        for clave, etiqueta in zip(config.MODULOS_DISPONIBLES,
+                                   config.ETIQUETAS_MODULO):
+            tag = f"btn_modulo_{clave}"
+            dpg.add_button(tag=tag, label=etiqueta, width=110, height=22,
+                           enabled=False)
+            # Solo el INACTIVO lleva tema propio. El activo se queda con el
+            # azul de botón del tema global, así que si alguien retoca el tema
+            # el resaltado lo sigue solo.
+            if clave != activo:
+                dpg.bind_item_theme(tag, tema_inactivo)
+            dpg.add_spacer(width=4)
 
 
 def _ajustar_spacer_barra(ancho_viewport: int, ancho_logo: int):
@@ -1361,6 +1606,12 @@ def construir_ventana_raiz() -> dict:
 
         construir_barra_global(config.ANCHO_DEF, tex_logo, ancho_logo, alto_logo)
         _ancho_logo_actual["valor"] = ancho_logo
+
+        # §3.2, entre la barra global y los paneles. Su alto lo descuenta
+        # calcular_geometria vía config.ALTO_MODULOS: si esta llamada se mueve
+        # o se quita, hay que mover también ese descuento o los paneles
+        # quedarán mal repartidos.
+        construir_modulos()
 
         with dpg.group(horizontal=True):
             construir_panel_vacio(config.TAG_PANEL1, g["ancho_izq"],
