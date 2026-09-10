@@ -302,14 +302,41 @@ LUT_CAM = "inferno"
 # los prueba en este orden y se queda con el PRIMERO que quepa, así que el
 # orden ES la política y no una comodidad de lectura.
 #
-# El 48 sale de la especificación §7.3, que dice que las miniaturas se muestran
-# "escaladas a ~48×48px". Los otros tres salen de la medición de espacio de
-# §4.4 (experimentos/medir_44_espacio.py), que sobre el rectángulo libre real
-# —750×280 con el viewport por defecto, 642×247 en ventana mínima— contó
-# cuántas miniaturas caben a cada lado. El 16 está para el caso extremo: el
-# máximo de filtros en una sola capa de todo el proyecto es 128, en el módulo
-# Filtros ×4 con SVHN.
-LADOS_MINIATURA = (48, 32, 24, 16)
+# ⚠️ EL 48 ERA UN TECHO Y ESTABA MAL PUESTO. Salía de la especificación §7.3
+# —"escaladas a ~48×48px"—, escrita antes de que nadie midiera el espacio de
+# Panel 1. Con las medidas reales sobra sitio: el caso CORRIENTE del programa
+# son 16 filtros, que es lo que tiene la segunda capa en Kernel, Pooling y
+# Variantes, y a 48 px eso dejaba más de 130 px de alto vacíos. Por eso entran
+# el 96, el 80 y el 64 por delante; no se quita ninguno de los que ya estaban.
+#
+# LAS CUENTAS, sobre los rectángulos MEDIDOS de la zona de la galería. OJO con
+# de dónde salen esos anchos: NO son los de ui._medir_franja, que descuenta
+# MARGEN_INTERIOR_PANEL para la franja del enjambre — la galería mide el ancho
+# de su propia zona y no pasa por esa función.
+#
+#   arranque, 768×182 → 16 miniaturas de 80 px: 9 columnas, 2 filas,
+#                       2·80 + 4 = 164 ≤ 182. El 96 NO cabe: pediría 3 filas.
+#   mínimo,   660×149 → 16 miniaturas de 64 px: 9 columnas, 2 filas,
+#                       2·64 + 4 = 132 ≤ 149. El 80 pediría 3 filas y tampoco.
+#
+# El 16 sigue estando para el caso extremo: el máximo de filtros en una sola
+# capa de todo el proyecto es 128, en el módulo Filtros ×4 con SVHN.
+#
+# DOS CONSECUENCIAS ESPERADAS, escritas aquí para que alguien las lea ANTES de
+# tomarlas por fallos y "arreglarlas":
+#
+# (1) Al redimensionar la ventana las miniaturas cambian DE TAMAÑO, no solo de
+#     número de columnas. Es exactamente lo que hace la regla del lado
+#     calculado: volver a elegir el mayor candidato que quepa cada vez que el
+#     rectángulo cambia. Antes no se notaba porque el techo de 48 se alcanzaba
+#     en los dos tamaños de ventana y el lado nunca llegaba a moverse.
+# (2) A 80 px los mapas se ven MUY A BLOQUES, porque los de la segunda capa son
+#     de 14×14 píxeles nativos. Es deliberado: D40 dice que la diferencia de
+#     resolución entre modelos se le DECLARA al alumno y no se corrige, y la
+#     ampliación por vecino más próximo de visual.componer_mosaico la hace
+#     visible en vez de esconderla. Suavizar la interpolación para que "se vea
+#     mejor" es precisamente lo que D40 prohíbe.
+LADOS_MINIATURA = (96, 80, 64, 48, 32, 24, 16)
 
 # PROVISIONAL y declarada, ni medida ni óptima: hacía falta un número para que
 # la cuenta de cuántas miniaturas caben existiera. Mismo trato que ALFA_CAM_MAX
@@ -357,12 +384,36 @@ LUT_GALERIA = "viridis"
 # casillas que sobran en la última fila cuando el número de filtros no es
 # múltiplo del de columnas.
 #
-# Gris oscuro y NO el fondo del tema: el extremo bajo de viridis es un morado
-# muy oscuro, y con un hueco claro cada miniatura quedaría recuadrada por un
-# marco brillante que se lee como estructura del dato. Tampoco negro puro, que
-# se confundiría con una miniatura entera apagada — que es un estado real y
-# tiene que poder distinguirse del hueco.
-COLOR_HUECO_GALERIA = (48, 52, 58, 255)
+# D92 — EL HUECO TIENE QUE SER UN COLOR QUE EL DATO NO PUEDA TOMAR. Ésa es la
+# regla, y es lo que hace esta elección verificable en vez de una cuestión de
+# gusto. La tabla viridis es saturada de punta a punta —morado oscuro, teal,
+# amarillo verdoso— y no produce ningún gris neutro en ningún punto de su
+# recorrido. MEDIDO sobre las 256 entradas de visual.LUT_VIRIDIS: la entrada
+# MENOS cromática de todas separa sus canales extremo en 67 niveles sobre 255,
+# y la media son 113. Un gris con los tres canales IGUALES tiene esa separación
+# en 0, así que es inambiguo por construcción y con margen de sobra.
+#
+# ES LA MISMA IDEA QUE D85, la exclusividad del vocabulario de estado de la
+# barra por celda. Allí ninguna paleta de módulo puede repetir un color que
+# SIGNIFICA algo; aquí el hueco no puede tomar un color que el dato produce. En
+# los dos casos lo que se protege es que un mismo valor no tenga dos lecturas.
+#
+# QUÉ ESTABA MAL EN EL VALOR ANTERIOR, que era (48, 52, 58, 255). Su comentario
+# lo justificaba temiendo que un hueco claro recuadrase cada miniatura con un
+# marco brillante que se leyera como estructura del dato. Ese temor pasaba por
+# alto lo caro: un gris OSCURO cae en la zona del SUELO de viridis, que es
+# exactamente donde cae un filtro apagado bajo la normalización por capa de
+# D90. Hueco y filtro muerto se confundían, y son cosas distintas — uno dice
+# que ahí no hay filtro, el otro que lo hay y no responde.
+#
+# ⚠️ SIN COINCIDENCIAS en config.py, comprobado contra la lista entera: no
+# repite ninguno de los seis colores del vocabulario de estado, ninguno de los
+# de las cinco paletas de módulo, ni ninguno del tema. El más cercano es
+# COLOR_BORDE (200, 208, 216), a 12 de distancia euclídea en RGB, y esa
+# cercanía se ACEPTA: los dos son cromo de la interfaz —el borde de la zona y
+# el fondo del mosaico— y ninguno de los dos es dato. La cercanía que había que
+# evitar es con lo que viridis pinta, y de ésa hay 67 niveles.
+COLOR_HUECO_GALERIA = (205, 205, 205, 255)
 
 # Lo que la galería escribe mientras el modelo seleccionado no tiene mapas.
 # Aquí y no incrustado en ui.py por la misma razón que TEXTO_ROTULO_ESPERANDO:
