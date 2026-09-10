@@ -151,7 +151,7 @@ bugs resueltos).
   transiciones nombradas (`iniciar_entrenamiento`, `detener`, `continuar`,
   `converger`, `reiniciar`, `resetear`); sistema de notificaciones temporales
   con expiración por tiempo (`notificar`, `actualizar_notificacion`)
-- **`ui.py`**: interfaz completa — barra global con logo PNG posicionado a
+- **`ui.py`**: barra global con logo PNG posicionado a
   la derecha, 4 paneles con proporciones reales, Panel 3 con botón principal
   (etiqueta dinámica por estado) + botón secundario "Reiniciar"
   (visible solo en PAUSED/CONVERGED) + slider épocas máx. con handler
@@ -160,6 +160,31 @@ bugs resueltos).
 - **`main.py`**: render loop manual (`while is_dearpygui_running`) con
   `actualizar_notificacion()` en cada frame; viewport con callback de
   resize enlazado a `ui.recalcular_paneles`
+
+> ⚠️ **CORREGIDO — EL VISTO BUENO DE ESTA SECCIÓN ERA FALSO, y se corrige en vez
+> de borrarse.** Esta entrada decía que `ui.py` era la **«interfaz completa»** y
+> hablaba de la **barra global**. Esa barra global **no tenía ningún control**:
+> llevaba un texto informativo vacío y el logo, y nada más. Los cuatro controles
+> que la §3.1 de la especificación le pide —desplegable de conjunto de datos,
+> reparto, semilla con su botón y notación de la arquitectura— y las **cinco
+> pestañas de módulo de §3.2** no existían en ninguna parte del programa: se
+> saltaron al empezar la Etapa 1 y todo lo demás se levantó encima.
+>
+> **Es de la misma clase que la validación circular de `MARGEN_INTERIOR_PANEL`**
+> (**A10**): no es un dato equivocado, es un **visto bueno que le dice al
+> siguiente que no mire ahí**. Y funcionó — nadie miró durante toda la Etapa 4.
+>
+> **Qué se construyó de verdad entonces**: el `child_window` de la barra con el
+> logo alineado a la derecha, los cuatro paneles con sus proporciones, los dos
+> botones y el deslizador de épocas de Panel 3, la zona de notificación de Panel
+> 4 y el redimensionado.
+>
+> **Qué se completó después**, en `8401663` y `0755fd6`, fuera de orden y ya
+> terminada la Etapa 4: los controles de §3.1 y la fila de módulos de §3.2, los
+> dos **inertes**. Ver la entrada de §3.1 y §3.2 más arriba. **Sigue pendiente**
+> la segunda tanda —los controles por módulo (§9.2), las miniaturas de Panel 3
+> (§9.1) y la casilla de curvas de test— y **dos incidencias vivas**, **I28** e
+> **I29**.
 
 ### Etapa 3 §3.3 — Bucle de entrenamiento ✅
 - `preparar_loaders()` en datos.py: loader base + loader aumentado
@@ -3451,6 +3476,175 @@ galería real es 28×28 y 14×14, no 14×14 y 7×7.
 
 ---
 
+### §3.1 y §3.2 — armazón inerte de controles, primera tanda (D94–D100)
+
+La barra global y la fila de módulos que la especificación pone en §3.1 y §3.2
+**nunca se habían construido**: se saltaron al empezar la Etapa 1 y todo lo
+demás se levantó encima. Esta subtarea las construye **inertes** — se dibujan y
+se deshabilitan, sin un solo `callback`— para tener el instrumento completo a la
+vista desde el principio, que es como se desarrolló TalleRNA.
+
+**Dónde encaja en el plan**: construye lo que la especificación pone en §3.1 y
+§3.2, que el plan situaba en la **Etapa 1**. Es, por tanto, una parte de la
+Etapa 1 que se completa **fuera de orden**, después de toda la Etapa 4.
+
+Dos commits de código: `8401663` la construcción, `0755fd6` el acabado.
+
+**Queda fuera y es la segunda tanda**: los controles específicos de cada módulo
+(§9.2), las miniaturas de los modelos dentro de Panel 3 (§9.1) y la casilla de
+mostrar curvas de test. Se separan porque **esos sí cambian de forma al cambiar
+de módulo**, y eso despierta el fallo mudo que D97 evita aquí por construcción.
+
+#### D94 — un control que todavía no funciona se dibuja DESHABILITADO
+
+Atenuado y sin `callback=`, con el Patrón 1 de `experimentos/05_controles.py`.
+
+**Alternativa rechazada**: dibujarlo con aspecto normal y sin conectar. Un
+control que se ve vivo **invita a pulsarlo y miente sobre lo que hace**, y el
+coste no es estético: un alumno que pulsa y no ve reacción concluye que el
+programa se ha colgado. Uno atenuado dice la verdad, que es "esto existirá y
+todavía no".
+
+#### D95 — la disciplina de sincronización del proyecto, sin empate
+
+**Repintar por fotograma desde el estado, con caché de idempotencia** (D44).
+Todo control que se conecte se escribe así.
+
+**Alternativa rechazada: el callback que se autocorrige**, que es como funciona
+`ui.cb_epocas_max_soltar` sobre `slider_epocas_max`. Dos motivos, y el primero
+es dirimente: **un control inerte no tiene callback donde agarrarse**. Los
+controles de la barra global y los cinco botones de módulo nacen sin
+`callback=`, así que si la sincronización viviera ahí, no habría ninguna. El
+segundo es que el estado es la única fuente de verdad —D31 y D44 lo fijaron
+para la máquina de estados— y un control que se corrige a sí mismo tiene una
+segunda.
+
+`slider_epocas_max` **queda como excepción documentada**, no como la mitad de un
+empate: funciona, y reescribirlo no entraba en esta tanda.
+
+**✅ CIERRA UNA NOTA DIFERIDA DE §4.3**, la que registraba la asimetría de
+sincronización dentro de Panel 3 y decía, con estas palabras, que *«quien añada
+el cuarto widget no tendrá una regla que seguir»*. Ya la tiene, y es ésta.
+
+#### D96 — los controles inertes reflejan el estado REAL
+
+El desplegable marca `estados.app.dataset`, la semilla sale de
+`orq.motor.semilla` y el resaltado va en `orq.motor.modulo_activo`.
+
+**Alternativa rechazada**: marcar siempre el primero de la lista y escribir un
+número de ejemplo. Es más simple y **miente desde el arranque**. Hoy
+coincidirían por casualidad —`MODULO_DEFECTO` es `"kernel"` y kernel es el
+primero, `DATASET_DEFECTO` es Fashion-MNIST y es el primero—, y esa coincidencia
+es exactamente lo que haría invisible el error: dejaría de coincidir en cuanto
+alguien cambiara una constante por defecto, y nadie lo notaría.
+
+#### D97 — la barra y la fila de módulos se construyen UNA VEZ
+
+No se destruyen ni se reconstruyen nunca, en toda la sesión.
+
+**Alternativa rechazada**: rehacerlas al cambiar de módulo. **El motivo no es de
+gusto, es un fallo MUDO que ya estaba registrado como nota diferida de §4.3**:
+un widget reconstruido nace con su valor por defecto mientras la caché de
+idempotencia de `ui.sincronizar_controles` sigue creyendo haber pintado el valor
+anterior, así que el sincronizador **se salta la escritura** y la interfaz queda
+desfasada sin error, sin excepción y sin nada que mirar. Construyendo una sola
+vez, ese fallo **no puede ocurrir aquí**. Su contenido no depende del módulo, y
+§3.1 lo dice: la barra *«persiste independientemente del módulo activo»*.
+
+#### D98 — se define el tema deshabilitado del proyecto
+
+`theme_component(..., enabled_state=False)` es el mecanismo que Dear PyGui
+ofrece, y lo dice su documentación instalada: el parámetro `enabled` de
+cualquier widget *«turns off functionality of widget and applies the disabled
+theme»*. **Ese tema existe desde siempre y este proyecto nunca lo había
+definido**, así que estaba vacío y un control apagado se dibujaba **idéntico** a
+uno vivo — el botón del dado de la barra global y el botón "Reiniciar" de Panel
+3 eran indistinguibles en pantalla.
+
+**Alternativa rechazada**: atenuar a mano cada control al construirlo. El
+aspecto de "apagado" dejaría de ser una propiedad del **estado** y pasaría a ser
+una propiedad de **quién se acordó de pintarlo**: el control número doce que
+alguien añada nacería con aspecto normal, y el fallo sería mudo.
+
+**⚠️ POR QUÉ ESTO IMPORTA MÁS ALLÁ DEL ARMAZÓN, y es el hallazgo de la
+subtarea.** La tabla de **§9.3** de la especificación dice qué control se
+habilita en cada estado de la aplicación: Épocas máx. y Config. módulo van a `✗`
+en RUNNING y en PAUSED, por ejemplo. **Esa tabla entera dependía de que
+deshabilitar se viera.** Con el tema vacío, el día que los controles se
+conectaran, un control deshabilitado por estar la aplicación entrenando habría
+parecido pulsable, y el alumno habría pulsado y no habría pasado nada. El
+armazón encontró un defecto que iba a golpear a los controles reales más
+adelante, cuando costaría mucho más atribuirlo.
+
+#### D99 — el módulo activo se distingue POR CONTRASTE, sin vocabulario nuevo
+
+Los cinco botones están deshabilitados y reciben el tema de D98; el activo lleva
+encima un tema propio que le devuelve el aspecto normal, y los otros cuatro se
+quedan atenuados como cualquier control apagado del programa.
+
+**Alternativa rechazada**: un tratamiento visual propio para el módulo activo.
+Añadiría un significado nuevo para distinguir algo que **deja de existir en
+cuanto los módulos se conecten** — ese día los cinco estarán habilitados y la
+única lectura posible del resaltado será la buena.
+
+**Coste aceptado a sabiendas**: hoy un botón normal entre cuatro atenuados
+mezcla dos significados. Se puede leer como "éste es el módulo que corre", que
+es lo que se busca, y también como "éste sí se puede pulsar", que **hoy es
+falso**.
+
+**⚠️ ESTA DECISIÓN NO HA SURTIDO EFECTO EN PANTALLA.** Ver **I29**.
+
+#### D100 — fuera el deslizador de reparto; en su lugar, los tamaños reales
+
+`config.SPLIT_TRAIN_MIN`, `_MAX`, `_PASO` y `_DEFECTO` **se quedan en el archivo
+sin uso**, y el deslizador que las consumía se retira. En su lugar,
+`ui._sincronizar_reparto` escribe un texto con los tamaños de los dos conjuntos
+cargados y el porcentaje que sale de ellos: `10000 train · 10000 test (50 %)`.
+
+**El motivo no es que el deslizador estuviera apagado, es que AFIRMABA ALGO
+FALSO**, y va entero porque es lo que impide que alguien lo restaure.
+`N_TRAIN_DEFECTO` recorta el entrenamiento a 10000 y `N_TEST_DEFECTO` es `None`
+porque **el conjunto de prueba no se recorta nunca** —decisión firme, escrita
+así en `config.py`—. Con eso, el reparto real, **medido sobre los conjuntos que
+torchvision descarga y no estimado**:
+
+| Conjunto | Bruto | Efectivo | % train |
+|---|---|---|---|
+| Fashion-MNIST | 60000 / 10000 | 10000 / 10000 | **50,0 %** |
+| MNIST | 60000 / 10000 | 10000 / 10000 | **50,0 %** |
+| EMNIST-Letters | 124800 / 20800 | 10000 / 20800 | **32,5 %** |
+| SVHN | 73257 / 26032 | 10000 / 26032 | **27,8 %** |
+
+El rango del deslizador iba de **70 a 90**: **ninguno de los cuatro cabe
+dentro**. No es que 80 fuera un mal valor por defecto — es que **la verdad no
+era representable en ese control**. Un armazón puede estar apagado; no puede
+afirmar algo falso.
+
+**Alternativa rechazada**: ensanchar el rango hasta que los cuatro valores
+cupieran. Seguiría sugiriendo que ese número se puede mover, y hoy no se puede.
+
+**Las constantes se quedan porque la decisión sigue ABIERTA, no descartada**: lo
+que no se ha decidido es **qué significa mover ese reparto** —rehacer la
+división de los conjuntos, o mover el recorte de `N_TRAIN_DEFECTO`—. Borrarlas
+obligaría a volver a buscar en la especificación de dónde salían 70, 90 y 5.
+
+**Es el primer consumidor real de D95**, y no podía ser de otra forma: cuando
+`ui.construir_barra_global` corre, los conjuntos **no están cargados**, porque
+`main.py` llama a `app.arrancar()` después de `ui.construir_ventana_raiz()` y es
+`arrancar()` quien llama a `cargar_dataset()`. El texto nace vacío y aparece en
+el primer fotograma posterior a la carga.
+
+#### Lo que el armazón NO pudo hacer, y el precio que deja
+
+**Los cinco módulos son BOTONES y no una barra de pestañas**, por la limitación
+de Dear PyGui que registra **I30**. El precio, que conviene tener escrito:
+conectarlos **no será añadir un `callback`**. Habrá que decidir si se quedan
+como botones —que ya se ven y ya funcionan— o si se migran al widget de
+pestañas, y esa migración toca el reparto vertical, porque `config.ALTO_MODULOS`
+está medido contra una fila de botones.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ⚠️ **[§4.4] Los dos cargadores levantan y desmontan procesos, y lo hacen DOS
@@ -4073,17 +4267,35 @@ preguntarse **quién produjo el número medido**. Si lo produjo el mismo código
 que consume la constante, la medición no es evidencia — es un eco. Y una
 validación falsa **es peor que ninguna**: le dice al siguiente que no mire.
 
-### A11 — el siguiente identificador libre se busca EN LOS DOS SITIOS, no solo en PROGRESO.md
+### A11 — el siguiente identificador libre se busca EN LOS CUATRO SITIOS
 
-Para D##, I##, RP## y A##: mirar `PROGRESO.md` **y los comentarios del código**,
-y tomar el mayor de los dos.
+Para D##, I##, RP## y A##: mirar `PROGRESO.md`, **los comentarios del código**,
+**los mensajes de commit** y **la especificación más el plan**, y tomar el mayor
+de los cuatro.
+
+⚠️ **ESTA REGLA NACIÓ DICIENDO DOS SITIOS Y SU PROPIA EVIDENCIA LA
+CONTRADECÍA.** La versión original mandaba mirar `PROGRESO.md` y los comentarios
+del código, y en el mismo párrafo citaba **D89**, que vivía **solo en un mensaje
+de commit** y en ningún comentario. Siguiendo la regla al pie de la letra, D89
+se habría vuelto a gastar. **I25** estaba en el mismo caso por partida doble:
+comentarios y mensaje, ausente de este archivo.
+
+⚠️ **CONSECUENCIA QUE NO ES DE NUMERACIÓN SINO DE PÉRDIDA: una decisión que vive
+SOLO en un mensaje de commit está prácticamente perdida.** No aparece leyendo el
+código, no aparece leyendo la documentación, y solo la encuentra quien piense en
+buscar en el registro de commits — que es exactamente lo que nadie hace al
+escribir código. **D89** —que el lado de la miniatura de la galería se calcula
+al dibujar y no sale de una tabla fija de umbrales— es hoy el único caso vivo:
+está en este archivo desde el cierre de §4.4, pero **sigue sin un comentario en
+`visual.elegir_lado_miniatura`, que es la función que la implementa**. Queda
+como deuda: cuando se toque esa función, se le pone el identificador.
 
 **Motivo**: los commits de documentación van separados de los de código (D53),
-así que entre escribir una decisión en un comentario y recogerla aquí **pasan
-días**. Durante esa ventana `PROGRESO.md` **no es autoridad sobre cuál fue el
-último número usado**, aunque siga siendo el archivo que manda sobre las
-decisiones. Las dos cosas no son la misma: manda sobre **qué dice** cada
-identificador, no sobre **cuántos hay**.
+así que entre escribir una decisión en un comentario —o en el mensaje del commit
+que la implementa— y recogerla aquí **pasan días**. Durante esa ventana
+`PROGRESO.md` **no es autoridad sobre cuál fue el último número usado**, aunque
+siga siendo el archivo que manda sobre las decisiones. Las dos cosas no son la
+misma: manda sobre **qué dice** cada identificador, no sobre **cuántos hay**.
 
 **Ocurrió, y por eso está escrito.** Al abrir el acabado de §4.4, `PROGRESO.md`
 llegaba hasta **D87** mientras el código ya gastaba **D88, D90 y D91** en
@@ -4104,6 +4316,34 @@ otro y devuelve un máximo demasiado bajo. Pasó en este mismo barrido.
 
 **Va también en `CLAUDE.md`**, que es lo que se lee al arrancar una sesión sin
 memoria de las anteriores.
+
+### A12 — una verificación cubre lo que ejercita, y la generalización la hace quien la lee
+
+El **Patrón 1** de `experimentos/05_controles.py`, en la Etapa 0, verificó una
+cosa concreta y la verificó bien: **un control deshabilitado no dispara su
+callback**. De ahí el proyecto dio por supuesta otra: **que el control era
+inerte**.
+
+Son **tres cosas distintas**, y solo la primera estaba verificada:
+
+1. que **no dispare el callback** — verificado;
+2. que **no responda al tacto** — falso, ver **I27**: el deslizador se arrastra
+   y el desplegable se abre;
+3. que **se vea apagado** — falso hasta D98, porque el tema deshabilitado del
+   proyecto estaba sin definir y un control apagado se dibujaba idéntico a uno
+   vivo.
+
+**El experimento no generalizó nada. Generalizó quien lo leyó**, y el salto
+—"no llama a nadie, luego es inerte"— es tan corto que no se ve al darlo. Pasó
+casi dos años sin que nadie lo notase, porque hasta esta subtarea **ningún
+control del programa se dibujaba deshabilitado**: la propiedad no verificada no
+tenía a quién morder.
+
+**La regla**: al citar una verificación anterior como respaldo de una decisión
+nueva, releer **qué ejercitó** y no qué se recuerda que demostró. Es hermana de
+**A1** —un control negativo debe mutar la unidad que la verificación cubre— y
+del mismo tronco: el alcance de una prueba es exactamente el de su caso, y ni un
+milímetro más.
 
 ---
 
@@ -4223,8 +4463,25 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 ## BUGS ABIERTOS — NO CORREGIDOS
 
+> ⚠️ **EL PATRÓN QUE ENSEÑAN I26, I27 e I30, y que conviene leer antes que las
+> tres entradas sueltas: LA CONFIGURACIÓN DE DEAR PYGUI NO ES AUTORIDAD SOBRE
+> SU COMPORTAMIENTO.** Van tres casos y deja de ser anécdota. **I26**:
+> `delete_item` no libera el alias en la misma pasada, y recrear con el mismo
+> tag revienta. **I30**: un `tab_bar` devuelve la clave `enabled` con valor
+> `True` al leerla y **rechaza** que se le escriba. **I27**: `enabled=False`
+> apaga el callback y aplica el tema deshabilitado —que es exactamente lo que
+> promete su documentación— pero **no bloquea la interacción**. Lo que los tres
+> tienen en común: preguntarle a Dear PyGui por la configuración de un item
+> devuelve **lo que se le pidió, no lo que hace**. La única autoridad sobre la
+> conducta es **la pantalla**, y por eso las subtareas de dibujo de este
+> proyecto se verifican abriendo el programa.
+
 | ID | Descripción |
 |----|-------------|
+| I27 | **`enabled=False` NO BLOQUEA LA INTERACCIÓN.** Apaga el callback —eso lo verificó el Patrón 1 de `experimentos/05_controles.py` en la Etapa 0— y aplica el tema deshabilitado, que es literalmente lo que promete la documentación instalada: *«turns off functionality of widget and applies the disabled theme»*. **Lo que no promete en ningún sitio es bloquear la interacción, y no la bloquea**: observado en pantalla, el deslizador de reparto **se arrastraba** y volvía solo a su valor, y el desplegable de conjunto de datos **se abre**. **NO TIENE ARREGLO desde `ui.py`**: Dear PyGui no expone la desactivación real de ImGui. Lo que hay es **mitigación**, en el tema de D98: los colores de paso del ratón se igualan a los de reposo, para quitarle al control la señal de que reacciona. Un control que se arrastra y vuelve **parece roto**; uno atenuado que se arrastra y vuelve **parece apagado**, y esa segunda lectura es la que se busca. **Cerrarla de verdad exigiría otro widget**, no una opción que se nos haya pasado. Ver el patrón de arriba y **A12**. |
+| I28 | **El desplegable de conjunto de datos SIGUE mostrando un solo elemento.** Observado en pantalla **después** de `0755fd6`, al arrancar y también después de reiniciar: al abrirlo aparece solo `Fashion-MNIST` en vez de los cuatro conjuntos. **⚠️ EL INFORME DE `0755fd6` LO DIO POR RESUELTO Y NO LO ESTÁ.** Aquel commit afirmó, tanto en su mensaje como en su informe, que *«que se viera uno solo era consecuencia del tema deshabilitado sin definir»*. **Esa afirmación es FALSA**: el tema se definió y el síntoma persiste. Se registra aquí y **no se corrige en el comentario del código**, porque éste es un commit de documentación (D53) — quien lea aquel mensaje tiene que poder llegar a esta entrada. **LO QUE SÍ QUEDA ESTABLECIDO**: el cableado es correcto. `ui._controles_barra_global` construye el desplegable con `config.DATASETS_DISPONIBLES` entera, y `get_item_configuration("combo_dataset")["items"]` devuelve los cuatro, con `Fashion-MNIST` como valor seleccionado porque es el que de verdad está cargado. Así que el problema **no es de qué se le pasó al widget**. **LO QUE NO QUEDA ESTABLECIDO ES LA CAUSA.** Hipótesis sin comprobar, y se registran como hipótesis: que un `combo` deshabilitado no dibuje sus selectables dentro del emergente, o que el tema de D98 los pinte de un color que no se distingue del fondo del emergente. **Cómo empezar a cerrarla**: habilitar el desplegable temporalmente y mirar si entonces salen los cuatro — eso separa "es por estar deshabilitado" de "es por otra cosa" con una sola observación. |
+| I29 | **El botón del módulo activo SIGUE sin distinguirse de los otros cuatro.** Observado en pantalla **después** de `0755fd6`. **⚠️ D99 NO HA SURTIDO EFECTO, y el comentario que aquel commit dejó en `ui.construir_modulos` afirma una causa que no era la única**: dice que el intento anterior no se veía porque el tema del botón inactivo se declaraba con `theme_component(dpg.mvButton)`, que por omisión lleva `enabled_state=True` y no se aplica a un botón deshabilitado. **Ese diagnóstico es correcto sobre el intento ANTERIOR** —aquel color efectivamente no llegaba a la pantalla— **pero no explica por qué el intento NUEVO tampoco se ve**, y el comentario induce a creer que el asunto está cerrado. No lo está. **Estado real**: `dpg.get_item_theme` confirma que solo `btn_modulo_kernel` tiene tema propio y que los otros cuatro no llevan ninguno, así que **el enlace del tema sí ocurre**; lo que no ocurre es que se vea. **Hipótesis sin comprobar**: que un tema con `enabled_state=False` enlazado por item no gane al componente `mvAll` con `enabled_state=False` del tema global, o que `mvThemeCol_Button` no sea el color que Dear PyGui usa para dibujar un botón deshabilitado. **Cómo empezar a cerrarla**: darle al botón activo un color escandaloso y mirar si cambia algo — separa "el tema no llega" de "el tema llega y la diferencia es sutil". |
+| I30 | **Dear PyGui no deja deshabilitar una pestaña.** ⚠️ **ENTRADA RETROACTIVA**: la limitación se descubrió al abrir la primera tanda del armazón y **vivía solo en un comentario** de `ui.construir_modulos` y en el mensaje de `8401663`; nunca llegó a este archivo. **Ni `add_tab_bar`, ni `add_tab`, ni `add_tab_button` aceptan `enabled` en su firma.** `get_item_configuration` **sí devuelve la clave `enabled` con valor `True`** para un `tab_bar` y para un `tab`, así que parece que se puede; pero `configure_item(tag, enabled=False)` sobre cualquiera de los dos **se rechaza con un `SystemError` desde el binario**. La clave existe **para leerla y no para escribirla**. **CONSECUENCIA, y es la que se paga**: un `tab_bar` no puede cumplir a la vez las dos cosas que el armazón necesita —**verse deshabilitado** (D94) y **no hacer nada al pulsarlo**—, porque sin `callback` sigue cambiando de pestaña y no hay forma de atenuarlo. Por eso la fila de módulos de §3.2 son **cinco botones** y no una barra de pestañas (D95 del commit `8401663`). **PRECIO**: conectar los módulos **no será añadir un `callback`**; habrá que decidir si se quedan como botones o se migran al widget de pestañas, y esa migración **toca el reparto vertical**, porque `config.ALTO_MODULOS` está medido contra una fila de botones. Ver el patrón de arriba. |
 | I26 | **`delete_item` no libera el alias en la misma pasada.** Borrar un item y volver a crear otro con el **mismo tag** dentro de la misma pasada revienta con `Alias already exists`, y no llega como una excepción tranquila: viene **envuelta en un `SystemError` desde el binario de Dear PyGui**, en medio del bucle de dibujo. **✅ RESUELTA EN LA GALERÍA** (§4.4): `ui._liberar_alias` suelta los alias **después** del borrado y antes de recrear, y la llaman `_destruir_galeria` y `_rehacer_texturas_galeria`. **❌ NO RESUELTA EN LA REJILLA DEL ENJAMBRE**, y es el motivo de que esta entrada exista en vez de quedarse en el comentario de la función que la arregla: `ui._destruir_rejilla` borra `TAG_REGISTRO_CELDAS` y `sincronizar_celdas` recrea acto seguido las texturas `tex_celda_{id}` con los mismos tags, exactamente el mismo patrón. **Hoy no lo pisa por una razón que caduca**: la firma del enjambre solo cambia al cambiar de **módulo** o de **dataset**, y hoy ninguna de las dos cosas tiene control en pantalla, así que la reconstrucción ocurre **una vez por sesión**, cuando las texturas todavía no existen y no hay alias que chocar. **Deja de ser cierto en cuanto exista el selector de módulo o el de dataset** — es decir, en cuanto se construya el armazón de controles, que es la subtarea siguiente. **Por qué se registra y no se arregla aquí**: el commit que la encontró era de §4.4 y tocar `_destruir_rejilla` metería una corrección de la rejilla dentro de la galería, escondiendo su procedencia. **Corrección cuando se toque**: la misma llamada a `ui._liberar_alias` con los tags de `_texturas_celda`, después del `delete_item`. **La galería la pisó a la segunda** porque rehace sus texturas en cada redimensionado; la rejilla no las rehace nunca. |
 | I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. **⚠️ ACTUALIZACIÓN §4.4 — HAY PATRÓN, Y UNA HIPÓTESIS DESCARTADA.** Reproducida con patrón por primera vez: **siete paradas seguidas funcionaron** (33, 38, 8, 42, 52, 157 y 43 ms), **todas dentro de una época**, y **la que falló cayó al cerrar la época**. **LO ESTABLECIDO LEYENDO EL DISCO, no midiendo**: la guarda cooperativa de **D19** vive **DENTRO** del bucle de lotes de `enjambre.paso_modelo`, así que el hilo **no puede mirar `evento_parada` hasta que el iterador del `DataLoader` le entrega el primer lote**. Durante la construcción de ese iterador el hilo es **sordo por construcción**, y esa construcción ocurre **al empezar cada época** — que es exactamente donde se detectó. Encaja con las siete rápidas: a media época el iterador ya existe y los lotes fluyen, y la guarda dispara en decenas de ms. **⚠️ HIPÓTESIS DESMENTIDA, anotada para que nadie la vuelva a proponer**: se propuso que los dos hilos se esperaban mutuamente —el de entrenamiento bloqueado escribiendo en una cola llena, el principal bloqueado esperándolo—. **NO PUEDE SER**: `app.cola_eventos` es un `queue.Queue()` **sin `maxsize`**, y en una cola sin límite `put()` **no puede bloquear**; y en `app.py` **no hay ni un `Lock` ni una espera sobre un `Event`** en el camino del hilo de entrenamiento — el único `join` es el del hilo principal sobre él. El orden invertido de las líneas de consola que la sugería se explica sin ella. **CRITERIO DE REAPERTURA, sin instrumentar nada**: el **orden de dos líneas** distingue los casos. La de reversión (`[D30] descartadas=…`) la imprime el **hilo de entrenamiento**; la de `[hilo] parada en N ms`, el **principal**. **Reversión primero** significa que el hilo oyó a tiempo; **advertencia primero y reversión después** significa que al vencer el plazo aún no había mirado el evento. Se **reabre** si aparece cualquiera de estas tres: que el tiempo de la advertencia sea **claramente mayor** que el plazo en vez de estar clavado en él, que salga **en medio de una época** y no al cerrarla, o que **el segundo clic deje de bastar**. **NO SE ARREGLA AHORA**, por proporción: el arreglo natural —mover la guarda antes del iterador, o `persistent_workers`— toca el hilo de entrenamiento, y §4.4 era dibujo. **✅ DESCARTADO EL MIEDO A DOS HILOS SOLAPADOS**: `app.arrancar_hilo` rechaza el arranque si ya hay uno vivo y notifica `MSG_HILO_OCUPADO`, y las dos transiciones que la llaman —`iniciar` y `continuar`— **revierten el estado** si falla. Ningún número medido en el proyecto está en duda por esa vía. |
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |

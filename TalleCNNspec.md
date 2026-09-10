@@ -136,6 +136,36 @@ Barra horizontal en la parte superior. Persiste independientemente del módulo a
 
 **Sin slider de ruido**: los datasets son reales o semirreales; el ruido no es un parámetro controlable de la misma forma que en TalleRNA. La variabilidad natural del dataset cumple esa función.
 
+> ⚠️ **Corregido — D100: NO HAY DESLIZADOR DE SPLIT. Hay un texto con los
+> tamaños reales.** La fila "Split train" de la tabla de arriba pide un
+> deslizador de 70 % a 90 % con paso de 5 %. **Ese control se retiró**, y no por
+> estar todavía inerte sino porque **afirmaba algo falso**.
+>
+> El reparto que mostraba **no existe en el programa**. `config.N_TRAIN_DEFECTO`
+> recorta el entrenamiento a 10000 imágenes y `config.N_TEST_DEFECTO` es `None`
+> porque **el conjunto de prueba no se recorta nunca** — decisión firme de §3.6.
+> Con eso, el reparto real, medido sobre los conjuntos que torchvision descarga:
+> **50,0 %** en Fashion-MNIST y en MNIST, **32,5 %** en EMNIST-Letters y
+> **27,8 %** en SVHN. **Ninguno de los cuatro cae entre 70 y 90**: no es que el
+> valor por defecto estuviera mal elegido, es que la verdad **no era
+> representable** en ese control.
+>
+> En su lugar, la barra global muestra un texto no interactivo con los tamaños
+> de los dos conjuntos cargados y el porcentaje que sale de ellos, por ejemplo
+> `10000 train · 10000 test (50 %)`. Los números salen de los cargadores del
+> motor, **no de constantes**: si mañana cambia el recorte, el texto cambia solo.
+>
+> **La fila de la tabla no se borra porque la decisión sigue abierta**: lo que no
+> se ha decidido es **qué significaría mover ese reparto** —rehacer la división
+> de los conjuntos, o mover el recorte de `N_TRAIN_DEFECTO`—. Las constantes del
+> rango siguen en `config.py`, sin uso, esperando esa decisión.
+>
+> ⚠️ **La flecha de la notación de arquitectura tampoco es la de arriba.** El
+> diagrama escribe `Conv(8)→Pool→…` con la flecha U+2192, y la fuente incrustada
+> de Dear PyGui no la cubre: saldría como `?` en pantalla, que es **I17** otra
+> vez. En pantalla se dibuja con `->` en ASCII. El punto medio (U+00B7) sí está
+> confirmado y es el separador que usa el proyecto.
+
 ### 3.2 Pestañas de módulos
 
 Cinco pestañas debajo de la barra global. Solo un módulo activo a la vez.
@@ -145,6 +175,22 @@ Cinco pestañas debajo de la barra global. Solo un módulo activo a la vez.
 ```
 
 Al cambiar de pestaña con entrenamiento activo: detener entrenamiento, mantener dataset y semilla, regenerar enjambre con la configuración del nuevo módulo, transicionar a IDLE.
+
+> ⚠️ **Corregido — I30: NO SON PESTAÑAS, son cinco botones en fila.** Dear PyGui
+> 2.3.1 **no deja deshabilitar una pestaña**: ni `add_tab_bar`, ni `add_tab`, ni
+> `add_tab_button` aceptan `enabled`, y aunque leer la configuración de un
+> `tab_bar` devuelve esa clave con valor `True`, escribirla se rechaza con un
+> error del binario. Un `tab_bar` no puede a la vez **verse deshabilitado** y
+> **no hacer nada al pulsarlo**; un botón deshabilitado cumple las dos.
+>
+> **El aspecto en pantalla es el de una fila de pestañas** y la conducta descrita
+> arriba es la que tendrán cuando se conecten. Lo que cambia es el widget, y con
+> él el precio: conectarlas **no será añadir un `callback`**, habrá que decidir
+> si se quedan como botones o se migran, y esa migración toca el reparto
+> vertical de la ventana.
+>
+> ⚠️ **Hoy el resaltado del módulo activo NO SE VE en pantalla** (**I29**),
+> aunque el tema esté enlazado solo a ese botón. Causa sin establecer.
 
 ### 3.3 Cuatro paneles principales
 

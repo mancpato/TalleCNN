@@ -96,6 +96,38 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 - Cinco pestañas de módulos debajo de la barra global
 - Logo "TalleCNN" en barra global
 
+> ⚠️ **ESTAS DOS LÍNEAS SE SALTARON AL HACER LA ETAPA 1, y se completan fuera de
+> orden en `8401663` y `0755fd6`, ya terminada la Etapa 4.** La barra global que
+> la Etapa 1 dejó llevaba **el logo y un texto informativo vacío**, sin ningún
+> control, y las cinco pestañas de módulo **no existían en ninguna parte**.
+> `PROGRESO.md` marcaba la sección con visto bueno y describía `ui.py` como
+> "interfaz completa"; ese visto bueno era falso y está corregido allí.
+>
+> **PRIMERA TANDA, HECHA (D94–D100)**: los controles de §3.1 y la fila de §3.2,
+> **todos inertes** — se dibujan y se deshabilitan, sin un solo `callback`. Se
+> define además el **tema deshabilitado** del proyecto, que nunca se había
+> definido y sin el cual la tabla de §9.3 entera —§1.3 de este plan— no se
+> habría podido ver funcionar.
+>
+> **Dos desviaciones respecto a lo que estas líneas piden**, las dos con su
+> motivo en `PROGRESO.md`: la fila de módulos son **cinco botones y no una barra
+> de pestañas**, porque Dear PyGui no deja deshabilitar una pestaña (**I30**); y
+> el **deslizador de reparto no existe** — en su lugar hay un texto con los
+> tamaños reales de los conjuntos, porque el reparto real (50,0 % / 50,0 % /
+> 32,5 % / 27,8 % según el conjunto) **no cabe en el rango 70–90** que ese
+> deslizador ofrecía (**D100**).
+>
+> **SEGUNDA TANDA, PENDIENTE**: los controles específicos de cada módulo
+> (§9.2), las miniaturas de los modelos dentro de Panel 3 (§9.1) y la casilla de
+> mostrar curvas de test. Se separan porque **esos sí cambian de forma al
+> cambiar de módulo**, y eso despierta el fallo mudo de la caché de idempotencia
+> que D97 evita en la primera tanda por construcción.
+>
+> ⚠️ **DOS SÍNTOMAS SIN CAUSA, que la segunda tanda hereda**: el desplegable de
+> conjunto de datos **sigue mostrando un solo elemento** (**I28**) y el botón
+> del módulo activo **sigue sin distinguirse** de los otros cuatro (**I29**).
+> Los dos se dieron por resueltos en el informe de `0755fd6` y **no lo están**.
+
 ### 1.2 Máquina de estados
 
 - Variable global `estado: 'IDLE'|'RUNNING'|'PAUSED'|'CONVERGED'` en `estados.py`
@@ -107,6 +139,21 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 
 - Implementar la tabla de §9.3 completa: cada control tiene un tag y `configurar_controles(estado)` recorre todos los tags aplicando `enabled=True/False`
 - Verificar cada combinación de la tabla antes de avanzar — los errores aquí aparecen como controles que se pueden usar cuando no deberían
+
+> ⚠️ **DOS COSAS QUE ESTA SECCIÓN DABA POR HECHAS Y NO LO ERAN**, descubiertas al
+> construir el armazón inerte de §1.1 y registradas en `PROGRESO.md`:
+>
+> **`enabled=False` no basta para que un control se vea deshabilitado.** Hay que
+> definir además el **tema deshabilitado** con `theme_component(...,
+> enabled_state=False)`; sin definirlo está vacío y un control apagado se dibuja
+> **idéntico** a uno vivo. Ya está definido (**D98**), y sin eso esta tabla
+> entera habría sido invisible: un control apagado por estar la aplicación
+> entrenando habría parecido pulsable.
+>
+> **`enabled=False` tampoco bloquea la interacción** (**I27**): apaga el
+> callback, pero el desplegable se abre y un deslizador se arrastra. La segunda
+> viñeta de arriba —"controles que se pueden usar cuando no deberían"— describe,
+> sin saberlo, un estado que Dear PyGui **no permite evitar** por esta vía.
 
 ### 1.4 Sistema de notificaciones
 

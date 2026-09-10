@@ -139,14 +139,18 @@ No es estilo: cada una cierra un modo de fallo concreto, documentado en
 - Las guardas usan `RuntimeError`, nunca `assert`.
 - Los commits de documentación van separados de los de código, y ningún commit
   lleva trailers de ninguna clase (D53).
-- **El siguiente identificador libre —D##, I##, RP##, A##— se busca EN LOS DOS
-  SITIOS**, `PROGRESO.md` y los comentarios del código, y se toma el mayor.
-  Porque los commits de documentación van separados de los de código, entre
-  escribir una decisión en un comentario y recogerla en `PROGRESO.md` pasan
-  días, y durante esa ventana `PROGRESO.md` no es autoridad sobre cuántos
-  identificadores hay, aunque siga siéndolo sobre qué dice cada uno. Ocurrió al
-  cerrar §4.4: cuatro decisiones y una incidencia estaban huérfanas y se habrían
-  reutilizado. Ver A11 en `PROGRESO.md`.
+- **El siguiente identificador libre —D##, I##, RP##, A##— se busca EN LOS
+  CUATRO SITIOS** y se toma el mayor: `PROGRESO.md`, los comentarios del código,
+  **los mensajes de commit**, y la especificación más el plan. Porque los
+  commits de documentación van separados de los de código, entre escribir una
+  decisión y recogerla en `PROGRESO.md` pasan días, y durante esa ventana
+  `PROGRESO.md` no es autoridad sobre cuántos identificadores hay, aunque siga
+  siéndolo sobre qué dice cada uno. Ocurrió dos veces: al cerrar §4.4 había
+  cuatro decisiones y una incidencia huérfanas, y al cerrar el armazón de
+  controles, siete decisiones y una incidencia.
+  **Los formatos no son uniformes y un patrón que solo busque uno devuelve un
+  máximo demasiado bajo**: en `PROGRESO.md`, A1–A8 son texto en negrita y A9 en
+  adelante son encabezados. Ver A11 en `PROGRESO.md`.
 - La documentación explica el código a quien lo lea meses después. No es acta
   de la sesión.
 
@@ -196,24 +200,50 @@ con el mosaico de los mapas de esa capa en viridis, el lado de miniatura
 calculado al dibujar y compartido entre las pestañas del modelo, y la
 normalización hecha por capa.
 
+**La PRIMERA TANDA del armazón de controles está hecha** (D94–D100), en
+`8401663` y `0755fd6`. La barra global de §3.1 y la fila de módulos de §3.2
+**nunca se habían construido** —se saltaron al empezar la Etapa 1 y todo lo
+demás se levantó encima—, así que esto completa una parte de la Etapa 1 fuera de
+orden. Todo está **inerte**: se dibuja y se deshabilita, sin un solo
+`callback`.
+
+De paso apareció el hallazgo que más lejos llega: **el tema deshabilitado del
+proyecto estaba sin definir**, así que un control apagado se dibujaba idéntico a
+uno vivo. Eso habría hecho invisible la tabla entera de §9.3 el día que los
+controles se conectaran.
+
+⚠️ **DOS INCIDENCIAS VIVAS de esa tanda, y las dos se dieron por resueltas en un
+informe cuando no lo estaban**: el desplegable de conjunto de datos **sigue
+mostrando un solo elemento** (I28) y el botón del módulo activo **sigue sin
+distinguirse** de los otros cuatro (I29). En los dos casos el cableado está
+comprobado —el desplegable tiene los cuatro conjuntos en su configuración, y
+solo el botón activo tiene tema propio— y **la causa no está establecida**.
+
 **El último commit publicado es `1ca134a`**, comprobado con `git ls-remote` y no
-con el log local. **Hay dos commits locales sin publicar por delante**: `de43419`,
-el acabado de la galería, y el de documentación que cierra §4.4.
+con el registro local. **Hay cuatro commits locales sin publicar por delante**:
+`de43419`, `73e1e18`, `8401663` y `0755fd6`, más el de documentación que cierra
+esta tanda.
+
+**Lo siguiente es la SEGUNDA TANDA del armazón**: los controles específicos de
+cada módulo (§9.2), las miniaturas de los modelos dentro de Panel 3 (§9.1) y la
+casilla de mostrar curvas de test. Se separaron porque **esos sí cambian de
+forma al cambiar de módulo**, y eso despierta un fallo mudo de la caché de
+idempotencia que la primera tanda evitaba por construcción (D97).
+
+Arrastra además dos deudas con fecha. La incidencia del alias que no se libera
+(I26) está resuelta en la galería pero **sigue viva en la rejilla del
+enjambre**, y se dispara en cuanto exista el selector de módulo o el de dataset.
+Y conectar los cinco módulos **no será añadir un `callback`**: son botones y no
+una barra de pestañas, porque Dear PyGui no deja deshabilitar una pestaña
+(I30).
 
 Lo que quedó **fuera de §4.4 y es subtarea propia, no deuda**: el sub-panel del
 autoencoder, porque el paquete visual no transporta la reconstrucción, y el
-control en pantalla de las tres políticas de normalización, que necesita el
-armazón de controles. Aplazado y no descartado: renombrar las pestañas Conv1 y
-Conv2.
+control en pantalla de las tres políticas de normalización. Aplazado y no
+descartado: renombrar las pestañas Conv1 y Conv2.
 
 De §4.3.c sigue en pie que la marca de la época cero (D86) y el aviso emergente
 de normalización (D87) quedaron **descartados, no pendientes**.
-
-**Lo siguiente es el armazón de controles**, y arrastra una deuda con fecha: la
-incidencia del alias que no se libera (I26) está resuelta en la galería pero
-**sigue viva en la rejilla del enjambre**, donde hoy no se dispara solo porque
-ni el módulo ni el dataset tienen selector. En cuanto exista cualquiera de los
-dos, se dispara.
 
 **Dos restos sobre los colores del vocabulario de estado**, y la distinción
 entre ellos importa. Confirmado: solo se había visto el **ámbar**, porque en las
