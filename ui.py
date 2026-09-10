@@ -394,24 +394,59 @@ def construir_tema_global() -> int:
         # se arrastraba y el desplegable se abría—, así que al menos se le quita
         # la señal de "esto reacciona": un control que no se ilumina al pasar
         # por encima invita mucho menos a pulsarlo.
-        with dpg.theme_component(dpg.mvAll, enabled_state=False):
-            for col in (dpg.mvThemeCol_Text, dpg.mvThemeCol_TextDisabled):
-                dpg.add_theme_color(col, config.COLOR_ATENUADO,
-                                    category=dpg.mvThemeCat_Core)
-            for col in (dpg.mvThemeCol_FrameBg, dpg.mvThemeCol_FrameBgHovered,
-                        dpg.mvThemeCol_FrameBgActive, dpg.mvThemeCol_Button,
-                        dpg.mvThemeCol_ButtonHovered,
-                        dpg.mvThemeCol_ButtonActive,
-                        dpg.mvThemeCol_Header, dpg.mvThemeCol_HeaderHovered,
-                        dpg.mvThemeCol_HeaderActive):
-                dpg.add_theme_color(col, config.COLOR_DESHABILITADO_FONDO,
-                                    category=dpg.mvThemeCat_Core)
-            dpg.add_theme_color(dpg.mvThemeCol_SliderGrab,
-                                config.COLOR_BORDE,
-                                category=dpg.mvThemeCat_Core)
-            dpg.add_theme_color(dpg.mvThemeCol_SliderGrabActive,
-                                config.COLOR_BORDE,
-                                category=dpg.mvThemeCat_Core)
+        # ⚠️ UN COMPONENTE POR TIPO, Y NO UN `dpg.mvAll`. El comodín NO
+        # DISCRIMINA: declarado con `enabled_state=False` no se aplica, y un
+        # control deshabilitado sigue recibiendo el componente HABILITADO.
+        # MEDIDO leyendo el color real de los píxeles de la ventana — con un
+        # magenta chillón puesto en el componente habilitado, el botón del dado
+        # y los botones de módulo inactivos salieron magenta. El mismo
+        # `enabled_state=False` sobre un TIPO CONCRETO sí se aplica, y eso
+        # también está medido: el tema propio del módulo activo, que es de tipo
+        # `mvButton`, entró correctamente en la misma corrida.
+        #
+        # LA LISTA DE TIPOS VIVE EN config.TIPOS_DESHABILITABLES, en un solo
+        # sitio, y allí está escrito el precio: un tipo que falte hace que ese
+        # widget nazca con aspecto normal aunque esté deshabilitado, sin error y
+        # sin aviso.
+        #
+        # Los nombres se resuelven aquí con getattr y no llegan ya resueltos
+        # porque config.py no importa dearpygui y no debe — si lo hiciera,
+        # importar `visual` o `estados` arrastraría Dear PyGui detrás y la
+        # frontera que permite ejercerlos sin abrir ventana se rompería.
+        for nombre_tipo in config.TIPOS_DESHABILITABLES:
+            tipo = getattr(dpg, nombre_tipo, None)
+            if tipo is None:
+                raise RuntimeError(
+                    f"construir_tema_global: config.TIPOS_DESHABILITABLES "
+                    f"nombra {nombre_tipo!r}, que no existe en dearpygui "
+                    f"{dpg.get_dearpygui_version()}. La lista guarda NOMBRES "
+                    f"porque config.py no puede importar dearpygui, así que un "
+                    f"nombre mal escrito no falla al cargar el módulo: falla "
+                    f"aquí, que es donde se resuelve.")
+            with dpg.theme_component(tipo, enabled_state=False):
+                for col in (dpg.mvThemeCol_Text, dpg.mvThemeCol_TextDisabled):
+                    dpg.add_theme_color(col, config.COLOR_ATENUADO,
+                                        category=dpg.mvThemeCat_Core)
+                # LOS TRES ESTADOS AL MISMO VALOR — reposo, ratón encima y
+                # pulsado. No es adorno: un control deshabilitado que se
+                # OSCURECE al pasar el ratón está diciendo que reacciona, y con
+                # I27 —deshabilitar no bloquea la interacción— esa es la única
+                # señal que se le puede quitar desde aquí.
+                for col in (dpg.mvThemeCol_FrameBg,
+                            dpg.mvThemeCol_FrameBgHovered,
+                            dpg.mvThemeCol_FrameBgActive,
+                            dpg.mvThemeCol_Button,
+                            dpg.mvThemeCol_ButtonHovered,
+                            dpg.mvThemeCol_ButtonActive,
+                            dpg.mvThemeCol_Header,
+                            dpg.mvThemeCol_HeaderHovered,
+                            dpg.mvThemeCol_HeaderActive):
+                    dpg.add_theme_color(col, config.COLOR_DESHABILITADO_FONDO,
+                                        category=dpg.mvThemeCat_Core)
+                for col in (dpg.mvThemeCol_SliderGrab,
+                            dpg.mvThemeCol_SliderGrabActive):
+                    dpg.add_theme_color(col, config.COLOR_BORDE,
+                                        category=dpg.mvThemeCat_Core)
     return tema
 
 
@@ -633,9 +668,12 @@ def construir_modulos():
             # todavía, así que no debe iluminarse al pasar por encima.
             for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered,
                         dpg.mvThemeCol_ButtonActive):
-                dpg.add_theme_color(col, config.COLOR_BOTON,
+                dpg.add_theme_color(col, config.COLOR_MODULO_ACTIVO,
                                     category=dpg.mvThemeCat_Core)
-            dpg.add_theme_color(dpg.mvThemeCol_Text, config.COLOR_TEXTO,
+            # Texto claro sobre el azul pizarra. Se reusa COLOR_FONDO, que es el
+            # tono más claro del tema, en vez de inventar una constante para un
+            # solo uso.
+            dpg.add_theme_color(dpg.mvThemeCol_Text, config.COLOR_FONDO,
                                 category=dpg.mvThemeCat_Core)
 
     activo = orq.motor.modulo_activo

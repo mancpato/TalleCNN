@@ -601,6 +601,58 @@ ETIQUETAS_MODULO    = ("Kernel", "Filtros", "Profundidad", "Pooling",
 COLOR_BOTON = (55, 138, 221, 200)
 
 # ── §9.3 Aspecto de un control deshabilitado (D98) ──────────────────────────
+# ⚠️ LOS TIPOS DE WIDGET QUE RECIBEN EL TEMA DESHABILITADO, Y VIVEN AQUÍ EN UNA
+# SOLA LISTA PORQUE EL PRECIO DE OLVIDAR UNO ES MUDO. Añadir a la interfaz un
+# widget de un tipo que NO esté en esta lista hace que ese widget **nazca con
+# aspecto normal aunque esté deshabilitado**: no hay error, no hay aviso, y lo
+# único que se ve es un control apagado que parece pulsable. Ése es el precio de
+# esta solución, y por eso la lista está en un sitio y no repartida por ui.py.
+#
+# POR QUÉ HAY LISTA Y NO UN COMODÍN. El componente de tema declarado con
+# `dpg.mvAll` y `enabled_state=False` **NO se aplica**: medido leyendo el color
+# real de los píxeles de la ventana, un botón deshabilitado salía pintado con el
+# componente HABILITADO. El mismo `enabled_state=False` declarado sobre un TIPO
+# CONCRETO sí funciona — también medido, en el tema propio del botón de módulo
+# activo. El fallo está acotado a esa combinación, no al mecanismo.
+#
+# ⚠️ ESTO NO EXPLICA POR QUÉ EL COMODÍN NO DISCRIMINA, y conviene decirlo en vez
+# de dejarlo insinuado: la solución se apoya en lo que la medición demostró que
+# funciona, no en entender el fallo. Si algún día alguien lee la fuente del
+# paquete instalado y encuentra la causa, **el comodín vuelve y esta lista se
+# borra**.
+#
+# SON NOMBRES Y NO LAS CONSTANTES, por la misma razón que LUT_CAM guarda el
+# nombre de la tabla de color y no la tabla: config.py no importa dearpygui y no
+# debe. Si lo hiciera, importar `visual` o `estados` —que sí importan config—
+# arrastraría Dear PyGui detrás, y la frontera que permite ejercerlos desde una
+# consola sin abrir ventana se rompería sin que nadie lo notase. Los resuelve
+# ui.construir_tema_global con getattr, y un nombre inventado lanza allí.
+#
+# LA LISTA SALE DE RECORRER LOS add_* DE ui.py, no de la documentación de Dear
+# PyGui: son los cuatro tipos que la interfaz usa HOY y que pueden estar
+# deshabilitados. Los demás que aparecen —espaciadores, separadores, listas de
+# dibujo, imágenes, texturas y manejadores— no tienen aspecto deshabilitado que
+# pintar. En cuanto §9.2 traiga casillas o botones de radio, hay que añadirlos.
+TIPOS_DESHABILITABLES = ("mvButton", "mvCombo", "mvSliderInt", "mvText")
+
+# Color de fondo del botón del MÓDULO ACTIVO (§3.2). Azul pizarra oscuro, con
+# el texto en COLOR_FONDO encima.
+#
+# ⚠️ NO PUEDE SER COLOR_BOTON, que es lo que había y por lo que el módulo activo
+# no se distinguía: ése es el color con el que se dibuja CUALQUIER botón normal,
+# así que el resaltado dependía por completo de que los otros cuatro bajaran de
+# tono, y mientras el tema deshabilitado no llegaba, los cinco salían idénticos.
+# Con un color propio, el activo destaca por sí mismo aunque el resto falle.
+#
+# ⚠️ MISMA REGLA DE EXCLUSIVIDAD QUE D85, la del vocabulario de estado: no
+# repite ninguno de los cinco colores de estado, ninguno de los de las cinco
+# paletas de identidad de módulo, ni el hueco de la galería (D92), ni el botón
+# normal. Comprobado contra la lista entera. El más cercano es COLOR_TEXTO, a 59
+# de distancia euclídea en RGB, y ése nunca es un relleno; de colores que sí se
+# usan como relleno, los más cercanos son el azul de Pooling "Max 2×2" a 67 y el
+# teal de la variante V5 a 69.
+COLOR_MODULO_ACTIVO = (45, 74, 105, 255)
+
 # Fondo de marco y de botón de cualquier control que esté deshabilitado. El
 # texto de esos controles usa COLOR_ATENUADO, que ya existía en el tema y hasta
 # ahora no estaba atado a nada.
