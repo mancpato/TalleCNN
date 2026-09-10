@@ -431,7 +431,8 @@ técnicas:
     - **(4b) el cableado** — `dbe4e48`: `config.MARGEN_INTERIOR_PANEL` y `config.LUT_CAM`; en `ui.py`, `sincronizar_celdas`, `marcar_geometria_sucia`, `_medir_franja`, `_destruir_rejilla` y `al_redimensionar`. **Los primeros píxeles.**
     - **(4c) los adornos y la limpieza** — `28faa2e` la clave viajando por las colas (**D76**, **arregla I20**, arnés `verificar_43b_clave.py` **4/4**); `8cbb1b8` los bordes de color y el clic (`app.seleccionar_modelo`, `ui._cb_clic_enjambre`); `b429ca4` la retirada de las **dos** instrumentaciones temporales.
   **37 verificaciones en seis arneses**, más la corrida con pantalla en la PCU: tres celdas con mapas visiblemente distintos, refresco por época, negro al arrancar y al reiniciar, bordes de color con el grueso saltando al clic, clic fuera sin efecto y redimensionado sin recorte.
-  **`MARGEN_INTERIOR_PANEL` quedó VALIDADO por medición independiente**: la lista de dibujo mide **750×172** sobre un Panel 1 de 768×479, así que los cuatro lados de celda pasan de estimados a medidos —**138, 138, 118 y 86**—, cambiando exactamente los dos que cortaba el ancho.
+  **La lista de dibujo mide 750×172** sobre un Panel 1 de 768×479, así que los cuatro lados de celda pasan de estimados a medidos —**138, 138, 118 y 86**—, cambiando exactamente los dos que cortaba el ancho.
+  ⚠️ **CORREGIDO en §4.4: esta línea decía que esa medición dejaba `MARGEN_INTERIOR_PANEL` VALIDADO, y era falso.** El argumento —768 − 18 = 750, luego el descuento es exacto— es **circular**: `ui.sincronizar_celdas` configura esa lista de dibujo con el ancho que sale de restar **la propia constante**, así que medir el resultado solo demuestra que Dear PyGui concede lo que se le pide. La medición **independiente**, de §4.4, dice que un hijo que pide estirarse dentro de Panel 1 recibe **767 px empezando en x=0** y que la lista del enjambre ya está pegada al borde: el relleno real es de **1 px**. La constante se queda en 18 —mover una rejilla publicada por 17 px no compensa—, pero **no está validada**, y una validación falsa es peor que ninguna porque le dice al siguiente que no mire. Los cuatro lados de celda **siguen siendo correctos**: son los que la rejilla usa hoy. Ver **A10** en `PROGRESO.md`.
   **Decisiones nuevas, no previstas al abrir**: **D75** y **D76**, que cruzan la frontera del canal visual — ver el aviso del punto de partida y `PROGRESO.md`.
 - **§4.3.c — los adornos por celda (D77–D87)** ✅ **CERRADA**: el **rótulo de dos líneas** bajo cada celda —clase predicha, probabilidad y época **efectiva de ese modelo**— y la **barra de estado** superpuesta al pie de la imagen, que es la que separa en pantalla "celda fallida" de "aún no ha llegado nada". La marca de la época cero y el aviso de normalización **quedaron descartados** por **D86** y **D87**; no son pendientes.
   **✅ LAS DOS DEUDAS QUE LA BLOQUEABAN ESTÁN CERRADAS.** Bloquearon de verdad, y por eso no se borra que lo hacían:
@@ -499,7 +500,35 @@ técnicas:
 > `pool_despues` — los hooks y la extracción de feature maps deben
 > localizar las capas Conv por escaneo de tipo (`isinstance(m, nn.Conv2d)`), nunca por índice fijo.
 
+✅ **CERRADA (D88–D93).** Cuatro commits de código: `34b6e70` el arnés de medición
+del espacio de Panel 1, `156d468` las constantes y las dos funciones puras de
+`visual.py`, `1ca134a` el cableado en `ui.py`, `de43419` el acabado —techo de
+lados y color del hueco—. Detalle y alternativas rechazadas en `PROGRESO.md`,
+§4.4.
+
+**Lo que se construyó**: una pestaña por bloque Conv del modelo seleccionado, con
+**una textura por capa** (D88) y el mosaico compuesto por `visual.componer_mosaico`;
+el **lado de miniatura se calcula al dibujar** tomando el mayor candidato que quepa
+(D89) y es **común a todas las pestañas** de un modelo (D93); la **normalización es
+por capa** (D90); el espacio del carrete y del deslizador se **reserva desde ahora**
+aunque no existan (D91); y el **color del hueco** es un gris neutro, que es un color
+que viridis no puede producir (D92).
+
+**Lo que queda fuera y no es deuda de §4.4, sino subtarea propia:**
+
+- **El sub-panel "Latente"** del AE. El paquete visual **no transporta hoy la
+  reconstrucción**, así que no es cuestión de dibujarla: hay que ampliar antes el
+  canal entre hilos.
+- **El control en pantalla de las tres políticas de normalización.** §4.4 deja fija
+  la de por capa (D90) y el control necesita el armazón de controles.
+- ⚠️ **APLAZADO, NO DESCARTADO: renombrar las pestañas.** "Conv1" y "Conv2" se
+  quedan como están por decisión explícita. Un nombre que dijera también el número
+  de filtros o la resolución nativa —que es lo que un alumno necesita para leer el
+  mosaico— es una mejora real, pero se decide cuando la galería se haya visto en
+  clase, no antes.
+
 - Sub-paneles "Conv1".."ConvN" generados dinámicamente, uno por cada bloque Conv del modelo seleccionado (N = `len(arquitectura['filtros'])`, 1 a 3): galería de N_filtros texturas 48×48 por sub-panel, colormap `viridis`
+  ⚠️ **Corregido en §4.4**: no son "N_filtros texturas" sino **UNA por capa** (D88), y el lado no es 48 fijo sino **calculado** entre los candidatos de `config.LADOS_MINIATURA` (D89) — con el módulo por defecto salen **80 px** al arranque y **64 px** en ventana mínima.
 - Sub-panel "Latente" (solo si AE activo en el modelo seleccionado): imagen original + reconstruida + diferencia absoluta (colormap `hot`) + etiqueta de dimensiones del espacio latente ("32×8×8 = 2048 dims" para SVHN, D27) + L_rec de la última época
 - Los sub-paneles se muestran como pestañas o secciones con título; "Latente" aparece y desaparece dinámicamente según el modelo seleccionado; el número de sub-paneles Conv también cambia dinámicamente al cambiar el modelo seleccionado
 
@@ -660,6 +689,16 @@ técnicas:
 - Verificar que los paths de caché de datasets funcionan con `pathlib.Path` en Windows
 - Ejecutar el módulo Kernel con Fashion-MNIST: 3 modelos entrenan correctamente
 - Registrar cualquier diferencia de comportamiento respecto a PCU en `PROGRESO.md`
+- ⚠️ **DEUDA CONOCIDA QUE REVIENTA AQUÍ Y SOLO AQUÍ, anotada en §4.4.** Lo que
+  `datos.crear_dataloaders` pasa como `worker_init_fn` es `_init_fn`, una función
+  **LOCAL** definida dentro de esa misma función para inyectar la semilla, y una
+  función local **no es picklable**. Bajo `fork` (Linux) no se nota porque nada se
+  serializa; bajo `spawn` —que es el mecanismo de Windows— **falla al arrancar el
+  primer worker**, con `num_workers > 0`, es decir en cuanto haya GPU. El archivo
+  **ya conoce la regla**: el docstring de `datos._target_emnist` explica que está a
+  nivel de módulo precisamente por esto, y la aplica ahí y no aquí. **Arreglo**:
+  `functools.partial(_worker_init_fn, semilla_base=semilla)`. Es lo primero que hay
+  que tocar de esta sección, antes de cualquier prueba con GPU.
 
 ### 6.4 Casos borde y robustez
 

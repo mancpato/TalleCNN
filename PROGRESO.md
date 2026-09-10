@@ -3267,8 +3267,221 @@ como se hizo con el clic. Cuesta más de lo que informa.
 
 ---
 
+### §4.4 — la galería del modelo seleccionado (D88–D93) ✅ CERRADA
+
+El nivel inferior de Panel 1 muestra los mapas de características del modelo
+seleccionado, repartidos en una pestaña por bloque convolucional —de una a
+tres— con el mosaico de esa capa dentro, en `viridis`. Cuatro commits de
+código: `34b6e70` el arnés de medición, `156d468` las constantes y las
+funciones puras, `1ca134a` el cableado, `de43419` el acabado.
+
+Queda **fuera y sin construir**: el sub-panel del autoencoder de §7.3 —imagen
+original, reconstruida y diferencia—, porque el paquete visual no transporta
+hoy la reconstrucción, y el control en pantalla de las tres políticas de
+normalización, que necesita el armazón de controles. Ninguna de las dos es
+deuda de esta subtarea: son subtareas propias.
+
+#### D88 — una textura por CAPA, no una por filtro
+
+Cada pestaña tiene una sola textura dinámica, del tamaño del mosaico completo,
+y `visual.componer_mosaico` la rellena entera.
+
+**Alternativa rechazada: una textura por filtro.** Con 128 filtros —el máximo
+del proyecto, Filtros ×4 sobre SVHN— y tres capas serían hasta **384 texturas
+creadas y destruidas en cada clic del enjambre**. Ese trabajo **falla en
+silencio**: una etiqueta reutilizada o una textura huérfana no lanzan nada,
+pintan una miniatura vieja donde debería haber una nueva, y el alumno compara
+con un filtro que ya no existe. Con una textura por capa hay tres cosas que
+gobernar y el fallo, si lo hay, **es visible**: la pestaña entera está mal, no
+una casilla dentro de ella.
+
+#### D89 — el lado de la miniatura se CALCULA al dibujar
+
+`visual.elegir_lado_miniatura` prueba los candidatos de `config.LADOS_MINIATURA`
+de mayor a menor y se queda con el **primero que quepa**. La política vive en el
+orden de esa constante, no dentro de la función.
+
+**Alternativa rechazada: una tabla fija de umbrales por número de filtros**
+—«hasta 16 filtros, 48 px; hasta 64, 32 px»—. Codificaría el rectángulo medido
+**un día concreto**, y ese rectángulo cambia por cuatro vías distintas: cuando
+lleguen el carrete (§7.4) y el deslizador (§7.5) y se coman su reserva, cuando
+se redimensione la ventana, y si alguna vez se corrige el margen interior del
+panel. Una tabla fija seguiría dando 32 px donde ya cabrían 48 **y nadie se
+enteraría**, porque un mosaico pequeño de más se ve correcto.
+
+#### D90 — la normalización por defecto es POR CAPA
+
+Un solo máximo sobre todos los mapas de la capa, y todo se divide por él. Sin
+restar mínimo: los valores vienen de después de un ReLU y son no negativos por
+construcción. Con máximo nulo no se divide y el mosaico sale oscuro, que es una
+capa entera apagada y un estado real de la época cero, no un error.
+
+**Alternativa rechazada: por mapa individual como valor de arranque.**
+Normalizar cada miniatura por su propio máximo **estira un filtro muerto hasta
+que parece activo**, y ése es precisamente el descubrimiento que el control de
+las tres políticas tiene que provocar en el alumno. Si es lo que sale por
+defecto, el alumno **no lo descubre**, porque es lo único que ha visto. Por
+modelo tampoco: capas distintas tienen escalas distintas y la profunda apagaría
+entera a la superficial.
+
+⚠️ **La trampa que obliga a que la división sea explícita**: `visual.aplicar_lut`
+recorta a [0,1] **en silencio**. Una normalización mal hecha no lanza nada —
+satura los mapas fuertes y deja los flojos donde estaban—, y el resultado es
+perfectamente plausible en pantalla.
+
+#### D91 — el espacio del carrete y del deslizador se reserva DESDE AHORA
+
+`config.RESERVA_CARRETE` (52 px, **provisional**: la §7.4 de la spec describe el
+carrete pero no fija ningún tamaño de miniatura, así que no hay de dónde
+derivarlo y responde por él §4.6) y `config.RESERVA_DESLIZADOR` (19 px,
+**medido**) se descuentan del espacio libre aunque ninguna de las dos piezas
+exista todavía.
+
+**Alternativa rechazada: usar todo el rectángulo ahora y encoger después.** El
+precedente es directo y del mismo proyecto: `visual.calcular_rejilla` descuenta
+la banda del rótulo desde §4.3.b, **antes de que hubiera un solo rótulo**, y por
+el mismo motivo — todo juicio visual hecho entre medias quedaría hecho **al
+tamaño equivocado**, y esa clase de conclusión no se revisa: se hereda.
+
+#### D92 — el color del hueco tiene que ser un color que el DATO NO PUEDA TOMAR
+
+`config.COLOR_HUECO_GALERIA` pinta las separaciones entre miniaturas y las
+casillas que sobran en la última fila. Pasa de `(48, 52, 58, 255)` a
+`(205, 205, 205, 255)`, un gris con los tres canales iguales.
+
+**Lo que estaba mal en el valor anterior**: un gris oscuro cae en la zona del
+**suelo de viridis**, que es exactamente donde cae un filtro apagado bajo D90.
+Hueco y filtro muerto se confundían, y son cosas distintas — uno dice que ahí no
+hay filtro, el otro que lo hay y no responde.
+
+**Lo que hace la regla demostrable y no una cuestión de gusto**: viridis es
+saturada de punta a punta y no produce ningún gris neutro en ningún punto de su
+recorrido. Medido sobre las 256 entradas de `visual.LUT_VIRIDIS`: **la entrada
+menos cromática de todas separa sus canales extremos en 67 niveles sobre 255**,
+y la media son **113**. Un gris de tres canales iguales tiene esa separación en
+**0**, así que es inambiguo por construcción y con margen de sobra.
+
+**Es la misma idea que D85**, la exclusividad del vocabulario de estado de la
+barra por celda. Allí ninguna paleta de módulo puede repetir un color que
+SIGNIFICA algo; aquí el hueco no puede tomar un color que el dato PRODUCE. En
+los dos casos lo que se protege es que un mismo valor no tenga dos lecturas.
+Comprobado que el gris no coincide con ninguno de los seis colores del
+vocabulario, ninguno de los de las cinco paletas de módulo ni ninguno del tema;
+el más cercano es `COLOR_BORDE`, a 12 de distancia euclídea en RGB, y esa
+cercanía se acepta porque los dos son cromo de la interfaz y ninguno es dato.
+
+**El techo de los lados, en el mismo commit.** `config.LADOS_MINIATURA` pasa de
+`(48, 32, 24, 16)` a `(96, 80, 64, 48, 32, 24, 16)`. El 48 venía de la §7.3 de
+la spec, escrita **antes de que nadie midiera** Panel 1. Con las medidas reales
+el caso corriente del programa —16 filtros, la segunda capa de Kernel, Pooling y
+Variantes— cabe a **80 px al arranque** y a **64 px en ventana mínima**, y se
+estaba dibujando a 48 dejando más de 130 px de alto vacíos.
+
+Dos consecuencias que son esperadas y no fallos, anotadas en el comentario de la
+constante para que se lean antes de que alguien las "arregle": al redimensionar
+la ventana las miniaturas cambian **de tamaño** y no solo de número de columnas
+—antes no se notaba porque el techo de 48 se alcanzaba en los dos tamaños—, y a
+80 px los mapas de la segunda capa se ven **muy a bloques**, porque son de 14×14
+nativos y **D40** dice que esa diferencia de resolución se le declara al alumno
+y no se corrige.
+
+#### D93 — todas las pestañas de un modelo comparten el LADO de miniatura
+
+El lado se calcula una sola vez, sobre la capa con **más filtros**, y las demás
+capas resuelven sus columnas y filas con ese lado ya fijado.
+
+**Motivo**: si el lado cambiara al pasar de una pestaña a otra, el alumno vería
+crecer las miniaturas al cambiar de capa y **lo leería como una propiedad de la
+red**, cuando es una propiedad del reparto de espacio. Calculado sobre la capa
+más poblada, el lado cabe en todas por construcción.
+
+**Coste aceptado, y es visible**: una capa de pocos filtros deja su pestaña
+medio vacía. Con el módulo por defecto y el viewport de arranque, Conv1 ocupa
+**80 px de alto de una zona de 182** y Conv2 ocupa **164**.
+
+**Alternativa rechazada: un lado por capa**, que llenaría mejor cada pestaña a
+cambio de esa lectura falsa.
+
+**Esta decisión se tomó al implementar y no se declaró**: no tenía identificador
+en ninguna parte del código y se le pone aquí. Es el caso que el aprendizaje
+**A11** describe, visto desde el otro lado — allí sobraban identificadores en el
+código y faltaban aquí; aquí faltaba en los dos sitios.
+
+#### Medición de capacidad de Panel 1, y las formas reales de los mapas
+
+**Va en `PROGRESO.md` y no en `TalleCNNspec.md` por lo que cada archivo manda**:
+la spec es autoridad sobre **cómo se comporta el sistema**, y esto no es
+comportamiento sino **evidencia con fecha** — números que salieron de un
+instrumento concreto y que van a cambiar. Puestos en la spec, un lector futuro
+los leería como contrato.
+
+Medido con `experimentos/medir_44_espacio.py`, que **queda en el repositorio y
+es re-ejecutable** precisamente porque estos números caducan: el rectángulo se
+encoge en cuanto el carrete (§7.4) y el deslizador (§7.5) dejen de ser una
+reserva y pasen a ocupar su sitio.
+
+| Medida | Arranque 1280×800 | Mínimo 1100×720 |
+|---|---|---|
+| Panel 1 | 768×479 | 660×427 |
+| Bloque de título de Panel 1 | 27 px | 27 px |
+| Lista de dibujo del enjambre | 750×172 | 642×153 |
+| Libre bajo la franja, antes de reservas | 280 px de alto | 247 px |
+| **Rectángulo del mosaico**, ya descontadas las reservas y la barra de pestañas | **768×182** | **660×149** |
+
+**El espacio libre NO depende del número de modelos.** Medido con tres modelos
+(Kernel) y con ocho (Variantes): las cinco medidas salen **idénticas**. El
+motivo está en el código y no en la casualidad — `ui._medir_franja` calcula el
+alto de la franja como una **fracción del alto del panel** y el bloque de
+geometría configura la lista de dibujo con ese alto; ninguno de los dos mira
+cuántos modelos hay. El número de modelos solo mueve el **lado de la celda**
+dentro de la franja.
+
+**Dos altos de widget que no están en ninguna constante de Dear PyGui**: una
+fila de `add_slider_int` **con etiqueta** mide **19 px**, y una `add_tab_bar`
+con tres pestañas mide también **19 px**. El primero se pudo leer por dos vías
+independientes que coincidieron; el segundo solo por una, porque Dear PyGui
+2.3.1 **no expone `rect_size` en el estado de un `tab_bar`** (ni `rect_min` en
+el de un `child_window`), y hubo que medirlo como avance vertical entre dos
+marcas de 1 px.
+
+**Formas reales de los mapas del modelo base** (Fashion-MNIST, Kernel 3×3, dos
+bloques Conv): **Conv1, 8 filtros a 28×28; Conv2, 16 filtros a 14×14.**
+**Confirma D34**: el punto de captura está **antes** del pooling, así que la
+galería real es 28×28 y 14×14, no 14×14 y 7×7.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
+- ⚠️ **[§4.4] Los dos cargadores levantan y desmontan procesos, y lo hacen DOS
+  veces por época.** `datos.crear_dataloaders` construye `loader_train` **y**
+  `loader_test` con el mismo `num_workers` —4 en GPU— y **ninguno de los dos
+  lleva `persistent_workers`**, que por omisión es `False`. Así que cada época
+  levanta cuatro procesos para entrenar, los desmonta al agotar el iterador,
+  levanta otros cuatro para evaluar y los vuelve a desmontar: **cuatro
+  operaciones de proceso por época, no una**. Es **el volumen del problema de
+  I12** — el hilo de entrenamiento es sordo a la parada mientras cualquiera de
+  esas construcciones está en marcha, porque la guarda de D19 vive dentro del
+  bucle de lotes. **No se arregla aquí**: `persistent_workers=True` toca el
+  motor y §4.4 era dibujo. Anotado para que se decida junto con I12 y no antes.
+- ⚠️ **[§6.3, portabilidad] Lo que se le pasa al cargador como
+  `worker_init_fn` NO es serializable.** `datos._target_emnist` está a nivel de
+  módulo **y su docstring dice por qué**: *«debe ser picklable para
+  `num_workers>0` bajo 'spawn' (Windows/macOS)»*. El razonamiento es correcto y
+  el archivo lo tiene escrito. Pero **`crear_dataloaders` no lo aplica a la
+  otra función que cruza la misma frontera**: lo que recibe `worker_init_fn` es
+  `_init_fn`, una función **LOCAL definida dentro de `crear_dataloaders`** que
+  envuelve a `_worker_init_fn` para inyectarle la semilla, y una función local
+  **no es picklable**. Bajo `fork` —Linux— no se nota, porque los hijos heredan
+  el espacio de memoria y nada se serializa. Bajo `spawn` **reventaría al
+  arrancar el primer worker**. **Ancla al paso de portabilidad (§6.3) del
+  Plan**, que es donde el proyecto se plantea Windows. **Corrección cuando se
+  toque**: `functools.partial(_worker_init_fn, semilla_base=semilla)`, que sí
+  es serializable, o un objeto con `__call__`. **Por qué es una nota y no una
+  incidencia**: hoy no hay ningún camino que la ejecute, y el proyecto declara
+  Pop!\_OS y Ubuntu como plataforma. Lo que la hace anotable es que **el
+  archivo ya conoce la regla y la aplica en un sitio y no en el otro**, que es
+  la clase de asimetría que nadie vuelve a mirar.
 - ⚠️ **[§4.3] La caché de idempotencia de `ui.sincronizar_*` no sobrevive a la
   destrucción de widgets.** `sincronizar_controles` y `sincronizar_notificacion`
   recuerdan el último valor aplicado para no llamar a `dpg` 60 veces por
@@ -3826,6 +4039,72 @@ recuento de archivos, pero **no el texto**, y el fallo pasó. Corregirlo obligó
 reescribir un commit ya publicado y a un `push --force-with-lease`, que es lo
 que esta regla existe para no volver a necesitar.
 
+### A10 — una medición que el propio código produjo NO valida la constante de la que salió
+
+`config.MARGEN_INTERIOR_PANEL` estuvo marcado **«✅ VALIDADO EN LA PCU»** con
+este argumento: la lista de dibujo del enjambre midió **750** de ancho sobre un
+Panel 1 de **768**, y 768 − 18 = 750, luego el descuento sería exacto.
+
+**El argumento es CIRCULAR.** `ui.sincronizar_celdas` configura esa lista de
+dibujo con el ancho que sale de restar **esa misma constante**, así que medir el
+resultado de vuelta solo demuestra que **Dear PyGui concede lo que se le pide**.
+No mide ningún relleno. La medición y la constante no son independientes: una es
+función de la otra.
+
+**La medición independiente da otra cosa.** A un hijo que pide estirarse dentro
+de Panel 1 —un `add_button` con `width=-1`— Dear PyGui le concede **767 px
+empezando en x=0**, no 750. Y la lista de dibujo del enjambre **ya está pegada
+al borde izquierdo del panel**: su `rect_min.x` vale 0, el mismo que el del
+panel. El relleno interior real es de **1 px**, no de 18.
+
+**⚠️ EL ALCANCE DEL HALLAZGO ES LA MITAD DE LO QUE PARECE, y conviene fijarlo
+porque ya se dijo mal una vez.** La constante cuesta **17 px de ancho a la
+franja del enjambre**, que es quien pasa por `ui._medir_franja`. A la **galería
+no le cuesta ninguno**: mide el ancho de su propia zona y recibe el completo —
+**768 y 660**, no 750 y 642. Cualquier frase que diga "la constante cuesta 17
+px" sin nombrar a la franja está sobreestimando el daño al doble.
+
+**El valor NO se toca**, y eso es una decisión: mover la rejilla del enjambre
+—cerrada, publicada y con sus lados de celda ya juzgados en pantalla— para ganar
+17 px no compensa hoy. Lo que se corrigió es lo que el comentario **afirmaba**.
+
+**La regla que queda**: antes de escribir "validado" al lado de una constante,
+preguntarse **quién produjo el número medido**. Si lo produjo el mismo código
+que consume la constante, la medición no es evidencia — es un eco. Y una
+validación falsa **es peor que ninguna**: le dice al siguiente que no mire.
+
+### A11 — el siguiente identificador libre se busca EN LOS DOS SITIOS, no solo en PROGRESO.md
+
+Para D##, I##, RP## y A##: mirar `PROGRESO.md` **y los comentarios del código**,
+y tomar el mayor de los dos.
+
+**Motivo**: los commits de documentación van separados de los de código (D53),
+así que entre escribir una decisión en un comentario y recogerla aquí **pasan
+días**. Durante esa ventana `PROGRESO.md` **no es autoridad sobre cuál fue el
+último número usado**, aunque siga siendo el archivo que manda sobre las
+decisiones. Las dos cosas no son la misma: manda sobre **qué dice** cada
+identificador, no sobre **cuántos hay**.
+
+**Ocurrió, y por eso está escrito.** Al abrir el acabado de §4.4, `PROGRESO.md`
+llegaba hasta **D87** mientras el código ya gastaba **D88, D90 y D91** en
+comentarios y **D89** en un mensaje de commit. Mirar solo `PROGRESO.md` habría
+reutilizado cuatro identificadores, y el resultado no habría fallado: habría
+quedado una documentación con dos decisiones distintas bajo el mismo número, que
+es de las cosas que solo se descubren cuando alguien las cita.
+
+**No fue un caso aislado, que es el motivo de que la regla valga la pena.** El
+mismo barrido encontró **I25** —la remedida de la rejilla— viviendo en seis
+comentarios de `ui.py` y en un mensaje de commit, y **ausente por completo** de
+este archivo, que llegaba hasta I24. Llevaba huérfana desde antes de §4.4.
+
+**Y el barrido hay que hacerlo con cuidado**, porque los identificadores no
+tienen un formato único: en este archivo A1–A8 son texto en negrita y **A9 es un
+encabezado**, así que un patrón que solo busque uno de los dos deja fuera al
+otro y devuelve un máximo demasiado bajo. Pasó en este mismo barrido.
+
+**Va también en `CLAUDE.md`**, que es lo que se lee al arrancar una sesión sin
+memoria de las anteriores.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -3946,17 +4225,19 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 | ID | Descripción |
 |----|-------------|
-| I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. |
+| I26 | **`delete_item` no libera el alias en la misma pasada.** Borrar un item y volver a crear otro con el **mismo tag** dentro de la misma pasada revienta con `Alias already exists`, y no llega como una excepción tranquila: viene **envuelta en un `SystemError` desde el binario de Dear PyGui**, en medio del bucle de dibujo. **✅ RESUELTA EN LA GALERÍA** (§4.4): `ui._liberar_alias` suelta los alias **después** del borrado y antes de recrear, y la llaman `_destruir_galeria` y `_rehacer_texturas_galeria`. **❌ NO RESUELTA EN LA REJILLA DEL ENJAMBRE**, y es el motivo de que esta entrada exista en vez de quedarse en el comentario de la función que la arregla: `ui._destruir_rejilla` borra `TAG_REGISTRO_CELDAS` y `sincronizar_celdas` recrea acto seguido las texturas `tex_celda_{id}` con los mismos tags, exactamente el mismo patrón. **Hoy no lo pisa por una razón que caduca**: la firma del enjambre solo cambia al cambiar de **módulo** o de **dataset**, y hoy ninguna de las dos cosas tiene control en pantalla, así que la reconstrucción ocurre **una vez por sesión**, cuando las texturas todavía no existen y no hay alias que chocar. **Deja de ser cierto en cuanto exista el selector de módulo o el de dataset** — es decir, en cuanto se construya el armazón de controles, que es la subtarea siguiente. **Por qué se registra y no se arregla aquí**: el commit que la encontró era de §4.4 y tocar `_destruir_rejilla` metería una corrección de la rejilla dentro de la galería, escondiendo su procedencia. **Corrección cuando se toque**: la misma llamada a `ui._liberar_alias` con los tags de `_texturas_celda`, después del `delete_item`. **La galería la pisó a la segunda** porque rehace sus texturas en cada redimensionado; la rejilla no las rehace nunca. |
+| I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. **⚠️ ACTUALIZACIÓN §4.4 — HAY PATRÓN, Y UNA HIPÓTESIS DESCARTADA.** Reproducida con patrón por primera vez: **siete paradas seguidas funcionaron** (33, 38, 8, 42, 52, 157 y 43 ms), **todas dentro de una época**, y **la que falló cayó al cerrar la época**. **LO ESTABLECIDO LEYENDO EL DISCO, no midiendo**: la guarda cooperativa de **D19** vive **DENTRO** del bucle de lotes de `enjambre.paso_modelo`, así que el hilo **no puede mirar `evento_parada` hasta que el iterador del `DataLoader` le entrega el primer lote**. Durante la construcción de ese iterador el hilo es **sordo por construcción**, y esa construcción ocurre **al empezar cada época** — que es exactamente donde se detectó. Encaja con las siete rápidas: a media época el iterador ya existe y los lotes fluyen, y la guarda dispara en decenas de ms. **⚠️ HIPÓTESIS DESMENTIDA, anotada para que nadie la vuelva a proponer**: se propuso que los dos hilos se esperaban mutuamente —el de entrenamiento bloqueado escribiendo en una cola llena, el principal bloqueado esperándolo—. **NO PUEDE SER**: `app.cola_eventos` es un `queue.Queue()` **sin `maxsize`**, y en una cola sin límite `put()` **no puede bloquear**; y en `app.py` **no hay ni un `Lock` ni una espera sobre un `Event`** en el camino del hilo de entrenamiento — el único `join` es el del hilo principal sobre él. El orden invertido de las líneas de consola que la sugería se explica sin ella. **CRITERIO DE REAPERTURA, sin instrumentar nada**: el **orden de dos líneas** distingue los casos. La de reversión (`[D30] descartadas=…`) la imprime el **hilo de entrenamiento**; la de `[hilo] parada en N ms`, el **principal**. **Reversión primero** significa que el hilo oyó a tiempo; **advertencia primero y reversión después** significa que al vencer el plazo aún no había mirado el evento. Se **reabre** si aparece cualquiera de estas tres: que el tiempo de la advertencia sea **claramente mayor** que el plazo en vez de estar clavado en él, que salga **en medio de una época** y no al cerrarla, o que **el segundo clic deje de bastar**. **NO SE ARREGLA AHORA**, por proporción: el arreglo natural —mover la guarda antes del iterador, o `persistent_workers`— toca el hilo de entrenamiento, y §4.4 era dibujo. **✅ DESCARTADO EL MIEDO A DOS HILOS SOLAPADOS**: `app.arrancar_hilo` rechaza el arranque si ya hay uno vivo y notifica `MSG_HILO_OCUPADO`, y las dos transiciones que la llaman —`iniciar` y `continuar`— **revierten el estado** si falla. Ningún número medido en el proyecto está en duda por esa vía. |
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
 | I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. **⚠️ AMPLIACIÓN §4.3.c — UNA CITA VIVA MÁS, encontrada al auditar el alcance de un commit de documentación y registrada aquí SIN corregirla.** La §14 de `TalleCNNspec.md` cita `estados.EstadoApp` (`estados.py:28-39`) y afirma que tiene **7 campos**. **Las dos cosas son falsas hoy**: esas líneas son la constante `CONVERGED`, el diccionario `ETIQUETA_BOTON` y, en la última, el `class EstadoApp:`; la clase empieza después y tiene **9 campos**. **NO ES UNA DE LAS SEIS HISTÓRICAS** —las seis son `app.py:NNN` y viven en este archivo—, así que **no está protegida y SÍ se corrige** cuando se aborde I18, anclando **por símbolo** (`estados.EstadoApp`, sin números) y arreglando también el recuento de campos. **POR QUÉ SE REGISTRA AQUÍ EN VEZ DE ARREGLARSE ALLÍ**: el commit que la encontró tocaba la §14 por otra deuda (I22), y colar la corrección de una deuda ajena en el commit de otra cosa **esconde su procedencia** — es exactamente lo que I22 dice por escrito que no se haga. Pero dejarla sin anotar la habría perdido hasta un commit futuro que puede no llegar, así que **registrar la deuda sí entra**: eso es lo que esta entrada hace. |
 | I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. **⚠️ ACTUALIZACIÓN §4.3.b — LO QUE FALTABA YA NO ES INSTRUMENTAR.** La instrumentación pedida **YA EXISTE**: las líneas de entrenamiento imprimen la duración **por modelo y por época**, y en **todas** las corridas de §4.3.b los tres modelos se mantuvieron en **1.4–1.5 s**, **sin reaparición del pico**. **NO SE CIERRA**: una ausencia no es prueba, y el pico sigue siendo **n=1**. Lo que cambia es el *qué haría falta*: no hace falta instrumentar —eso está hecho—, hace falta **que vuelva a ocurrir**, y entonces es un bug, **o que pasen suficientes sesiones sin que ocurra**, y entonces se cierra como ruido. |
-| I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. |
+| I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. **⚠️ ACTUALIZACIÓN §4.4 — CONFIRMADA POR LECTURA, con la cita delante.** La transición a PAUSED **cuelga del éxito de la espera**, y está en `app.detener()`: `if not detener_hilo(): estados.notificar(...); return` — `estados.detener()`, que es la única línea que hace RUNNING → PAUSED, queda **después de ese `return`**. Por eso el botón sigue diciendo «Detener»: `ui.sincronizar_controles` lo repinta desde `estados.ETIQUETA_BOTON`, y el estado no se movió. Y por eso el **segundo clic es inmediato**: para entonces el hilo ya murió y `detener_hilo` sale por su primera rama, sin `join`. **LO QUE ESTO AÑADE**: el segundo clic no completa la parada anterior — **funciona porque el hilo ya se murió solo**. Entre el `return False` y ese clic, `motor.modelos` estuvo siendo escrito por un hilo que la aplicación creía detenido. **Sigue ABIERTA y sigue siendo distinta de I12**: I12 es que el hilo tarde de más, I21 es que cuando eso pasa no haya reintento. **NO SE ARREGLA AHORA**, por proporción y por la misma razón que ya registraba esta entrada: toca la máquina de estados. |
 
 
 ## BUGS / ISSUES RESUELTOS
 
 | ID | Descripción |
 |----|-------------|
+| I25 | **La rejilla del enjambre se quedaba del tamaño anterior para siempre al redimensionar.** ⚠️ **ENTRADA RETROACTIVA**: esta incidencia se resolvió en `1b4e525`, durante §4.3.c, y **su identificador vivía solo en seis comentarios de `ui.py` y en el mensaje de ese commit** — nunca llegó a este archivo, que se quedaba en I24. La encontró el barrido de identificadores de §4.4; ver **A11**. **La causa**: el redimensionado marca la geometría sucia en el **mismo** fotograma en que pide los tamaños nuevos con `configure_item`, pero `ui._medir_franja` pregunta por el tamaño **CONCEDIDO** —a propósito— y el concedido va **un fotograma por detrás** del pedido. El bloque de geometría recalculaba con las medidas **viejas**, apagaba la marca, y la medida buena llegaba al fotograma siguiente **sin nadie que la recogiera**. **El síntoma que despistaba**: un clic **sobre** una celda corregía la rejilla y un clic en el **hueco** no, porque `_cb_clic_enjambre` reusa `marcar_geometria_sucia` y `celda_en_punto` devuelve `None` en el hueco. **La corrección**: el bloque **(2-ter)** de `ui.sincronizar_celdas` **compara** la medida actual contra la que se pintó (`_medida_pintada`) y marca por su cuenta. **Se compara en vez de esperar un fotograma**, y eso es lo que la hace robusta: esperar ataría el arreglo a que el desfase sea de uno, que es lo medido hoy pero no algo que Dear PyGui prometa, y comparar funciona además cuando el gestor de ventanas concede algo distinto de lo que se pidió. **El patrón se reutilizó tal cual en §4.4** para la galería, con `_geometria_galeria` haciendo de `_medida_pintada`. |
 | I22 | **La §14 de la spec declara el diccionario de modelo con una clave MENOS de las que crea el código.** Falta **`usar_aug`**, ausente de `TalleCNNspec.md` §14 desde que entró en `enjambre._crear_modelo` con **`9064e7e`** (Etapa 3, §3.3). **Detectada al documentar §4.3.b**, contando las claves para añadir `grad_cam_recibido`. Con esa clave añadida en la misma pasada, **la spec declara 19 y el código crea 20**. **NO SE CORRIGIÓ ALLÍ A PROPÓSITO**: colar una clave de **Etapa 3** en el commit de cierre de una subtarea de **dibujo** escondería su procedencia, y el historial diría que `usar_aug` se documentó al pintar la rejilla — que es exactamente la clase de rastro falso que estas entradas existen para evitar. **POR QUÉ ES UNA INCIDENCIA Y NO UN OLVIDO**: una estructura de datos declarada **incompleta no falla, solo miente**. No hay excepción, no hay aviso y no hay forma de que una corrida la delate; lo único que hace es que quien lea la §14 para saber qué campos tiene un modelo **se lleve una respuesta incorrecta**, y ya costó **un turno entero de trabajo con la §14 en la mano**. Es la familia de **I06** y **I18**: información correcta en un sitio que **ya no dice lo que decía**. **CORRECCIÓN cuando se toque**: es **una línea** —añadir `usar_aug: bool` al bloque `modelos: list[{…}]` de la §14—, pero **su commit tiene que ser de documentación y propio**, y **citar `9064e7e`**, para que el registro diga las dos cosas: **cuándo entró la clave** y **cuándo se documentó**. Un arreglo de una línea metido de rebote en otro commit borra esa distancia, que es justamente el dato. **Conviene además contar el resto**: esta entrada nace de encontrar UNA clave sin declarar, y nadie ha verificado que sea la única discrepancia entre la §14 y las estructuras reales. **✅ CERRADA en el commit de higiene documental de §4.3.c.** `usar_aug` queda declarada en la §14, **entre `optimizador` e `historial`**, que es su posición en el diccionario real, y el commit **cita `9064e7e`** como pedía esta entrada: el registro dice ahora las dos cosas, **cuándo entró la clave** y **cuándo se documentó**, y la distancia entre ambas se conserva. **EL RECUENTO QUEDA CERRADO EN 20**, y esta vez comprobado **en las dos direcciones** —ninguna clave del código falta en la §14 y ninguna de la §14 sobra en el código—, que era la reserva con la que nació la entrada: *«nadie ha verificado que sea la única discrepancia»*. Lo era. **Y NO ERA EL ÚNICO DEFECTO DE LA §14**: en la misma pasada se encontró que `grad_cam_actual` estaba declarado `np.ndarray|None` cuando guarda el `ResultadoGradCAM` **entero** — una clave sin declarar y un tipo falso, en la sección que se consulta para escribir contra el diccionario de modelo. De ahí sale la regla que queda anotada en la §14: **cuando se toque el diccionario, se toca la §14 en el mismo commit**. |
 | I24 | **La clave de repintado no detectaba el primer paquete de la época CERO, y ese mapa no se pintaba nunca.** **QUÉ PASÓ**: la clave triple de **D73** no contenía `grad_cam_recibido`, así que no detectaba el paso de falso a cierto cuando la época no cambiaba. Y no cambia **justo en el arranque**: `grad_cam_epoca` nace valiendo cero y el primer paquete es de época cero, de modo que la clave era idéntica antes y después. Consecuencia: **el mapa de la época cero no se pintaba nunca**. La celda se quedaba negra hasta la primera época, y el desfase **no duraba unos fotogramas**: era permanente — sesenta fotogramas seguidos con cero repintados, y en reposo, sin pulsar Entrenar, no se repintaba jamás. **POR QUÉ NO SE VIO**: porque el síntoma se parecía a la conducta correcta. Una celda negra al arrancar es exactamente lo que **D74** manda pintar mientras no ha llegado nada, y a la primera época todo se ponía en su sitio. Y porque el diagnóstico **ya estaba escrito**: el comentario de `grad_cam_recibido` en `enjambre.py` explica con precisión que esa marca no se deduce de la época, **porque esa época vale cero al nacer el modelo**. Alguien razonó el caso, creó un campo entero para distinguirlo, y el campo se quedó fuera de la clave que decide si la celda se repinta. No hubo deriva entre prosa y código: hubo un **razonamiento correcto que no se aplicó donde hacía falta**. **CÓMO SE ENCONTRÓ**: sondeando la clave antes y después del primer paquete —`(1,0,0)` y `(1,0,0)`— **antes de escribir una línea**, al ir a conectar el rótulo con el motor. **LO QUE DEJÓ POR EL CAMINO**: el rótulo tuvo clave propia durante dos commits (`34ffc35` y hasta `ebe471d`), y esa clave parcheaba el rótulo pero **empeoraba la coherencia**: en el arranque la del rótulo detectaba el cambio y la de la textura no, de modo que el peor caso era **un cuadro negro con una predicción segura debajo**. Antes, con las dos mitades desincronizadas hacia el mismo lado, el error era invisible; con el parche pasó a ser **visible y contradictorio**. **Y BLOQUEABA LO QUE VENÍA**: el mapa que no se pintaba es el de la época cero, que es el objeto entero de **D67** y de **RP04**. No era una incidencia de §4.3.b para archivar: sin cerrarla, D67 no habría tenido nada que marcar. **✅ CERRADA por D82** (`ebe471d`), que mete la marca en la clave, la lleva a cinco campos y **retira la clave propia del rótulo**. |
 | I23 | **Ningún arnés afirmaba qué TIPO quedaba en `grad_cam_actual`.** **QUÉ PASÓ**: los dos arneses que pasaban un paquete por el motor verificaban la **marca de recibido** (`verificar_43b_motor.py`) y la **clave** (`verificar_43b_clave.py`), pero ninguno el tipo del campo. **POR QUÉ NO SE VIO**: porque el productor y el consumidor están en archivos distintos y el nombre del campo **invita al error** — hay **dos niveles de `.cam` anidados**, ya que `app._aplicar_paquete` guarda `r.cam` siendo `r` un `visualizador.ResultadoModelo` cuyo campo `cam` contiene el `gradcam.ResultadoGradCAM` **entero**, y el array vive un nivel más abajo. `ui.sincronizar_celdas` ya tenía escrito por qué es una trampa. Si alguien hubiera escrito `r.cam.cam`, los arneses habrían seguido **en verde** y el fallo solo habría aparecido **dentro del bucle de render**, con la ventana abierta. **✅ CERRADA por V7 de `verificar_43b_motor.py`** (`0505196`), que comprueba el contrato **por atributos y no por `isinstance`** —que es lo que de verdad exigen `ui.sincronizar_celdas` y `visual.texto_rotulo`—, sobre la celda sana y sobre la fallida. Su control negativo muta `app._aplicar_paquete` para que guarde el array: cae **solo V7**, y las seis anteriores siguen en verde — que es la prueba de que el hueco existía. |

@@ -874,6 +874,44 @@ Los sub-paneles Conv1..ConvN y el sub-panel Latente tienen pestañas o secciones
 
 **Actualización**: los feature maps del nivel inferior se actualizan de forma síncrona con el Grad-CAM, en el mismo hilo asíncrono.
 
+> ⚠️ **Corregido — §4.4 (D88–D93): lo que la galería hace hoy, y que esta
+> sección no previó.**
+>
+> **El "~48×48px" de arriba dejó de ser un tamaño y pasó a ser un candidato**
+> (**D89**). Esta sección se escribió antes de que nadie midiera Panel 1, y con
+> las medidas reales sobra sitio: el lado se **calcula al dibujar**, probando
+> los candidatos de `config.LADOS_MINIATURA` de mayor a menor y quedándose con
+> el primero que quepa. Con el módulo por defecto salen **80 px** en el viewport
+> de arranque y **64 px** en ventana mínima; el 48 sigue en la lista, más abajo.
+> **Consecuencia visible**: al redimensionar la ventana las miniaturas cambian
+> **de tamaño**, no solo de número de columnas.
+>
+> **Todas las pestañas de un mismo modelo comparten el lado** (**D93**),
+> calculado sobre la capa con más filtros. Una pestaña de pocos filtros queda
+> medio vacía, y se acepta: si el lado cambiara entre pestañas, el alumno leería
+> el cambio de tamaño como una propiedad de la red y no del reparto de espacio.
+>
+> **Una textura por CAPA, no una por filtro** (**D88**). El párrafo de arriba
+> dice "cada feature map mostrado como miniatura", que es cierto en pantalla
+> pero no describe la implementación: las miniaturas de una capa se componen en
+> un **único mosaico** que ocupa una sola textura.
+>
+> **La normalización es POR CAPA** (**D90**): un solo máximo sobre todos los
+> mapas de la capa. Esta sección no fija ninguna política, y §4.1.b la dejaba
+> abierta entre por mapa, por capa y por modelo. **Queda fija la de por capa**
+> hasta que exista el control en pantalla que ofrezca las tres; por mapa
+> individual estira un filtro muerto hasta que parece activo, y ése es el
+> descubrimiento que el control tiene que provocar, no el estado por defecto.
+>
+> **La ampliación a la resolución de destino es por vecino más próximo, sin
+> interpolar**, y es deliberado: **D40** dice que la diferencia de resolución de
+> origen entre modelos se le **declara** al alumno y no se corrige. A 80 px un
+> mapa de 14×14 se ve muy a bloques; suavizarlo lo escondería.
+>
+> **El sub-panel "Latente" NO existe todavía.** No es olvido: el paquete visual
+> no transporta hoy la reconstrucción del decoder, así que no basta con
+> dibujarlo. Va como subtarea propia.
+
 ### 7.4 Carrete de clases
 
 Franja horizontal fija en la parte inferior de Panel 1. Contiene una imagen representativa por clase del dataset activo.

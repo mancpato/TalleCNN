@@ -139,6 +139,14 @@ No es estilo: cada una cierra un modo de fallo concreto, documentado en
 - Las guardas usan `RuntimeError`, nunca `assert`.
 - Los commits de documentación van separados de los de código, y ningún commit
   lleva trailers de ninguna clase (D53).
+- **El siguiente identificador libre —D##, I##, RP##, A##— se busca EN LOS DOS
+  SITIOS**, `PROGRESO.md` y los comentarios del código, y se toma el mayor.
+  Porque los commits de documentación van separados de los de código, entre
+  escribir una decisión en un comentario y recogerla en `PROGRESO.md` pasan
+  días, y durante esa ventana `PROGRESO.md` no es autoridad sobre cuántos
+  identificadores hay, aunque siga siéndolo sobre qué dice cada uno. Ocurrió al
+  cerrar §4.4: cuatro decisiones y una incidencia estaban huérfanas y se habrían
+  reutilizado. Ver A11 en `PROGRESO.md`.
 - La documentación explica el código a quien lo lea meses después. No es acta
   de la sesión.
 
@@ -180,21 +188,39 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**§4.3.c está CERRADA.** Cada celda del enjambre pinta su mapa de activación,
-su borde de color, el rótulo de dos líneas debajo y la barra de estado
-superpuesta al pie de la imagen. El último commit publicado es `1360ad0`, que
-dibujó la barra.
+**§4.4 está CERRADA.** Panel 1 tiene sus dos niveles. Arriba, la rejilla del
+enjambre, que cada celda pinta con su mapa de activación, su borde de color, el
+rótulo de dos líneas y la barra de estado superpuesta al pie. Abajo, la galería
+del modelo seleccionado: una pestaña por bloque convolucional —de una a tres—
+con el mosaico de los mapas de esa capa en viridis, el lado de miniatura
+calculado al dibujar y compartido entre las pestañas del modelo, y la
+normalización hecha por capa.
 
-Lo que estaba previsto y **no se construyó** quedó descartado, no pendiente: la
-marca de la época cero (D86, que sustituye a D67 como respuesta al riesgo
-pedagógico RP04, porque el rótulo ya delata la situación con la probabilidad) y
-el aviso emergente de normalización (D87, porque una celda es una primitiva de
-dibujo y no admite emergente propio).
+**El último commit publicado es `1ca134a`**, comprobado con `git ls-remote` y no
+con el log local. **Hay dos commits locales sin publicar por delante**: `de43419`,
+el acabado de la galería, y el de documentación que cierra §4.4.
 
-**Lo siguiente es §4.4**, la galería del modelo seleccionado, en el nivel
-inferior de Panel 1.
+Lo que quedó **fuera de §4.4 y es subtarea propia, no deuda**: el sub-panel del
+autoencoder, porque el paquete visual no transporta la reconstrucción, y el
+control en pantalla de las tres políticas de normalización, que necesita el
+armazón de controles. Aplazado y no descartado: renombrar las pestañas Conv1 y
+Conv2.
 
-**Un resto que conviene no perder**: de los cinco colores del vocabulario de
-estado solo se ha visto el **ámbar** en pantalla, porque en la corrida de
-verificación los tres modelos agotaron las épocas sin converger. El verde, el
-rojo y el magenta existen en el código y nunca se han observado.
+De §4.3.c sigue en pie que la marca de la época cero (D86) y el aviso emergente
+de normalización (D87) quedaron **descartados, no pendientes**.
+
+**Lo siguiente es el armazón de controles**, y arrastra una deuda con fecha: la
+incidencia del alias que no se libera (I26) está resuelta en la galería pero
+**sigue viva en la rejilla del enjambre**, donde hoy no se dispara solo porque
+ni el módulo ni el dataset tienen selector. En cuanto exista cualquiera de los
+dos, se dispara.
+
+**Dos restos sobre los colores del vocabulario de estado**, y la distinción
+entre ellos importa. Confirmado: solo se había visto el **ámbar**, porque en las
+corridas de verificación los modelos agotaban las épocas sin converger.
+**Observación de pantalla PENDIENTE DE CONFIRMAR**: en las capturas de la sesión
+de §4.4 apareció un **segmento verde** en un modelo cuya época se congeló
+mientras los otros avanzaban. Encaja con COLOR_CONVERGIDO, pero **no se ha
+verificado contra el código que ese verde sea el de convergencia** y no otro, así
+que se anota como lo que es —algo visto, no algo comprobado—. El rojo y el
+magenta siguen sin observarse.
