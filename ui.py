@@ -260,7 +260,151 @@ def construir_panel3_controles():
             dpg.add_item_deactivated_after_edit_handler(
                 callback=cb_epocas_max_soltar)
         dpg.bind_item_handler_registry("slider_epocas_max", hr)
-        dpg.add_spacer(height=16)
+        # D102 — AQUÍ HABÍA UN ESPACIADOR DE 16 PX, y se quitó para que los
+        # controles del módulo quepan. Medido: en la ventana mínima, el bloque
+        # de Profundidad —el de más filas— se salía de Panel 3 por 5 px con él
+        # puesto, y Panel 3 no tiene barra de desplazamiento. No devolverlo
+        # sin volver a medir en 1100×720.
+
+
+def _notacion_variante(filtros, pool_despues, fc_oculta, n_clases) -> str:
+    """Notación compacta de UNA variante de Profundidad: Conv(8)->Pool->…->10.
+    Mismo formato que `notacion_arquitectura` de la barra global, sin el
+    optimizador, que ahí ya se anuncia una vez. La variante A3 es la Base y su
+    notación coincide con la de la barra; es la forma rápida de ver en pantalla
+    que la tabla copiada de enjambre.py sigue cuadrando."""
+    f = config.FLECHA_NOTACION
+    partes = [f"Conv({n})" + (f"{f}Pool" if pool else "")
+              for n, pool in zip(filtros, pool_despues)]
+    if fc_oculta is not None:
+        partes.append(f"FC({fc_oculta})")
+    partes.append(str(n_clases))
+    return f.join(partes)
+
+
+def _filas_modulo(clave: str, base: dict) -> tuple:
+    """Las filas de controles de un módulo, como (etiqueta, texto a la derecha),
+    más el texto del recuento y si ese recuento comparte la primera fila.
+
+    Los valores salen de §9.2 y los números de la Base del conjunto CARGADO, no
+    de listas escritas a mano (D96): con SVHN, Filtros ×1 son 16/32 y no 8/16.
+
+    ⚠️ "TODAS MARCADAS" COINCIDE CON LO QUE SE ENTRENA SOLO EN GPU. En CPU,
+    enjambre._enjambre_profundidad construye solo A0–A3 y
+    enjambre._enjambre_variantes solo cuatro variantes, así que en una máquina
+    sin GPU Panel 3 enseñaría marcados modelos que no existen. Hoy la PCU y la
+    Victus tienen GPU. Se resuelve el día que los módulos se conecten y las
+    casillas se lean del enjambre real en vez de dibujarse desde §9.2.
+    """
+    f1, f2 = base["filtros_base"]
+    if clave == "kernel":
+        filas = [(e, None) for e in config.ETIQUETAS_KERNEL]
+        return filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True
+    if clave == "filtros":
+        filas = [(f"×{m} ({round(f1 * m)}/{round(f2 * m)})", None)
+                 for m in config.MULTIPLICADORES_FILTROS]
+        return filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True
+    if clave == "profundidad":
+        fs = (f1, f2, 2 * f2)
+        filas = []
+        for i, (idx, pools, usa_fc) in enumerate(config.VARIANTES_PROFUNDIDAD):
+            filas.append((f"A{i}", _notacion_variante(
+                [fs[j] for j in idx], pools,
+                base["fc_oculta"] if usa_fc else None, base["n_clases"])))
+        return (filas, config.TEXTO_RECUENTO_SELECCIONADOS.format(n=len(filas)),
+                True)
+    if clave == "pooling":
+        # §9.2: "siempre 3 modelos, todos activos, checkboxes informativos no
+        # editables". No pide recuento.
+        return [(e, None) for e in config.ETIQUETAS_POOL], None, True
+    if clave == "variantes":
+        filas = [(nombre, desc.format(f=config.FLECHA_NOTACION))
+                 for nombre, desc in config.PALANCAS_VARIANTES]
+        total = 2 ** len(filas)
+        # El recuento de Variantes va en FILA PROPIA y no comparte la primera,
+        # a diferencia de los otros. MEDIDO en la ventana mínima: la fila de AE
+        # ocupa 447 px y "8 modelos activos (de 8 posibles)" 231, así que
+        # juntas con su separación de 24 suman 702 px, y Panel 3 tiene 660. Con
+        # el recuento en su fila el bloque mide 601 de ancho y 76 de alto:
+        # Variantes tiene alto de sobra y lo que le falta es ancho.
+        return (filas, config.TEXTO_RECUENTO_VARIANTES.format(n=total,
+                                                               total=total),
+                False)
+    raise RuntimeError(
+        f"_filas_modulo: módulo {clave!r} desconocido. Los válidos son los de "
+        f"config.MODULOS_DISPONIBLES; si se añadió uno allí, falta aquí su "
+        f"juego de controles y Panel 3 lo dejaría vacío sin avisar.")
+
+
+def construir_controles_modulo():
+    """Los controles específicos de cada módulo (§9.2), en Panel 3, debajo del
+    deslizador de épocas. TODOS INERTES: casillas deshabilitadas y sin
+    `callback=`, con el patrón de la primera tanda (D94).
+
+    D101 — LOS CINCO JUEGOS SE CONSTRUYEN A LA VEZ, AL ARRANCAR, y se muestra
+    solo el del módulo activo ocultando los otros cuatro. NINGUNO SE DESTRUYE NI
+    SE RECONSTRUYE NUNCA. **El motivo es un fallo MUDO registrado en las notas
+    diferidas de §4.3**: un widget reconstruido nace con su valor por defecto
+    mientras la caché de idempotencia sigue creyendo haber pintado el anterior,
+    así que el sincronizador se salta la escritura y la interfaz queda
+    desfasada sin error, sin excepción y sin nada que mirar. Construyendo los
+    cinco una sola vez, ese fallo no puede ocurrir. Es la misma razón por la que
+    la barra global se construye una vez (D97).
+
+    **Alternativa rechazada**: crear solo el juego del módulo activo y rehacerlo
+    al cambiar de módulo. Es lo natural, y es lo que hará falta el día que los
+    módulos se conecten de verdad —el juego de Profundidad dependerá de cuántas
+    variantes permita el hardware—. Ese coste se paga entonces, cuando haya
+    algo que perder, no mientras solo se dibuja.
+
+    ⚠️ OCULTAR NO SE DA POR SUPUESTO. En este proyecto la configuración de Dear
+    PyGui ya ha mentido cuatro veces sobre su conducta (I26, I27, I30 y el
+    comodín del tema deshabilitado), así que que `show=False` exista no prueba
+    que un grupo oculto deje de ocupar sitio. Se comprobó midiendo en pantalla
+    dónde queda el bloque visible.
+
+    D102 — EL RECUENTO COMPARTE LA PRIMERA FILA, y se quitó el espaciador de
+    16 px que cerraba el bloque de épocas. Medido en la ventana mínima
+    (1100×720): Panel 3 tiene 223 px y el bloque de Profundidad —seis casillas
+    más el recuento en fila propia— medía 133 px y se salía por 5 px, sin barra
+    de desplazamiento que lo delatara. **Alternativas rechazadas**: quitar solo
+    el espaciador (11 px de holgura, que cualquier retoque de fuente vuelve a
+    desbordar en silencio), dar barra de desplazamiento a Panel 3, y poner las
+    casillas en dos columnas, que no cabe a lo ancho con la notación que §9.2
+    pide a la derecha de cada una.
+
+    ⚠️ LOS TEXTOS SE ATENÚAN A MANO, y no por descuido de D98: `add_text` no
+    acepta `enabled` en la versión instalada, así que un texto no puede estar
+    deshabilitado y el tema deshabilitado no le llega nunca. Es el mismo
+    recurso que ya usa `txt_arquitectura`.
+
+    El mínimo de modelos activos que §9.2 exige —dos en Kernel, Filtros y
+    Profundidad— no se aplica todavía: con las casillas deshabilitadas no hay
+    forma de bajar de ahí. Es trabajo del día que se conecten.
+    """
+    base = config.ARQUITECTURA_BASE_POR_DATASET[estados.app.dataset]
+    activo = orq.motor.modulo_activo
+    for clave in config.MODULOS_DISPONIBLES:
+        filas, recuento, recuento_en_fila = _filas_modulo(clave, base)
+        with dpg.group(parent=config.TAG_PANEL3, tag=f"grp_modulo_{clave}",
+                       show=(clave == activo)):
+            for i, (etiqueta, derecha) in enumerate(filas):
+                with dpg.group(horizontal=True):
+                    dpg.add_spacer(width=16)
+                    dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
+                                     default_value=True, enabled=False)
+                    if derecha is not None:
+                        dpg.add_spacer(width=8)
+                        dpg.add_text(derecha, color=config.COLOR_ATENUADO)
+                    if i == 0 and recuento is not None and recuento_en_fila:
+                        dpg.add_spacer(width=24)
+                        dpg.add_text(recuento, tag=f"txt_recuento_{clave}",
+                                     color=config.COLOR_ATENUADO)
+            if recuento is not None and not recuento_en_fila:
+                with dpg.group(horizontal=True):
+                    dpg.add_spacer(width=16)
+                    dpg.add_text(recuento, tag=f"txt_recuento_{clave}",
+                                 color=config.COLOR_ATENUADO)
 
 
 _ancho_logo_actual = {"valor": 0}
@@ -1831,6 +1975,7 @@ def construir_ventana_raiz() -> dict:
                                   g["alto_inf"], "Panel 4 · Estadísticas")
 
     construir_panel3_controles()
+    construir_controles_modulo()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
 
     dpg.set_primary_window("ventana_raiz", True)

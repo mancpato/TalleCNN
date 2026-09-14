@@ -633,7 +633,74 @@ COLOR_BOTON = (55, 138, 221, 200)
 # deshabilitados. Los demás que aparecen —espaciadores, separadores, listas de
 # dibujo, imágenes, texturas y manejadores— no tienen aspecto deshabilitado que
 # pintar. En cuanto §9.2 traiga casillas o botones de radio, hay que añadirlos.
-TIPOS_DESHABILITABLES = ("mvButton", "mvCombo", "mvSliderInt", "mvText")
+#
+# ⚠️ mvCheckbox ENTRÓ CON LA SEGUNDA TANDA DEL ARMAZÓN, porque las casillas de
+# §9.2 son de ese tipo. Sin esta entrada nacían con aspecto normal aunque
+# estuvieran deshabilitadas, que es exactamente el fallo mudo de arriba.
+#
+# ⚠️ mvText ESTÁ EN LA LISTA Y NO LE LLEGA NUNCA: `add_text` NO acepta
+# `enabled` en su firma en la versión instalada, así que un texto no puede
+# estar deshabilitado y el componente de este tipo no se aplica a ninguno. Se
+# deja porque no estorba y porque quitarlo sin comprobar si `configure_item`
+# acepta `enabled` sobre un texto sería suponer en vez de mirar. Los textos que
+# acompañan a controles inertes se atenúan con color puesto a mano, y eso está
+# escrito donde se hace.
+TIPOS_DESHABILITABLES = ("mvButton", "mvCombo", "mvSliderInt", "mvText",
+                         "mvCheckbox")
+
+# ── §9.2 Controles por módulo, segunda tanda del armazón ────────────────────
+# ⚠️ LAS DOS TABLAS DE ABAJO SON COPIAS de reglas que viven en enjambre.py, y
+# NADA COMPRUEBA QUE COINCIDAN. No se importan de allí porque ui.py no importa
+# enjambre —la frontera es ui → app → estados— y porque las funciones que las
+# contienen son privadas. Es la misma clase de copia que MODULOS_DISPONIBLES.
+# Si enjambre._enjambre_filtros o enjambre._enjambre_profundidad cambian, estas
+# tablas siguen describiendo los modelos anteriores, y Panel 3 anunciaría
+# arquitecturas que ya no se construyen — sin error y sin aviso.
+
+# Copia de los multiplicadores de enjambre._enjambre_filtros. Las etiquetas de
+# las casillas se componen con ellos sobre `filtros_base` del conjunto de datos
+# cargado, y NO se leen de ETIQUETAS_FILTROS: aquella lista lleva los números
+# de la Base de un canal escritos a mano, y con SVHN cargado (Base 16/32)
+# mentiría. Componerlos es lo que pide D96 —los controles inertes reflejan el
+# estado real—.
+MULTIPLICADORES_FILTROS = (0.5, 1, 2, 4)
+
+# Copia de la tabla de variantes de enjambre._enjambre_profundidad, en el mismo
+# orden A0 → A5. Cada fila es (índices de filtro, pooling tras cada bloque,
+# ¿lleva capa oculta?). Los índices apuntan a (f1, f2, f3), con f1 y f2 tomados
+# de `filtros_base` del conjunto cargado y f3 = 2·f2, que es la otra regla que
+# esta tabla copia de enjambre.py.
+VARIANTES_PROFUNDIDAD = (
+    ((0,),      (False,),            False),  # A0
+    ((0,),      (True,),             False),  # A1
+    ((0, 1),    (True, True),        False),  # A2
+    ((0, 1),    (True, True),        True),   # A3 (= la Base)
+    ((0, 1, 2), (True, True, False), False),  # A4
+    ((0, 1, 2), (True, True, False), True),   # A5
+)
+
+# Las tres palancas de Variantes, con su descripción, tal como las pide §9.2.
+# Dear PyGui no tiene widget de interruptor, así que son casillas.
+#
+# ⚠️ LA DESCRIPCIÓN DE Aug NO ES LA DE LA ESPECIFICACIÓN. §9.2 escribe
+# "rotación ±15°, traslación ≤10%". El signo "≤" es un operador matemático, del
+# mismo tipo de bloque que la raya larga de I17, y la fuente incrustada no lo
+# cubre; "±" y "°" están en Latin-1 pero NUNCA SE HAN VISTO EN PANTALLA en este
+# proyecto, y la regla escrita junto a FLECHA_NOTACION es que lo que no se ha
+# visto se comprueba antes de ponerlo. Se escribe con palabras.
+# La flecha de la de BN es FLECHA_NOTACION, por la misma razón.
+PALANCAS_VARIANTES = (
+    ("AE",  "Autoencoder multitarea (reconstrucción + clasificación)"),
+    ("BN",  "Batch Normalization (Conv {f} BN {f} ReLU)"),
+    ("Aug", "Data Augmentation (rotación de hasta 15 grados, "
+            "traslación de hasta un 10 %)"),
+)
+
+# Textos visibles de los recuentos. Aquí y no incrustados en ui.py porque son
+# texto que se ve. {n} es el número de modelos; {total} el máximo posible.
+TEXTO_RECUENTO_ACTIVOS       = "{n} modelos activos"
+TEXTO_RECUENTO_SELECCIONADOS = "{n} modelos seleccionados"
+TEXTO_RECUENTO_VARIANTES     = "{n} modelos activos (de {total} posibles)"
 
 # Color de fondo del botón del MÓDULO ACTIVO (§3.2). Azul pizarra oscuro, con
 # el texto en COLOR_FONDO encima.
