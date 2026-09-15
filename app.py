@@ -85,13 +85,13 @@ cola_eventos = queue.Queue()
 # imágenes con la época equivocada — el rótulo mentiroso bajo la celda, que es
 # justo lo que D23 y §5.2 prohíben. Lo que salva al caché de un slot es
 # comparar la CLAVE COMPLETA en procesar_paquetes —hoy una ClaveVisual de
-# tres campos (D75, D76)—: con esa comparación el caché vuelve a ser correcto
-# por construcción, y sigue sin hacer falta ningún histórico.
+# cuatro campos (D75, D76, D108)—: con esa comparación el caché vuelve a ser
+# correcto por construcción, y sigue sin hacer falta ningún histórico.
 _ultima_epoca_efectiva = {}
 
 # D54 — clave de la última petición publicada: una visualizador.ClaveVisual
-# de tres campos (token, época, modelo seleccionado — D75). None antes de la
-# primera. Es también la clave que un paquete tiene que TRAER de vuelta para
+# de cuatro campos (token, época, modelo seleccionado —D75— e índice del
+# carrete —D108—). None antes de la primera. Es también la clave que un paquete tiene que TRAER de vuelta para
 # ser aplicado (D57 + D63), y desde D76 se compara tal cual llega, sin
 # reconstruirla.
 _ultima_clave_visual = None
@@ -662,23 +662,24 @@ def solicitar_visual():
     # La clave se lee AQUÍ, en el último momento, y no al principio de la
     # función: entre la lectura y el put() no hay nada que pueda invalidarla,
     # porque solicitar_visual corre entera en el hilo principal, que es el
-    # único que escribe sus tres campos.
+    # único que escribe sus cuatro campos.
     #
-    # D76 — se publica la ClaveVisual ENTERA, con los mismos tres valores que
+    # D76 — se publica la ClaveVisual ENTERA, con los mismos cuatro valores que
     # sincronizar_peticion_visual guarda en _ultima_clave_visual. Ésa es la
     # clave que volverá con el paquete y la que procesar_paquetes comparará.
     visualizador.cola_peticiones.put((
         visualizador.ClaveVisual(
             token=estados.app.token_visual,
             epoca=estados.app.epoca,
-            modelo_seleccionado=motor.modelo_seleccionado),
+            modelo_seleccionado=motor.modelo_seleccionado,
+            imagen_idx=motor.imagen_activa_idx),
         peticion))
 
 
 def sincronizar_peticion_visual():
     """D54 — CADENCIA. Una petición por CLAVE, no una por frame: la clave es
-    (token_visual, epoca, modelo_seleccionado) —el tercer campo lo añade D75,
-    ver el comentario del cuerpo— y solo se publica cuando cambia. El render
+    (token_visual, epoca, modelo_seleccionado, imagen_idx) —el tercer campo lo
+    añade D75 y el cuarto D108, ver el cuerpo— y solo se publica cuando cambia. El render
     loop llama a esto 60 veces por segundo, pero una época dura segundos, así
     que sin la clave se publicarían cientos de peticiones idénticas por época y
     el hilo visual se pasaría la vida drenando y descartando.
@@ -711,10 +712,15 @@ def sincronizar_peticion_visual():
     # CELDA —lleva la época del mapa de ESE modelo y el índice del carrete—;
     # ésta decide QUÉ SE LE PIDE AL HILO VISUAL. Confundirlas lleva a añadirle
     # campos a la que no era.
+    #
+    # D108 — el CUARTO campo, el índice del carrete, por el mismo argumento
+    # que D75. Se lee de la MISMA fuente que en solicitar_visual: ver el
+    # precio en el docstring de visualizador.ClaveVisual.
     clave = visualizador.ClaveVisual(
         token=estados.app.token_visual,
         epoca=estados.app.epoca,
-        modelo_seleccionado=motor.modelo_seleccionado)
+        modelo_seleccionado=motor.modelo_seleccionado,
+        imagen_idx=motor.imagen_activa_idx)
     if clave == _ultima_clave_visual:
         return
     _ultima_clave_visual = clave

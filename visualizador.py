@@ -84,12 +84,23 @@ class ClaveVisual(NamedTuple):
     compara sus campos, no los ordena y no decide nada con ellos. Quien decide
     qué significa es el hilo principal, que es el único que conoce el
     enjambre.
+
+    D108 — EL PRECIO DEL CUARTO CAMPO, en dos casos que no fallan igual.
+    OLVIDARLO en uno de los dos sitios de construcción de app.py lanza
+    TypeError, porque el campo no tiene valor por defecto; y no debe tenerlo,
+    porque con uno el olvido volvería a ser mudo. Lo que SIGUE siendo
+    silencioso es que los dos sitios lo pasen leído de fuentes distintas, o en
+    momentos distintos del fotograma: las dos claves nunca coinciden, ningún
+    paquete se aplica y las celdas se congelan sin excepción y sin nada en
+    consola.
     """
     token: int               # vigencia visual (D50): se incrementa al
                              # reiniciar o al regenerar el enjambre
     epoca: int               # época del enjambre que describe la petición
     modelo_seleccionado: int # D75: sin este campo, un cambio de selección no
                              # mueve la clave y en reposo no se pediría nada
+    imagen_idx: int          # D108, como D75: sin él, cambiar de imagen del
+                             # carrete no mueve la clave ni pide paquete nuevo
 
 
 class PeticionVisual(NamedTuple):

@@ -134,7 +134,8 @@ guardada = app._ultima_clave_visual
 
 ok_tipo = isinstance(publicada, visualizador.ClaveVisual)
 ok_igual = (publicada == guardada)
-esperada = visualizador.ClaveVisual(token=7, epoca=4, modelo_seleccionado=2)
+esperada = visualizador.ClaveVisual(token=7, epoca=4, modelo_seleccionado=2,
+                                    imagen_idx=0)
 ok_valores = (publicada == esperada)
 print(f"  publicada en cola_peticiones = {publicada}")
 print(f"  guardada  en _ultima_clave  = {guardada}")
