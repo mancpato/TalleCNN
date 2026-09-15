@@ -648,6 +648,13 @@ COLOR_BOTON = (55, 138, 221, 200)
 TIPOS_DESHABILITABLES = ("mvButton", "mvCombo", "mvSliderInt", "mvText",
                          "mvCheckbox")
 
+# ── §9.1 Panel 3 — casilla de curvas de test ────────────────────────────────
+# Etiqueta de la casilla que conmutará las curvas de test de Panel 2. Aquí y no
+# incrustada en ui.py porque es texto que se ve. La casilla está inerte (D94) y
+# nace DESMARCADA aunque §9.1 la dibuje marcada: Panel 2 todavía no dibuja
+# ninguna curva, y marcada afirmaría algo que la pantalla desmiente (D96).
+ETIQUETA_MOSTRAR_TEST = "Mostrar curvas de test"
+
 # ── §9.2 Controles por módulo, segunda tanda del armazón ────────────────────
 # ⚠️ LAS DOS TABLAS DE ABAJO SON COPIAS de reglas que viven en enjambre.py, y
 # NADA COMPRUEBA QUE COINCIDAN. No se importan de allí porque ui.py no importa

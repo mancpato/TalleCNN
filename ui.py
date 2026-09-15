@@ -236,9 +236,10 @@ def sincronizar_controles():
 
 
 def construir_panel3_controles():
-    """Contenido real de Panel 3 §1.2/§1.3: botón principal y épocas máx.
-    Se llama después de construir_panel_vacio() para TAG_PANEL3, agregando
-    contenido dentro del child_window ya existente."""
+    """Contenido real de Panel 3 §1.2/§1.3: botón principal, épocas máx. y la
+    casilla de curvas de test de §9.1. Se llama después de
+    construir_panel_vacio() para TAG_PANEL3, agregando contenido dentro del
+    child_window ya existente."""
     with dpg.group(parent=config.TAG_PANEL3):
         dpg.add_spacer(height=4)
         with dpg.group(horizontal=True):
@@ -257,6 +258,24 @@ def construir_panel3_controles():
                                label="Épocas máx.",
                                default_value=estados.app.epocas_max,
                                min_value=10, max_value=1000, width=220)
+            # D107 — LA CASILLA DE CURVAS DE TEST VA EN LA FILA DEL DESLIZADOR,
+            # a su derecha, y no debajo como dibuja §9.1. Es una desviación
+            # deliberada del esquema: una fila propia gastaría unos 19 px de
+            # alto, y Panel 3 no tiene alto que gastar (ver D106, más abajo).
+            # Aquí no añade ninguna fila. Hay precedente: la zona de
+            # notificaciones que §9.1 pone en Panel 3 vive hoy en Panel 4.
+            #
+            # Inerte como los controles de la primera tanda (D94): deshabilitada
+            # y sin `callback=`, porque Panel 2 no existe y no hay nada que
+            # conmutar.
+            #
+            # ⚠️ VA DENTRO DEL GRUPO HORIZONTAL y no entre el deslizador y su
+            # registro de manejadores de abajo, que tiene que seguir enlazado a
+            # "slider_epocas_max".
+            dpg.add_spacer(width=24)
+            dpg.add_checkbox(tag="chk_mostrar_test",
+                             label=config.ETIQUETA_MOSTRAR_TEST,
+                             default_value=False, enabled=False)
         with dpg.item_handler_registry() as hr:
             dpg.add_item_deactivated_after_edit_handler(
                 callback=cb_epocas_max_soltar)
@@ -266,6 +285,23 @@ def construir_panel3_controles():
         # de Profundidad —el de más filas— se salía de Panel 3 por 5 px con él
         # puesto, y Panel 3 no tiene barra de desplazamiento. No devolverlo
         # sin volver a medir en 1100×720.
+        #
+        # D106 — LAS MINIATURAS DE MODELO DE §9.1 SE APLAZAN hasta que la
+        # métrica llegue a la interfaz. Sin accuracy solo enseñarían una
+        # etiqueta y un color, y la rejilla del enjambre de Panel 1 ya da las
+        # dos cosas por modelo: hoy duplicarían información. Entran junto con
+        # la accuracy y con la estimación de tiempo restante que §5.3 también
+        # le debe a Panel 3, y entonces habrá que decidir qué cabe en la
+        # ventana mínima.
+        #
+        # LA MEDIDA QUE LO MOTIVÓ: en 1100×720 con Profundidad activo quedan
+        # 29 px libres al pie de Panel 3. Es una MEDIDA, no una estimación:
+        # sale de la captura de la ventana, localizando las filas de píxeles
+        # que no son del color de fondo del panel (última fila con contenido
+        # en y=687, borde inferior en y=717). Lo aplazado —la casilla en fila
+        # propia, un separador y una fila de miniaturas— pedía unos 40 px, y
+        # ESA cifra sí es una estimación, hecha a partir de la separación de
+        # 19 px entre filas de casillas.
 
 
 def _notacion_variante(filtros, pool_despues, fc_oculta, n_clases) -> str:
