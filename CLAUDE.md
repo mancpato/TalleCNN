@@ -219,16 +219,22 @@ distinguirse** de los otros cuatro (I29). En los dos casos el cableado está
 comprobado —el desplegable tiene los cuatro conjuntos en su configuración, y
 solo el botón activo tiene tema propio— y **la causa no está establecida**.
 
-**El último commit publicado es `1ca134a`**, comprobado con `git ls-remote` y no
-con el registro local. **Hay cuatro commits locales sin publicar por delante**:
-`de43419`, `73e1e18`, `8401663` y `0755fd6`, más el de documentación que cierra
-esta tanda.
+**La SEGUNDA TANDA del armazón va por la mitad.** Los controles específicos de
+cada módulo (§9.2) están en Panel 3, inertes, desde `6d19e86` (D101, D102): los
+cinco juegos se construyen a la vez al arrancar y solo se muestra el del módulo
+activo, así que el fallo mudo de la caché de idempotencia no puede darse (D97).
+**Faltan** las miniaturas de los modelos dentro de Panel 3 (§9.1) y la casilla
+de mostrar curvas de test.
 
-**Lo siguiente es la SEGUNDA TANDA del armazón**: los controles específicos de
-cada módulo (§9.2), las miniaturas de los modelos dentro de Panel 3 (§9.1) y la
-casilla de mostrar curvas de test. Se separaron porque **esos sí cambian de
-forma al cambiar de módulo**, y eso despierta un fallo mudo de la caché de
-idempotencia que la primera tanda evitaba por construcción (D97).
+**El aviso de CPU está cerrado** en `e561252` (D103–D105, I31). La barra global
+termina con el dispositivo y su recorte, "GPU (cap: 8)" o "CPU (cap: 4)", y las
+casillas de Profundidad y Variantes nacen marcadas según ese recorte. En la
+ventana mínima el texto nuevo no deja sitio al logo, que se oculta en vez de
+salir cortado.
+
+**El último commit publicado es `e561252`**, comprobado con `git ls-remote` el
+2026-09-15 y no con el registro local. Por delante solo queda el commit de
+documentación que recoge D101–D105, I31 y A13.
 
 Arrastra además dos deudas con fecha. La incidencia del alias que no se libera
 (I26) está resuelta en la galería pero **sigue viva en la rejilla del

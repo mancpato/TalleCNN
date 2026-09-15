@@ -3645,8 +3645,113 @@ está medido contra una fila de botones.
 
 ---
 
+### Armazón de controles, segunda tanda: controles por módulo y recorte por hardware (D101–D105, I31)
+
+Dos commits de código. `6d19e86` construye en Panel 3 los controles específicos
+de cada módulo (§9.2), inertes como los de la primera tanda (D94). `e561252` hace
+que la barra global y esas casillas reflejen el recorte de modelos que impone el
+hardware.
+
+**Queda fuera y sigue pendiente de esta tanda**: las miniaturas de los modelos
+dentro de Panel 3 (§9.1) y la casilla de mostrar curvas de test.
+
+#### D101 — los cinco juegos de controles se construyen a la vez y no se destruyen
+
+Al arrancar se construyen los juegos de los cinco módulos y se muestra solo el
+del activo, ocultando los otros cuatro. Ninguno se destruye ni se reconstruye
+nunca. El motivo es el fallo mudo de la nota diferida de §4.3, el mismo de D97:
+un widget reconstruido nace con su valor por defecto mientras la caché de
+idempotencia cree haber pintado el anterior, y la interfaz queda desfasada sin
+error.
+
+**Alternativa rechazada**: crear solo el juego del módulo activo y rehacerlo al
+cambiar de módulo. Es lo natural, y hará falta el día que los módulos se
+conecten; ese coste se paga entonces, cuando haya algo que perder.
+
+Ocultar no se dio por supuesto (I27): se comprobó midiendo en pantalla dónde
+queda el bloque visible.
+
+#### D102 — el recuento comparte la primera fila, y fuera el espaciador tras las épocas
+
+Medido en la ventana mínima (1100×720): Panel 3 tiene 223 px de alto, y el
+bloque de Profundidad —seis casillas más el recuento en fila propia— medía 133 px
+y se salía por 5 px, sin barra de desplazamiento que lo delatara. El recuento
+pasa a la primera fila y se quita el espaciador de 16 px que cerraba el bloque de
+épocas.
+
+**Excepción**: Variantes lleva el recuento en fila propia, porque le falta ancho
+y no alto: la fila de AE y el recuento suman 702 px, y Panel 3 tiene 660.
+
+**Alternativas rechazadas**: quitar solo el espaciador (11 px de holgura, que
+cualquier retoque de fuente desborda en silencio), dar barra de desplazamiento a
+Panel 3, y poner las casillas en dos columnas, que no cabe a lo ancho con la
+notación que §9.2 pide a la derecha de cada una.
+
+#### D103 — la barra global termina con el dispositivo y su recorte
+
+`… · Adam · GPU (cap: 8)` o `CPU (cap: 4)`, que es lo que pide §3.1 y nunca se
+había construido. El recorte —`config.max_modelos_enjambre()`, 4 en CPU y 8 en
+GPU— cambia cuántos modelos construyen Profundidad y Variantes, y sin este
+segmento nada en pantalla decía con qué máquina se corre. Es un fallo que no se
+ve en las dos máquinas del proyecto, las dos con GPU, y que sale en clase en la
+máquina de otro.
+
+La etiqueta sale de `config.ETIQUETAS_DISPOSITIVO`, que traduce los nombres de
+torch; no se reutiliza `DISPOSITIVOS_DISPONIBLES`, que es la lista de un selector
+futuro y dice "CUDA (auto)". El texto se escribe una vez al construir la barra y
+no entra en `sincronizar_controles()`, porque el dispositivo no cambia durante la
+sesión.
+
+#### D104 — las casillas por módulo nacen marcadas según el recorte
+
+Antes todo nacía marcado desde las tablas de §9.2, y eso solo coincidía con lo
+que se entrena en GPU. `ui._filas_modulo` recibe el recorte de
+`estados.app.max_modelos` y devuelve cuántas casillas nacen marcadas.
+
+- **Profundidad**: las primeras min(recorte, 6), y el recuento dice eso. En CPU
+  quedan marcadas A0 a A3.
+- **Variantes**: las tres palancas siguen marcadas —AE, BN y Aug existen igual en
+  CPU— y lo que cambia es el recuento: `4 modelos activos (de 8 posibles) · en
+  CPU solo se entrenan V0-V3`. La nota se compone con el recorte y no con un
+  cuatro escrito a mano, porque la Etapa 6 contempla bajarlo a 2. Lleva el guion
+  ASCII porque una raya corta saldría como `?` (I17).
+- **Kernel, Filtros y Pooling no cambian**: `enjambre.py` no les aplica el
+  recorte.
+
+⚠️ Es una copia de la regla de recorte de `enjambre.py`, igual que las tablas de
+§9.2 son copias de sus variantes, y nada comprueba que coincidan.
+
+#### D105 — el logo se oculta cuando no cabe
+
+En vez de dibujarse cortado. El nombre de la herramienta sigue en el título de la
+ventana, así que ocultarlo no quita información. La decisión vive en
+`ui._ajustar_spacer_barra`, la única función que calcula ese espacio, y el
+cálculo **sigue restando el ancho del logo aunque esté oculto**: si solo lo
+restara con el logo visible, ocultarlo haría que cupiera, volvería a mostrarse,
+dejaría de caber, y la barra parpadearía sin parar. Nace de **I31**.
+
+**Alternativa rechazada**: subir `ANCHO_MIN`. Deja obsoletas todas las
+mediciones que la documentación tomó "en ventana mínima": el lado de miniatura de
+64 px, el ancho de la rejilla, la tabla de §4.4.
+
+**Procedencia de la evidencia.** Claude Code comprobó por captura, a 1100×720 y
+con y sin `CUDA_VISIBLE_DEVICES=""`, que el logo no está y el texto de la barra
+se lee entero. **La observación del logo al estrechar y ensanchar la ventana la
+hizo Miguel a mano**, porque arrastrar el borde no está al alcance de Claude
+Code. **La corrida al tamaño de arranque, 1280 de ancho, quedó sin hacer**: la
+ventana se abrió a 1100. No es deuda grave, porque a 1280 hay más sitio y no
+menos. El ancho al que el logo desaparece no se registra como número: se oculta
+cuando el sitio que queda no le alcanza.
+
+---
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
+- **[§3.1, sin investigar] La ventana se abrió a 1100 de ancho pidiendo 1280.**
+  Al verificar D105, `main.py` abrió la ventana a 1100×800 con `ANCHO_DEF` en
+  1280 y `ALTO_DEF` en 800, en una pantalla de 1920×1080: el alto salió bien y
+  el ancho no. Las corridas anteriores de la misma sesión habían pedido 1100 a
+  propósito. No está establecido que sea un defecto.
 - ⚠️ **[§4.4] Los dos cargadores levantan y desmontan procesos, y lo hacen DOS
   veces por época.** `datos.crear_dataloaders` construye `loader_train` **y**
   `loader_test` con el mismo `num_workers` —4 en GPU— y **ninguno de los dos
@@ -3836,6 +3941,8 @@ explícito al respecto. Tres elementos:
   saber si faltan por diseño del módulo o por su máquina. Es la misma clase de
   problema que los otros dos puntos de esta lista — una decisión del programa
   que el usuario padece sin verla.
+  **✅ RESUELTA en `e561252`** (D103, D104): la barra global muestra el
+  dispositivo y el recorte, y las casillas de Panel 3 nacen marcadas según él.
 
 ### Notas para §3.7 (calibración) — RESUELTA en §3.7
 
@@ -4345,6 +4452,21 @@ nueva, releer **qué ejercitó** y no qué se recuerda que demostró. Es hermana
 del mismo tronco: el alcance de una prueba es exactamente el de su caso, y ni un
 milímetro más.
 
+### A13 — el párrafo de evidencia de un commit se escribe DESPUÉS de las observaciones, y dice quién hizo cada una
+
+El mensaje de `e561252` enumeraba como verificado en pantalla que el logo
+desaparece al estrechar la ventana y vuelve entero al ensancharla, sin parpadeo.
+**Ese párrafo se escribió antes de que la observación existiera**: arrastrar el
+borde no está al alcance de Claude Code, y quedó pedida a Miguel. Resultó cierta
+porque Miguel la hizo después, pero el commit la daba por verificada sin que
+nadie la hubiera visto, y tampoco decía quién había mirado qué.
+
+**La regla**: el párrafo de evidencia se escribe al final, con las observaciones
+ya hechas, y cada una dice quién la hizo —Claude Code por captura, Miguel a
+mano—. Una observación pendiente se escribe como pendiente o no se escribe. Es
+hermana de **A9**: aquélla cuida que el mensaje describa el diff, y ésta que
+describa lo que de verdad se observó.
+
 ---
 
 ## PENDIENTE INMEDIATO
@@ -4494,6 +4616,7 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 
 | ID | Descripción |
 |----|-------------|
+| I31 | **El desbordamiento de la barra global estaba oculto por un clamp.** `ui._ajustar_spacer_barra` escribía el espacio restante con `max(1, restante)`, y ese `max` convertía en 1 un resultado negativo: cuando el contenido no cabía, el espaciador se quedaba en 1 px y el logo se dibujaba a partir de ahí, **saliéndose de la ventana sin que nada lo registrara**. Existía desde que se construyó la barra y estaba dormido porque el logo cabía por un margen de un par de píxeles; el segmento del dispositivo (D103) gastó ese margen. Medido a 1100×720 contra el árbol del commit anterior: el texto pasó a terminar unos 105 px más a la derecha y el logo, de unos 204 px de ancho, perdió unos 100. **✅ CERRADA por D105** (`e561252`): el logo se oculta cuando no cabe. |
 | I25 | **La rejilla del enjambre se quedaba del tamaño anterior para siempre al redimensionar.** ⚠️ **ENTRADA RETROACTIVA**: esta incidencia se resolvió en `1b4e525`, durante §4.3.c, y **su identificador vivía solo en seis comentarios de `ui.py` y en el mensaje de ese commit** — nunca llegó a este archivo, que se quedaba en I24. La encontró el barrido de identificadores de §4.4; ver **A11**. **La causa**: el redimensionado marca la geometría sucia en el **mismo** fotograma en que pide los tamaños nuevos con `configure_item`, pero `ui._medir_franja` pregunta por el tamaño **CONCEDIDO** —a propósito— y el concedido va **un fotograma por detrás** del pedido. El bloque de geometría recalculaba con las medidas **viejas**, apagaba la marca, y la medida buena llegaba al fotograma siguiente **sin nadie que la recogiera**. **El síntoma que despistaba**: un clic **sobre** una celda corregía la rejilla y un clic en el **hueco** no, porque `_cb_clic_enjambre` reusa `marcar_geometria_sucia` y `celda_en_punto` devuelve `None` en el hueco. **La corrección**: el bloque **(2-ter)** de `ui.sincronizar_celdas` **compara** la medida actual contra la que se pintó (`_medida_pintada`) y marca por su cuenta. **Se compara en vez de esperar un fotograma**, y eso es lo que la hace robusta: esperar ataría el arreglo a que el desfase sea de uno, que es lo medido hoy pero no algo que Dear PyGui prometa, y comparar funciona además cuando el gestor de ventanas concede algo distinto de lo que se pidió. **El patrón se reutilizó tal cual en §4.4** para la galería, con `_geometria_galeria` haciendo de `_medida_pintada`. |
 | I22 | **La §14 de la spec declara el diccionario de modelo con una clave MENOS de las que crea el código.** Falta **`usar_aug`**, ausente de `TalleCNNspec.md` §14 desde que entró en `enjambre._crear_modelo` con **`9064e7e`** (Etapa 3, §3.3). **Detectada al documentar §4.3.b**, contando las claves para añadir `grad_cam_recibido`. Con esa clave añadida en la misma pasada, **la spec declara 19 y el código crea 20**. **NO SE CORRIGIÓ ALLÍ A PROPÓSITO**: colar una clave de **Etapa 3** en el commit de cierre de una subtarea de **dibujo** escondería su procedencia, y el historial diría que `usar_aug` se documentó al pintar la rejilla — que es exactamente la clase de rastro falso que estas entradas existen para evitar. **POR QUÉ ES UNA INCIDENCIA Y NO UN OLVIDO**: una estructura de datos declarada **incompleta no falla, solo miente**. No hay excepción, no hay aviso y no hay forma de que una corrida la delate; lo único que hace es que quien lea la §14 para saber qué campos tiene un modelo **se lleve una respuesta incorrecta**, y ya costó **un turno entero de trabajo con la §14 en la mano**. Es la familia de **I06** y **I18**: información correcta en un sitio que **ya no dice lo que decía**. **CORRECCIÓN cuando se toque**: es **una línea** —añadir `usar_aug: bool` al bloque `modelos: list[{…}]` de la §14—, pero **su commit tiene que ser de documentación y propio**, y **citar `9064e7e`**, para que el registro diga las dos cosas: **cuándo entró la clave** y **cuándo se documentó**. Un arreglo de una línea metido de rebote en otro commit borra esa distancia, que es justamente el dato. **Conviene además contar el resto**: esta entrada nace de encontrar UNA clave sin declarar, y nadie ha verificado que sea la única discrepancia entre la §14 y las estructuras reales. **✅ CERRADA en el commit de higiene documental de §4.3.c.** `usar_aug` queda declarada en la §14, **entre `optimizador` e `historial`**, que es su posición en el diccionario real, y el commit **cita `9064e7e`** como pedía esta entrada: el registro dice ahora las dos cosas, **cuándo entró la clave** y **cuándo se documentó**, y la distancia entre ambas se conserva. **EL RECUENTO QUEDA CERRADO EN 20**, y esta vez comprobado **en las dos direcciones** —ninguna clave del código falta en la §14 y ninguna de la §14 sobra en el código—, que era la reserva con la que nació la entrada: *«nadie ha verificado que sea la única discrepancia»*. Lo era. **Y NO ERA EL ÚNICO DEFECTO DE LA §14**: en la misma pasada se encontró que `grad_cam_actual` estaba declarado `np.ndarray|None` cuando guarda el `ResultadoGradCAM` **entero** — una clave sin declarar y un tipo falso, en la sección que se consulta para escribir contra el diccionario de modelo. De ahí sale la regla que queda anotada en la §14: **cuando se toque el diccionario, se toca la §14 en el mismo commit**. |
 | I24 | **La clave de repintado no detectaba el primer paquete de la época CERO, y ese mapa no se pintaba nunca.** **QUÉ PASÓ**: la clave triple de **D73** no contenía `grad_cam_recibido`, así que no detectaba el paso de falso a cierto cuando la época no cambiaba. Y no cambia **justo en el arranque**: `grad_cam_epoca` nace valiendo cero y el primer paquete es de época cero, de modo que la clave era idéntica antes y después. Consecuencia: **el mapa de la época cero no se pintaba nunca**. La celda se quedaba negra hasta la primera época, y el desfase **no duraba unos fotogramas**: era permanente — sesenta fotogramas seguidos con cero repintados, y en reposo, sin pulsar Entrenar, no se repintaba jamás. **POR QUÉ NO SE VIO**: porque el síntoma se parecía a la conducta correcta. Una celda negra al arrancar es exactamente lo que **D74** manda pintar mientras no ha llegado nada, y a la primera época todo se ponía en su sitio. Y porque el diagnóstico **ya estaba escrito**: el comentario de `grad_cam_recibido` en `enjambre.py` explica con precisión que esa marca no se deduce de la época, **porque esa época vale cero al nacer el modelo**. Alguien razonó el caso, creó un campo entero para distinguirlo, y el campo se quedó fuera de la clave que decide si la celda se repinta. No hubo deriva entre prosa y código: hubo un **razonamiento correcto que no se aplicó donde hacía falta**. **CÓMO SE ENCONTRÓ**: sondeando la clave antes y después del primer paquete —`(1,0,0)` y `(1,0,0)`— **antes de escribir una línea**, al ir a conectar el rótulo con el motor. **LO QUE DEJÓ POR EL CAMINO**: el rótulo tuvo clave propia durante dos commits (`34ffc35` y hasta `ebe471d`), y esa clave parcheaba el rótulo pero **empeoraba la coherencia**: en el arranque la del rótulo detectaba el cambio y la de la textura no, de modo que el peor caso era **un cuadro negro con una predicción segura debajo**. Antes, con las dos mitades desincronizadas hacia el mismo lado, el error era invisible; con el parche pasó a ser **visible y contradictorio**. **Y BLOQUEABA LO QUE VENÍA**: el mapa que no se pintaba es el de la época cero, que es el objeto entero de **D67** y de **RP04**. No era una incidencia de §4.3.b para archivar: sin cerrarla, D67 no habría tenido nada que marcar. **✅ CERRADA por D82** (`ebe471d`), que mete la marca en la clave, la lleva a cinco campos y **retira la clave propia del rótulo**. |
