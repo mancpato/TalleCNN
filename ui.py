@@ -164,8 +164,9 @@ def _sincronizar_spacer_barra():
     recurso que el bloque (2-ter) de `_sincronizar_rejilla` y por la misma
     razón: comparar funciona con cualquier desfase.
 
-    No oscila: ajustar el espaciador cambia dónde queda el logo, no el ancho
-    del grupo que se mide, así que la comparación converge en una pasada.
+    No oscila: ajustar el espaciador cambia dónde queda el logo, y mostrarlo u
+    ocultarlo (D105) cambia si se ve, pero ninguna de las dos cosas cambia el
+    ancho del grupo que se mide, así que la comparación converge en una pasada.
     """
     global _ancho_izq_pintado
 
@@ -282,28 +283,48 @@ def _notacion_variante(filtros, pool_despues, fc_oculta, n_clases) -> str:
     return f.join(partes)
 
 
-def _filas_modulo(clave: str, base: dict) -> tuple:
+def _filas_modulo(clave: str, base: dict, cap: int) -> tuple:
     """Las filas de controles de un módulo, como (etiqueta, texto a la derecha),
-    más el texto del recuento y si ese recuento comparte la primera fila.
+    más el texto del recuento, si ese recuento comparte la primera fila y
+    cuántas casillas nacen marcadas —las primeras, en orden—. `cap` es el
+    recorte de modelos del dispositivo, `estados.app.max_modelos`.
 
     Los valores salen de §9.2 y los números de la Base del conjunto CARGADO, no
     de listas escritas a mano (D96): con SVHN, Filtros ×1 son 16/32 y no 8/16.
 
-    ⚠️ "TODAS MARCADAS" COINCIDE CON LO QUE SE ENTRENA SOLO EN GPU. En CPU,
-    enjambre._enjambre_profundidad construye solo A0–A3 y
-    enjambre._enjambre_variantes solo cuatro variantes, así que en una máquina
-    sin GPU Panel 3 enseñaría marcados modelos que no existen. Hoy la PCU y la
-    Victus tienen GPU. Se resuelve el día que los módulos se conecten y las
-    casillas se lean del enjambre real en vez de dibujarse desde §9.2.
+    D104 — LAS CASILLAS Y LOS RECUENTOS SIGUEN AL RECORTE DEL DISPOSITIVO, en
+    los dos módulos a los que enjambre.py se lo aplica. Antes todo nacía marcado
+    desde §9.2, y eso solo coincidía con lo que se entrena en GPU: en CPU Panel 3
+    afirmaba seis variantes de Profundidad y ocho de Variantes cuando se
+    construyen cuatro de cada.
+
+      · Profundidad: se marcan las min(cap, 6) primeras, que son las que
+        `_enjambre_profundidad` toma en orden A0→A5, y el recuento dice eso.
+      · Variantes: las TRES palancas siguen marcadas, porque AE, BN y Aug
+        existen igual en CPU; lo que el recorte limita son las combinaciones.
+        El recuento separa activos y total, y si no se entrenan todas se añade
+        la nota que dice cuáles sí.
+      · Kernel, Filtros y Pooling NO CAMBIAN: `_enjambre_kernel`,
+        `_enjambre_filtros` y `_enjambre_pooling` no aplican el recorte y
+        construyen siempre 3, 4 y 3. No hay que "arreglarlos" aquí.
+
+    ⚠️ ES UNA COPIA DE LA REGLA DE RECORTE de enjambre.py, igual que las tablas
+    de §9.2 son copias de sus variantes, y nada comprueba que coincidan. Si
+    enjambre empieza a recortar otro módulo, este panel no se entera.
+
+    Construir una sola vez (D101) sigue siendo válido con esto: el recorte
+    depende del dispositivo, y el dispositivo no cambia durante la sesión.
     """
     f1, f2 = base["filtros_base"]
     if clave == "kernel":
         filas = [(e, None) for e in config.ETIQUETAS_KERNEL]
-        return filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True
+        return (filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True,
+                len(filas))
     if clave == "filtros":
         filas = [(f"×{m} ({round(f1 * m)}/{round(f2 * m)})", None)
                  for m in config.MULTIPLICADORES_FILTROS]
-        return filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True
+        return (filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True,
+                len(filas))
     if clave == "profundidad":
         fs = (f1, f2, 2 * f2)
         filas = []
@@ -311,25 +332,31 @@ def _filas_modulo(clave: str, base: dict) -> tuple:
             filas.append((f"A{i}", _notacion_variante(
                 [fs[j] for j in idx], pools,
                 base["fc_oculta"] if usa_fc else None, base["n_clases"])))
-        return (filas, config.TEXTO_RECUENTO_SELECCIONADOS.format(n=len(filas)),
-                True)
+        n = min(cap, len(filas))
+        return (filas, config.TEXTO_RECUENTO_SELECCIONADOS.format(n=n), True, n)
     if clave == "pooling":
         # §9.2: "siempre 3 modelos, todos activos, checkboxes informativos no
         # editables". No pide recuento.
-        return [(e, None) for e in config.ETIQUETAS_POOL], None, True
+        filas = [(e, None) for e in config.ETIQUETAS_POOL]
+        return filas, None, True, len(filas)
     if clave == "variantes":
         filas = [(nombre, desc.format(f=config.FLECHA_NOTACION))
                  for nombre, desc in config.PALANCAS_VARIANTES]
         total = 2 ** len(filas)
+        activos = min(cap, total)
+        recuento = config.TEXTO_RECUENTO_VARIANTES.format(n=activos,
+                                                          total=total)
+        if activos < total:
+            recuento += " · " + config.TEXTO_NOTA_VARIANTES.format(
+                disp=config.ETIQUETAS_DISPOSITIVO[estados.app.dispositivo],
+                ultima=activos - 1)
         # El recuento de Variantes va en FILA PROPIA y no comparte la primera,
         # a diferencia de los otros. MEDIDO en la ventana mínima: la fila de AE
         # ocupa 447 px y "8 modelos activos (de 8 posibles)" 231, así que
         # juntas con su separación de 24 suman 702 px, y Panel 3 tiene 660. Con
         # el recuento en su fila el bloque mide 601 de ancho y 76 de alto:
         # Variantes tiene alto de sobra y lo que le falta es ancho.
-        return (filas, config.TEXTO_RECUENTO_VARIANTES.format(n=total,
-                                                               total=total),
-                False)
+        return filas, recuento, False, len(filas)
     raise RuntimeError(
         f"_filas_modulo: módulo {clave!r} desconocido. Los válidos son los de "
         f"config.MODULOS_DISPONIBLES; si se añadió uno allí, falta aquí su "
@@ -384,15 +411,18 @@ def construir_controles_modulo():
     """
     base = config.ARQUITECTURA_BASE_POR_DATASET[estados.app.dataset]
     activo = orq.motor.modulo_activo
+    cap = estados.app.max_modelos
     for clave in config.MODULOS_DISPONIBLES:
-        filas, recuento, recuento_en_fila = _filas_modulo(clave, base)
+        filas, recuento, recuento_en_fila, marcadas = _filas_modulo(clave, base,
+                                                                    cap)
         with dpg.group(parent=config.TAG_PANEL3, tag=f"grp_modulo_{clave}",
                        show=(clave == activo)):
             for i, (etiqueta, derecha) in enumerate(filas):
                 with dpg.group(horizontal=True):
                     dpg.add_spacer(width=16)
                     dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
-                                     default_value=True, enabled=False)
+                                     default_value=(i < marcadas),
+                                     enabled=False)
                     if derecha is not None:
                         dpg.add_spacer(width=8)
                         dpg.add_text(derecha, color=config.COLOR_ATENUADO)
@@ -619,8 +649,11 @@ def construir_tema_notificacion() -> int:
 
 def construir_logo(tex_logo: int, ancho_logo: int, alto_logo: int):
     """Inserta el add_image del logo. Se asume que ya está dentro de un
-    group horizontal con el spacer expansivo aplicado por el caller."""
-    dpg.add_image(tex_logo, width=ancho_logo, height=alto_logo)
+    group horizontal con el spacer expansivo aplicado por el caller.
+    Lleva etiqueta porque `_ajustar_spacer_barra` lo oculta cuando no cabe
+    (D105)."""
+    dpg.add_image(tex_logo, tag="img_logo", width=ancho_logo,
+                  height=alto_logo)
 
 
 def notacion_arquitectura(dataset: str) -> str:
@@ -645,13 +678,27 @@ def notacion_arquitectura(dataset: str) -> str:
     El pooling se da por hecho tras cada bloque porque es lo que hace la Base
     de los cuatro datasets: pool_despues=(True, True) en enjambre.py para todos
     los módulos salvo el de Pooling, que es precisamente el que lo varía.
+
+    D103 — EL TEXTO TERMINA CON EL DISPOSITIVO Y SU RECORTE: "... · Adam · GPU
+    (cap: 8)", como pide §3.1. Hace falta porque el recorte cambia cuántos
+    modelos construyen Profundidad y Variantes, y sin este segmento nada en
+    pantalla dice con qué máquina se corre. El fallo no aparece en una máquina
+    con GPU: aparece en clase, en la de otro. Se lee de `estados.app`, que es
+    quien detectó el dispositivo al arrancar.
+
+    Se escribe UNA VEZ al construir la barra y no pasa por
+    `sincronizar_controles`: el dispositivo no cambia durante la sesión, así que
+    no hay nada que repintar.
     """
     base = config.ARQUITECTURA_BASE_POR_DATASET[dataset]
     f = config.FLECHA_NOTACION
     partes = [f"Conv({n}){f}Pool" for n in base["filtros_base"]]
     partes.append(f"FC({base['fc_oculta']})")
     partes.append(str(base["n_clases"]))
-    return f.join(partes) + f" · {config.OPTIMIZADOR_NOMBRE}"
+    disp = config.TEXTO_DISPOSITIVO_BARRA.format(
+        disp=config.ETIQUETAS_DISPOSITIVO[estados.app.dispositivo],
+        cap=estados.app.max_modelos)
+    return f.join(partes) + f" · {config.OPTIMIZADOR_NOMBRE} · {disp}"
 
 
 def _controles_barra_global():
@@ -835,11 +882,39 @@ def construir_modulos():
 
 def _ajustar_spacer_barra(ancho_viewport: int, ancho_logo: int):
     """Recalcula el ancho del spacer que empuja el logo a la derecha,
-    a partir del ancho real ya ocupado por el contenido izquierdo."""
+    a partir del ancho real ya ocupado por el contenido izquierdo, y decide si
+    el logo cabe.
+
+    D105 — CUANDO EL LOGO NO CABE, SE OCULTA en vez de dibujarse cortado. El
+    nombre de la herramienta sigue en el título de la ventana, así que
+    ocultarlo no quita información, y un logo partido por el borde ("Talle")
+    parece un fallo de dibujo. **Alternativa rechazada**: subir
+    config.ANCHO_MIN hasta que quepa. Dejaría obsoletas todas las medidas
+    tomadas "en ventana mínima": el lado de miniatura de 64 px de la galería,
+    el ancho de la rejilla del enjambre y la tabla de §4.4.
+
+    I31 — EL CLAMP ESCONDÍA EL DESBORDAMIENTO. Antes de D105 esta función solo
+    escribía `max(1, restante)`: cuando el contenido no cabía, `restante` salía
+    negativo, el espaciador se quedaba en 1 px y el logo se dibujaba a partir
+    de ahí, saliéndose de la ventana sin error ni aviso. El fallo existía desde
+    que se construyó la barra. Lo tenía dormido un margen de un par de píxeles
+    en 1100×720, y el segmento del dispositivo (D103), de unos 105 px, lo
+    gastó. El espaciador se sigue escribiendo con ese clamp; lo que cambia es
+    que no caber ya tiene una consecuencia visible y deliberada.
+
+    ⚠️ EL ANCHO DEL LOGO SE RESTA AUNQUE ESTÉ OCULTO, y eso es lo que impide que
+    la barra parpadee. Si se restara solo con el logo visible, al ocultarlo
+    pasaría a caber, se volvería a mostrar, dejaría de caber, y así en cada
+    llamada. Restándolo siempre, la decisión depende solo del ancho de la
+    ventana, del ancho medido del grupo izquierdo y del ancho NOMINAL del logo
+    que llega por parámetro, y ninguno de los tres cambia al mostrar u ocultar
+    la imagen.
+    """
     margen_derecho = 16
     ancho_izquierda = dpg.get_item_rect_size("grp_barra_izquierda")[0]
     restante = ancho_viewport - 16 - ancho_izquierda - ancho_logo - margen_derecho
     dpg.configure_item("spacer_barra_derecha", width=max(1, restante))
+    dpg.configure_item("img_logo", show=(restante >= 1))
 
 
 def construir_panel_vacio(tag: str, ancho: int, alto: int, titulo: str):

@@ -789,6 +789,27 @@ FLECHA_NOTACION = "->"
 DISPOSITIVOS_DISPONIBLES = ["CPU", "CUDA (auto)"]
 DISPOSITIVO_DEFECTO       = "CUDA (auto)"
 
+# Lo que se lee en pantalla para cada valor de estados.app.dispositivo. Las
+# claves son las de torch, que es lo que devuelve detectar_dispositivo.
+#
+# ⚠️ NO ES DISPOSITIVOS_DISPONIBLES. Aquella lista es la de un selector futuro,
+# y "CUDA (auto)" es una PREFERENCIA —usar la GPU si la hay—; esta tabla nombra
+# el dispositivo que se DETECTÓ y con el que de verdad se está corriendo.
+ETIQUETAS_DISPOSITIVO = {"cpu": "CPU", "cuda": "GPU"}
+
+# D103 — segmento final de la barra global, con el formato de §3.1:
+# "GPU (cap: 8)". {disp} sale de ETIQUETAS_DISPOSITIVO y {cap} es el recorte de
+# max_modelos_enjambre. Lo compone ui.notacion_arquitectura.
+TEXTO_DISPOSITIVO_BARRA = "{disp} (cap: {cap})"
+
+# D104 — nota que sigue al recuento de Variantes cuando el recorte deja
+# combinaciones sin entrenar: "en CPU solo se entrenan V0-V3". {ultima} es el
+# índice de la última variante que sí se entrena, y se compone con el recorte
+# en vez de escribirse a mano porque la Etapa 6 contempla bajarlo a 2.
+# ⚠️ EL GUION ES EL ASCII. Una raya corta o larga sale como '?' en pantalla,
+# porque la fuente incrustada no cubre la puntuación general (I17).
+TEXTO_NOTA_VARIANTES = "en {disp} solo se entrenan V0-V{ultima}"
+
 # ── Enjambre: tamaño según hardware ─────────────────────────────────────────
 MAX_MODELOS_CPU = 4
 MAX_MODELOS_GPU = 8
