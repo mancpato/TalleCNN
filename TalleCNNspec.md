@@ -985,6 +985,21 @@ Franja horizontal fija en la parte inferior de Panel 1. Contiene una imagen repr
 
 **Imagen activa**: borde resaltado `#ffffff` 2px alrededor de la imagen seleccionada en el carrete.
 
+> ⚠️ **Cómo funciona hoy — §4.6 (D108–D112).** La franja va al pie de Panel 1,
+> debajo del deslizador temporal, con una miniatura por clase de hasta 48 px
+> (`config.LADO_CARRETE_MAX`) dentro de los 52 px que la galería le reserva. La
+> geometría la resuelven `visual.calcular_rejilla` y `visual.celda_en_punto`, las
+> mismas que la rejilla del enjambre. Las texturas son estáticas y se crean una
+> sola vez, en el primer fotograma en que el carrete existe. El clic va por
+> `app.seleccionar_imagen_carrete`, que no toca la máquina de estados, ni el token
+> de vigencia visual, ni ningún hilo; el recálculo sale solo porque el índice es
+> un campo de la clave de la petición visual (D108). Una clase sin imagen (D52)
+> conserva su hueco, no se dibuja y su clic se ignora.
+>
+> **La selección por centroide en espacio de features del párrafo de arriba NO
+> está hecha**: `generar_carrete` recibe `red_base=None` y elige por centroide en
+> píxeles. Es trabajo de §2.3.
+
 ### 7.5 Slider temporal — inspección retrospectiva de épocas
 
 Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alumno navegar retrospectivamente por cualquier época ya entrenada para inspeccionar cómo evolucionaron las visualizaciones.
@@ -1031,6 +1046,26 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 **Snapshots de pesos**: durante el entrenamiento en RUNNING, se guarda una copia de `model.state_dict()` en **cada** época (`SNAPSHOT_CADA_N=1`, ver D22) para todos los modelos activos, incluida la época 0. El almacenamiento estimado es `N_modelos × N_epocas × tamaño_modelo`. Para el peor caso real (8 modelos GPU × 30 épocas × A5/271 005 params ≈ 1.03 MB): ~247 MB en RAM, aceptable — no hace falta la estrategia de muestreo que preveía §17.
 
 **Disponibilidad**: el slider aparece desde la época 0 (existe snapshot inicial, D22). En IDLE no hay historial que inspeccionar y el slider está oculto. Rango real: `[0, epoca_final]` por modelo, con paso 1 y comportamiento continuo (no discreto cada 5 épocas).
+
+> ⚠️ **Cómo funciona hoy — §4.5 (D113–D117).** Tres correcciones al texto de
+> esta sección:
+>
+> - **El slider está presente también en IDLE**, con rango de cero a cero, y ahí
+>   queda clavado. No aparece ni desaparece según el estado (D117).
+> - **En RUNNING no se deshabilita**: deshabilitar no bloquea la interacción en
+>   Dear PyGui (I27), así que el valor se **reescribe** en cada fotograma con la
+>   época actual, comparando contra el valor leído del widget (D113). Si se
+>   arrastra, el tirador vuelve solo.
+> - **El rango no es por modelo**: es uno para todo el enjambre, de cero a la
+>   mayor `epoca_final` o, para los modelos que siguen activos, la época actual
+>   (D116). Un modelo que terminó antes se muestra en su último snapshot, por el
+>   recorte de la época efectiva (D48).
+>
+> El "un solo camino de código" se cumple con `motor.epoca_inspeccionada`
+> (D114): la petición y la clave leen siempre de ahí, y en RUNNING
+> `app._seguir_epoca_actual` la iguala a la actual (D115). Al lado del slider hay
+> un rótulo "época e / máx". **La línea vertical en Panel 2 no existe** hasta la
+> Etapa 5.
 
 ---
 
@@ -1533,6 +1568,12 @@ Quien aplica el paquete al dict de cada modelo es el **hilo principal**, en `app
 > de los otros dos: un cambio de selección no mueve ni el token ni la época.
 > ⚠️ No confundir esta clave con la de **repintado** de D73 — ver la tabla
 > comparativa en §7.2.
+>
+> ⚠️ **Actualizado — D108 (§4.6) y D114 (§4.5).** La clave tiene hoy **cuatro**
+> campos, `ClaveVisual(token, epoca, modelo_seleccionado, imagen_idx)`: el índice
+> del carrete hace que cambiar de imagen publique una petición (D108), y `epoca`
+> ya no es la del entrenamiento sino la **inspeccionada** del motor (D114), que en
+> RUNNING coincide con ella.
 
 ### 13.4 Arquitectura de hilos
 
@@ -1555,6 +1596,9 @@ Por eso el hilo visual solo lee: consume snapshots (copias en CPU) y **no escrib
 > interpretar** — ver §13.3 y §7.2. Lo que la frase afirma de fondo, que el hilo
 > visual **solo lee** y devuelve un resultado inmutable, no cambia: la clave
 > también es un dato que el hilo transporta, no uno que use.
+>
+> ⚠️ **Actualizado — D108 y D114.** La clave ya no es de tres campos sino de
+> **cuatro**; ver §13.3.
 
 > ⚠️ **Corregido — D47 (§4.2.c.1). `cola_ui` no existe.** La versión original decía que el hilo visual escribía "únicamente en `cola_ui`" y que consumir esa cola en el render loop era lo que actualizaba la UI. Hay **dos** colas, no una, y el hilo visual escribe solo en la de vuelta: `cola_peticiones` va del hilo principal al visual, `cola_paquetes` del visual al principal. La distinción no es cosmética — el diseño anterior tenía al hilo visual empujando **fragmentos ya digeridos para la UI**, y el vigente lo tiene devolviendo un **resultado inmutable** que otro aplica, que es lo que hace cierta por construcción la frase "el hilo visual solo lee".
 
@@ -1614,6 +1658,13 @@ no dejar unas celdas en una época y otras en otra.
 >   la reconstrucción se quedó con dos campos cuando la publicación pasó a tres,
 >   ningún paquete volvió a aplicarse y las celdas se quedaron negras
 >   (`PROGRESO.md`, **I20**, cerrada en `28faa2e`).
+>
+> ⚠️ **Actualizado — D108 y D114.** La firma de hoy es
+> **`ClaveVisual(token, epoca, modelo_seleccionado, imagen_idx)`**: cuatro campos,
+> con el índice del carrete (D108) y con `epoca` leída de la época
+> **inspeccionada** del motor (D114). Los dos sitios de `app.py` que la construyen
+> tienen que leer los cuatro campos de las mismas fuentes; si no, las dos claves no
+> coinciden nunca y las celdas se congelan sin aviso.
 >
 > El resto de cada fase —la cadencia de D54, la copia del índice de snapshots de
 > D58, el caché de épocas efectivas de D51, la guarda de ids de D63— **no
@@ -1914,6 +1965,9 @@ token_visual:         int                  # monótono, arranca en 0
 >   No confundir esta clave con la de **repintado** de D73, que vive en
 >   `ui.sincronizar_celdas` y lleva la época **del mapa de ese modelo** — ver la
 >   tabla comparativa en §7.2.
+>
+>   ⚠️ **Actualizado — D108 y D114.** Hoy son **cuatro** campos: se añade el
+>   índice del carrete, y la época es la **inspeccionada** del motor. Ver §13.3.
 > - **El hilo no escribe en el dict de modelo** (D47). Devuelve un paquete
 >   inmutable y lo aplica el hilo principal en `app.procesar_paquetes()`.
 

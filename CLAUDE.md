@@ -192,71 +192,56 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**§4.4 está CERRADA.** Panel 1 tiene sus dos niveles. Arriba, la rejilla del
-enjambre, que cada celda pinta con su mapa de activación, su borde de color, el
-rótulo de dos líneas y la barra de estado superpuesta al pie. Abajo, la galería
-del modelo seleccionado: una pestaña por bloque convolucional —de una a tres—
-con el mosaico de los mapas de esa capa en viridis, el lado de miniatura
-calculado al dibujar y compartido entre las pestañas del modelo, y la
-normalización hecha por capa.
+**La Etapa 4 está hecha a falta del Milestone 4.** Panel 1 tiene, de arriba
+abajo: la rejilla del enjambre (§4.3), la galería del modelo seleccionado
+(§4.4), el deslizador temporal (§4.5, `3640dea`, D113–D117) y el carrete de
+clases (§4.6, `4906d28` y `f897221`, D108–D112). El deslizador rebobina el
+enjambre entero en PAUSED y CONVERGED y sigue a la época actual en RUNNING; el
+carrete recalcula el enjambre para otra imagen en cualquier estado.
 
-**La PRIMERA TANDA del armazón de controles está hecha** (D94–D100), en
-`8401663` y `0755fd6`. La barra global de §3.1 y la fila de módulos de §3.2
-**nunca se habían construido** —se saltaron al empezar la Etapa 1 y todo lo
-demás se levantó encima—, así que esto completa una parte de la Etapa 1 fuera de
-orden. Todo está **inerte**: se dibuja y se deshabilita, sin un solo
-`callback`.
+**El armazón de controles está completo, e inerte**: la barra global y la fila
+de módulos (D94–D100), los controles por módulo de Panel 3 (D101, D102), el
+aviso del recorte por hardware (D103–D105, I31) y la casilla de curvas de test
+(`35b4ce9`, D107). Las miniaturas de modelo de Panel 3 están **aplazadas** hasta
+que la accuracy llegue a la interfaz (D106).
 
-De paso apareció el hallazgo que más lejos llega: **el tema deshabilitado del
-proyecto estaba sin definir**, así que un control apagado se dibujaba idéntico a
-uno vivo. Eso habría hecho invisible la tabla entera de §9.3 el día que los
-controles se conectaran.
+⚠️ **CUATRO COSAS SE PAGAN EL DÍA QUE SE CONECTEN LOS MÓDULOS** —o el selector
+de conjunto de datos—, y ninguna avisa antes:
 
-⚠️ **DOS INCIDENCIAS VIVAS de esa tanda, y las dos se dieron por resueltas en un
-informe cuando no lo estaban**: el desplegable de conjunto de datos **sigue
-mostrando un solo elemento** (I28) y el botón del módulo activo **sigue sin
-distinguirse** de los otros cuatro (I29). En los dos casos el cableado está
-comprobado —el desplegable tiene los cuatro conjuntos en su configuración, y
-solo el botón activo tiene tema propio— y **la causa no está establecida**.
+- la incidencia del alias que no se libera (I26), resuelta en la galería y
+  **viva en la rejilla del enjambre**;
+- la incidencia del cargador de datos aumentado (I32), que solo existe si el
+  arranque fue en Variantes: entrar a Variantes después entrenaría los modelos
+  "con aumento" sin aumento, sin aviso y con sus etiquetas diciendo lo contrario;
+- el carrete de veintiséis clases de EMNIST-Letters, que **no se ha visto
+  nunca** (D110);
+- la lista de dibujo del enjambre, que el argumento `before` dejaría **debajo**
+  de la galería si se recreara con ella montada (D109).
 
-**La SEGUNDA TANDA del armazón va por la mitad.** Los controles específicos de
-cada módulo (§9.2) están en Panel 3, inertes, desde `6d19e86` (D101, D102): los
-cinco juegos se construyen a la vez al arrancar y solo se muestra el del módulo
-activo, así que el fallo mudo de la caché de idempotencia no puede darse (D97).
-**Faltan** las miniaturas de los modelos dentro de Panel 3 (§9.1) y la casilla
-de mostrar curvas de test.
+Y conectar los módulos **no será añadir un `callback`**: son botones y no una
+barra de pestañas, porque Dear PyGui no deja deshabilitar una pestaña (I30).
 
-**El aviso de CPU está cerrado** en `e561252` (D103–D105, I31). La barra global
-termina con el dispositivo y su recorte, "GPU (cap: 8)" o "CPU (cap: 4)", y las
-casillas de Profundidad y Variantes nacen marcadas según ese recorte. En la
-ventana mínima el texto nuevo no deja sitio al logo, que se oculta en vez de
-salir cortado.
+⚠️ **DOS INCIDENCIAS VIVAS de la primera tanda del armazón, con la causa sin
+establecer**: el desplegable de conjunto de datos **sigue mostrando un solo
+elemento** (I28) y el botón del módulo activo **sigue sin distinguirse** de los
+otros cuatro (I29). En los dos el cableado está comprobado.
 
-**El último commit publicado es `e561252`**, comprobado con `git ls-remote` el
-2026-09-15 y no con el registro local. Por delante solo queda el commit de
-documentación que recoge D101–D105, I31 y A13.
-
-Arrastra además dos deudas con fecha. La incidencia del alias que no se libera
-(I26) está resuelta en la galería pero **sigue viva en la rejilla del
-enjambre**, y se dispara en cuanto exista el selector de módulo o el de dataset.
-Y conectar los cinco módulos **no será añadir un `callback`**: son botones y no
-una barra de pestañas, porque Dear PyGui no deja deshabilitar una pestaña
-(I30).
+**Arneses desfasados por §4.5**: `verificar_42c2.py` tiene cuatro casos caídos
+por la época inspeccionada y uno que ya caía, y sale con código cero aunque
+falle; sobre `verificar_carrera_snapshots.py` queda una sospecha de cobertura
+sin comprobar. Detalle en las notas diferidas de `PROGRESO.md`.
 
 Lo que quedó **fuera de §4.4 y es subtarea propia, no deuda**: el sub-panel del
 autoencoder, porque el paquete visual no transporta la reconstrucción, y el
 control en pantalla de las tres políticas de normalización. Aplazado y no
-descartado: renombrar las pestañas Conv1 y Conv2.
+descartado: renombrar las pestañas Conv1 y Conv2. **Descartados, no
+pendientes**: la marca de la época cero (D86) y el aviso emergente de
+normalización (D87).
 
-De §4.3.c sigue en pie que la marca de la época cero (D86) y el aviso emergente
-de normalización (D87) quedaron **descartados, no pendientes**.
-
-**Dos restos sobre los colores del vocabulario de estado**, y la distinción
-entre ellos importa. Confirmado: solo se había visto el **ámbar**, porque en las
-corridas de verificación los modelos agotaban las épocas sin converger.
-**Observación de pantalla PENDIENTE DE CONFIRMAR**: en las capturas de la sesión
-de §4.4 apareció un **segmento verde** en un modelo cuya época se congeló
-mientras los otros avanzaban. Encaja con COLOR_CONVERGIDO, pero **no se ha
-verificado contra el código que ese verde sea el de convergencia** y no otro, así
-que se anota como lo que es —algo visto, no algo comprobado—. El rojo y el
-magenta siguen sin observarse.
+**Los colores del vocabulario de estado.** Visto en pantalla: el **ámbar**. El
+**verde** está **medio confirmado**: contra el código, la tabla de color de la
+barra izquierda (`visual.color_barra_modelo`) tiene un solo verde, el de
+convergencia, y lanza ante cualquier estado desconocido; y en el módulo Kernel
+no hay otro verde de identidad. Lo que sigue sin verificar es que lo visto en
+las capturas de §4.4 fuera la barra de estado y no otra cosa de la celda: eso
+solo lo dice quien miró. El rojo y el magenta siguen sin observarse.

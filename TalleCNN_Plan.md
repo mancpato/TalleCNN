@@ -123,6 +123,11 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 > cambiar de módulo**, y eso despierta el fallo mudo de la caché de idempotencia
 > que D97 evita en la primera tanda por construcción.
 >
+> ⚠️ **Actualizado: la segunda tanda está HECHA.** Los controles por módulo, en
+> `6d19e86` (D101, D102), y la casilla de curvas de test, en `35b4ce9`, colocada
+> en la fila del deslizador de épocas (D107). Las miniaturas de Panel 3 se
+> **aplazan** hasta que la accuracy llegue a la interfaz (D106).
+>
 > ⚠️ **DOS SÍNTOMAS SIN CAUSA, que la segunda tanda hereda**: el desplegable de
 > conjunto de datos **sigue mostrando un solo elemento** (**I28**) y el botón
 > del módulo activo **sigue sin distinguirse** de los otros cuatro (**I29**).
@@ -579,9 +584,26 @@ que viridis no puede producir (D92).
 - Sub-panel "Latente" (solo si AE activo en el modelo seleccionado): imagen original + reconstruida + diferencia absoluta (colormap `hot`) + etiqueta de dimensiones del espacio latente ("32×8×8 = 2048 dims" para SVHN, D27) + L_rec de la última época
 - Los sub-paneles se muestran como pestañas o secciones con título; "Latente" aparece y desaparece dinámicamente según el modelo seleccionado; el número de sub-paneles Conv también cambia dinámicamente al cambiar el modelo seleccionado
 
-### 4.5 Slider temporal
+### 4.5 Slider temporal ✅ CERRADA
 
 > ⚠️ **Corregido — D22, D23 (auditoría previa a Etapa 4).**
+
+✅ **CERRADA (D113–D117)** en `3640dea`. Detalle y alternativas en
+`PROGRESO.md`, §4.5.
+
+**Lo que se construyó**: una franja entre la galería y el carrete con el
+deslizador y un rótulo "época e / máx"; la época inspeccionada en el motor como
+fuente única de la petición visual y de su clave (D114), igualada a la actual en
+RUNNING desde dos sitios (D115); el máximo del rango para todo el enjambre (D116).
+
+**Desviaciones de las líneas de abajo**: el control está **presente también en
+IDLE**, con rango de cero a cero, en vez de oculto (D117); en RUNNING **no se
+deshabilita** sino que se reescribe su valor, porque deshabilitar no bloquea la
+interacción (I27, D113); y el rango no es "por modelo" sino uno para el enjambre.
+
+**Queda fuera**: la línea vertical en las curvas de Panel 2, que no existe hasta
+la Etapa 5. **Provisional, para el Milestone 4**: los 140 px del rótulo, y que el
+control no se reconoce como deslizador hasta que hay épocas.
 
 - Slider horizontal entre nivel inferior y carrete: rango `[0, epoca_final]` por modelo, paso 1, continuo (`SNAPSHOT_CADA_N=1`, snapshot de época 0 incluido, D22)
 - En RUNNING: marcador sigue la época actual automáticamente, no es arrastrable
@@ -589,7 +611,16 @@ que viridis no puede producir (D92).
 - Línea vertical en Panel 2 en la época inspeccionada (sincronizada con el slider)
 - Slider visible desde la época 0 (existe snapshot inicial, D22); oculto solo en IDLE (no hay historial todavía)
 
-### 4.6 Carrete de clases
+### 4.6 Carrete de clases ✅ CERRADA
+
+✅ **CERRADA (D108–D112)**: `4906d28` mete el índice del carrete en la clave de
+la petición visual y `f897221` dibuja el carrete. Detalle en `PROGRESO.md`, §4.6.
+Franja al pie de Panel 1, bajo el deslizador, con una miniatura por clase de hasta
+48 px y borde blanco en la activa; el clic recalcula el enjambre entero sin tocar
+el entrenamiento ni la máquina de estados (D111); las clases sin imagen conservan
+su hueco y su clic se ignora. **Queda fuera**: la selección por centroide en
+espacio de características de `generar_carrete` (`red_base`), que sigue siendo
+trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 
 > ⚠️ **Nota — auditoría previa a Etapa 4.** La vía `red_base` de
 > `generar_carrete` sigue pendiente: `PROGRESO.md` marca §2.3 "✅
@@ -602,11 +633,15 @@ que viridis no puede producir (D92).
 - N texturas (una por clase), borde `#ffffff` en la imagen activa
 - Click en imagen → `imagen_activa_idx` actualizado → señalizar al hilo asíncrono para recalcular Grad-CAMs y feature maps de todos los modelos para la nueva imagen
 - El cambio de imagen no reinicia el entrenamiento
-- Añadir `.clone()` al tensor que devuelve `generar_carrete` (`datos.py`, `carrete.append(stack[idx_mas_cercano])`): sin él, cada entrada del carrete mantiene vivo el tensor completo de los `n_por_clase` candidatos de su clase (~4 MB en el peor caso) durante toda la sesión, porque el carrete se conserva en memoria desde Etapa 4 en adelante
+- Añadir `.clone()` al tensor que devuelve `generar_carrete` (`datos.py`, `carrete.append(stack[idx_mas_cercano])`): sin él, cada entrada del carrete mantiene vivo el tensor completo de los `n_por_clase` candidatos de su clase durante toda la sesión, porque el carrete se conserva en memoria desde Etapa 4 en adelante. ✅ Hecho: el clon se hace en `app.cargar_dataset`. ⚠️ **Cifra corregida**: aquí decía ~4 MB, y no cuadra; con 50 candidatos por clase salen unos 0.15 MB por clase en Fashion-MNIST y unos 0.6 MB en SVHN. Es un cálculo de Claude en la web, hecho a mano sobre las formas de los tensores, **no medido** en la máquina
 
 ---
 
 ## Milestone 4 — Panel 1 verificado
+
+> ⚠️ **Estado**: con §4.5 y §4.6 cerradas, **la Etapa 4 está hecha a falta de este
+> Milestone**. Las casillas de abajo siguen sin marcar a propósito: se marcan al
+> verificar el Milestone, no al cerrar las subtareas.
 
 **Criterios de aceptación**:
 

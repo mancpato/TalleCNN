@@ -185,6 +185,11 @@ bugs resueltos).
 > la segunda tanda —los controles por módulo (§9.2), las miniaturas de Panel 3
 > (§9.1) y la casilla de curvas de test— y **dos incidencias vivas**, **I28** e
 > **I29**.
+>
+> ⚠️ **Actualizado.** La segunda tanda está hecha: los controles por módulo en
+> `6d19e86` (D101, D102) y la casilla de curvas de test en `35b4ce9` (D107). Las
+> miniaturas de Panel 3 no se hicieron: se **aplazan** (D106). **I28** e **I29**
+> siguen vivas y sin causa establecida.
 
 ### Etapa 3 §3.3 — Bucle de entrenamiento ✅
 - `preparar_loaders()` en datos.py: loader base + loader aumentado
@@ -726,7 +731,8 @@ a `estados.py`, nunca al revés; `estados.py` sigue sin importar torch.
   semilla por defecto que faltaba).
 - Carrete clonado en el consumidor (`[t.clone() for t in carrete]`):
   `generar_carrete` devuelve vistas de un stack mayor (datos.py:274) que
-  sin clonar mantendrían vivos ~4 MB por clase toda la sesión.
+  sin clonar mantendrían vivos ~4 MB por clase toda la sesión (⚠️ cifra que
+  no cuadra: ver las notas diferidas, §4.6).
   `red_base=None` — la vía por centroide en espacio de features sigue
   pendiente de §4.6 (§2.3 "✅ parcial").
 - Invariante D25 (`id == índice` en `modelos[]`) verificado con `assert`
@@ -3358,7 +3364,8 @@ perfectamente plausible en pantalla.
 
 `config.RESERVA_CARRETE` (52 px, **provisional**: la §7.4 de la spec describe el
 carrete pero no fija ningún tamaño de miniatura, así que no hay de dónde
-derivarlo y responde por él §4.6) y `config.RESERVA_DESLIZADOR` (19 px,
+derivarlo y responde por él §4.6; ⚠️ §4.6 cerró sin medirlo, ver las notas
+diferidas) y `config.RESERVA_DESLIZADOR` (19 px,
 **medido**) se descuentan del espacio libre aunque ninguna de las dos piezas
 exista todavía.
 
@@ -3655,6 +3662,9 @@ hardware.
 **Queda fuera y sigue pendiente de esta tanda**: las miniaturas de los modelos
 dentro de Panel 3 (§9.1) y la casilla de mostrar curvas de test.
 
+> ⚠️ **Actualizado.** La casilla se hizo en `35b4ce9` (D107) y las miniaturas se
+> aplazaron (D106): ver la entrada de §9.1, después de D105.
+
 #### D101 — los cinco juegos de controles se construyen a la vez y no se destruyen
 
 Al arrancar se construyen los juegos de los cinco módulos y se muestra solo el
@@ -3743,9 +3753,272 @@ ventana se abrió a 1100. No es deuda grave, porque a 1280 hay más sitio y no
 menos. El ancho al que el logo desaparece no se registra como número: se oculta
 cuando el sitio que queda no le alcanza.
 
+> ⚠️ **Ya no es deuda**: la comprobación del logo a 1280 de ancho se hizo
+> después.
+
+### §9.1 — casilla de curvas de test y miniaturas de Panel 3 aplazadas (D106, D107)
+
+Un commit de código, `35b4ce9`. Cierra la segunda tanda del armazón de
+controles.
+
+#### D106 — las miniaturas de modelo de Panel 3 se aplazan
+
+Hasta que la accuracy llegue a la interfaz. Sin ella, cada miniatura solo
+enseñaría una etiqueta y un color, y la rejilla del enjambre de Panel 1 ya da las
+dos cosas por modelo: hoy duplicarían información. Entran junto con la accuracy
+y con la estimación de tiempo restante que §5.3 también le debe a Panel 3, y ese
+día habrá que decidir qué cabe en la ventana mínima.
+
+**La medida que lo motivó**: en 1100×720 con el módulo Profundidad quedan **29 px
+libres** al pie de Panel 3. Es una medida, tomada sobre la captura de la ventana
+buscando las filas de píxeles que no son del color de fondo del panel. Lo
+aplazado —la casilla en fila propia, un separador y una fila de miniaturas—
+pedía unos 40 px, y **esa** cifra sí es una estimación, hecha con la separación
+de 19 px entre filas de casillas.
+
+#### D107 — la casilla de curvas de test va en la fila del deslizador de épocas
+
+A la derecha del deslizador de épocas máximas, y no debajo como la dibuja §9.1:
+una fila propia gastaría unos 19 px de alto que Panel 3 no tiene (D106). Nace
+inerte como la primera tanda (D94) —deshabilitada y sin `callback`, porque Panel
+2 no dibuja ninguna curva— y **desmarcada** aunque §9.1 la dibuje marcada, porque
+marcada afirmaría algo que la pantalla desmiente (D96). Hay precedente de
+desviación del esquema: la zona de notificaciones que §9.1 pone en Panel 3 vive
+en Panel 4.
+
+### §4.6, paso 1 — el índice del carrete entra en la clave de la petición visual (D108)
+
+Un commit de código, `4906d28`. Es el paso previo, y silencioso, al dibujo del
+carrete.
+
+#### D108 — la clave de la petición visual gana un cuarto campo, `imagen_idx`
+
+`visualizador.ClaveVisual` pasa de tres campos a cuatro: token, época, modelo
+seleccionado e **índice del carrete**, con el mismo nombre que ya usaba
+`PeticionVisual`. Lo propagan los dos sitios de `app.py` que construyen la clave,
+`solicitar_visual` y `sincronizar_peticion_visual`.
+
+**Por qué**: es el argumento de D75 aplicado a la imagen. Sin el campo, cambiar
+de imagen no mueve la clave y no se publica petición; y como el fondo de cada
+celda y la clave de repintado de `ui.py` sí siguen al índice, las celdas
+pintarían la imagen nueva con el mapa de activación de la anterior encima,
+indefinidamente.
+
+**El precio, en dos casos que no fallan igual.** El campo **no tiene valor por
+defecto**, a propósito: **olvidarlo** en un sitio de construcción lanza
+`TypeError` en la primera llamada. Lo que **sigue siendo silencioso** es que los
+dos sitios lo lean de **fuentes distintas o en momentos distintos del
+fotograma**: las dos claves no coinciden nunca, ningún paquete se aplica y las
+celdas se congelan sin error, sin excepción y sin nada en consola. Un valor por
+defecto convertiría el primer caso en el segundo.
+
+**Evidencia**: `experimentos/verificar_clave_carrete.py` recorre el canal real
+sin ventana —motor arrancado, hilo visual vivo—, mueve el índice y comprueba que
+el mapa de una celda cambia y que el contador de paquetes superados no crece. Con
+su **mutante**, una clave que ignora el campo, la comprobación del mapa **falla**
+con el contador en cero: el paquete no se pidió, no se descartó. Eso es lo que
+demuestra que el campo discrimina. `verificar_43b_clave.py` se ajustó en su única
+construcción de la clave.
+
+### §4.6 — el carrete de clases (D109–D112) ✅ CERRADA
+
+Un commit de código, `f897221`. Franja al pie de Panel 1 con una imagen por clase
+y borde blanco en la activa; al pulsar una, el enjambre entero recalcula sus
+mapas para esa imagen sin tocar el entrenamiento.
+
+#### D109 — el orden de Panel 1 lo fija un contenedor creado al arrancar
+
+Panel 1 apila sus hijos en el orden en que se crean, y la lista de dibujo del
+enjambre y la zona de la galería se crean más tarde, en el bucle de dibujo —la
+galería, cada vez que cambia el número de capas—. El contenedor del carrete se
+crea **vacío** en `ui.construir_ventana_raiz`, y esos dos montajes dinámicos se
+crean **delante de él** con el argumento `before` de Dear PyGui. Desde §4.5
+apuntan al contenedor del deslizador (D117).
+
+**Límite, no ejercitado**: si la lista de dibujo del enjambre se recreara con la
+galería ya montada, `before` la dejaría **debajo** de la galería. Hoy no ocurre,
+porque la lista solo se recrea al cambiar la firma del enjambre y ningún control
+cambia de módulo ni de conjunto de datos. Se cobra junto con I26.
+
+#### D110 — poblado único con texturas estáticas, y una sola función que desnormaliza
+
+Las imágenes del carrete no existen cuando se construye la interfaz: `main.py`
+llama a `app.arrancar()` después, y es arrancar quien las genera —el mismo hueco
+que D100—. Por eso el contenido se puebla **una vez**, en el primer fotograma en
+que el carrete existe (`ui._poblar_carrete`): una **textura estática por clase**,
+creada una vez y **nunca destruida**, y un `draw_image` por clase en una sola
+lista de dibujo. Nada se borra ni se recrea con el mismo identificador, así que
+I26 no entra. El RGBA sale de `visual.rgba_celda` con el mapa a `None`, que
+compone contra ceros y da la imagen exacta, con uno o con tres canales.
+
+El fondo sale de `app.fondo_imagen_carrete(idx)`, **sin caché**, y
+`app.fondo_carrete` **delega en ella** conservando su caché de un espacio: la
+desnormalización queda escrita en un solo sitio. Pasar las N imágenes por
+`fondo_carrete` habría dejado su caché cargada con la última.
+
+Las clases sin imagen (D52) conservan su hueco —la posición sigue siendo el
+índice de clase—, no se dibujan, y **su clic se ignora en `ui.py`**: con el
+índice activo en una clase vacía, `fondo_carrete` devuelve `None` y la rejilla
+dejaría de pintarse, congelada en la imagen anterior con un solo aviso en consola.
+
+**Límite, no ejercitado**: el carrete de **veintiséis** clases de EMNIST-Letters
+no se ha visto nunca, porque ningún control cambia de conjunto de datos; ni la
+guarda del lado ni su `except` se han disparado.
+
+#### D111 — la vía de selección no toca estados, token ni hilos
+
+`app.seleccionar_imagen_carrete(idx)`, con guarda de rango con `RuntimeError`, en
+el estilo de `seleccionar_modelo`. **No toca la máquina de estados, no incrementa
+el token de vigencia visual y no para ningún hilo**: cambiar de imagen no
+invalida ningún enjambre. El recálculo sale solo, porque el índice está en la
+clave (D108). Funciona en cualquier estado, RUNNING incluido.
+
+#### D112 — alto de barra de un píxel para sortear la guarda de `calcular_rejilla`
+
+La geometría del carrete reutiliza `visual.calcular_rejilla` y
+`visual.celda_en_punto`, sin aritmética paralela (D71). Pero `calcular_rejilla`
+exige `1 <= alto_barra < lado`, y el carrete no tiene barra. Se pasa
+`alto_barra=1`: un **valor falso** e **inocuo**, porque la barra no entra en la
+aritmética del lado —el alto ocupado es lado más alto de rótulo, sin barra, porque
+la barra se pinta superpuesta— y los campos de barra del resultado no los lee
+nadie. Como la guarda se mide contra el lado, con muchas clases y la ventana
+estrecha puede lanzar: la llamada va dentro del mismo `except RuntimeError` que
+protege la de la rejilla del enjambre.
+
+#### Lo observado
+
+En pantalla, Miguel confirmó en bloque las seis observaciones de la verificación:
+la franja queda debajo de la galería, el clic cambia las celdas y mueve el borde,
+el hueco entre miniaturas no hace nada, funciona entrenando y aguanta la ventana
+mínima.
+
+**Corrida posterior a `f897221`**, leída de consola: una pausa que descartó
+correctamente la época 8 a medias (D30) y su reanudación, dos modelos
+convergidos en la época 17 y uno en la 20, paso a CONVERGED, y los tres
+contadores del canal visual en **cero**. Matiz: cero paquetes superados significa
+que el hilo visual llegó siempre a tiempo; **no es lo que demuestra D108**, que
+lo demostraron el arnés con su mutante y el cambio visible al pulsar una clase.
+
+### §4.5 — el deslizador temporal (D113–D117) ✅ CERRADA
+
+Un commit de código, `3640dea`. Franja entre la galería y el carrete con un
+deslizador de época y un rótulo "época e / máx". En PAUSED y CONVERGED se
+rebobina **el enjambre entero** (D23); en RUNNING el marcador sigue a la época
+actual. No se guarda nada nuevo: los snapshots por época ya existían (D22).
+
+#### D113 — en RUNNING el valor se reescribe, comparando contra el widget
+
+Deshabilitar no bloquea la interacción (**I27**): un deslizador apagado se
+arrastra igual. Por eso no se deshabilita: mientras el estado es RUNNING,
+`ui._sincronizar_deslizador` reescribe el valor con la época actual en cada
+fotograma, y el callback no hace nada. El tirón al intentar arrastrarlo es
+esperado.
+
+**La excepción a la caché de D95, que es donde esto se rompía sin avisar**: en
+RUNNING se compara contra el valor **leído del widget** (`dpg.get_value`), no
+contra el último escrito. Con la caché de siempre, el alumno arrastra, el widget
+cambia, el recuerdo sigue diciendo lo mismo, no se reescribe y el marcador se
+queda donde lo soltó. Fuera de RUNNING sí hay caché, sobre el valor del motor,
+para no pelear con la mano del alumno mientras arrastra.
+
+#### D114 — la época inspeccionada, fuente única de la petición
+
+`motor.epoca_inspeccionada` vive en el motor de `app.py`, junto a la imagen activa
+y el modelo seleccionado, porque es una preferencia de visualización; la época de
+`estados.app` sigue siendo la del entrenamiento. Las **tres** lecturas pasan
+juntas a ella: la de `solicitar_visual` y las dos que construyen el campo de
+época de la clave. Sin ramas: un solo camino para la época en vivo y para la
+rebobinada. Leerla de fuentes distintas en los dos sitios de la clave sería el
+caso mudo del precio de D108. Vuelve a **cero** en `regenerar_enjambre`, junto al
+modelo seleccionado. `app.fijar_epoca_inspeccionada` la fija con guarda de rango,
+y nada de este bloque toca la máquina de estados, el token ni los hilos:
+rebobinar no invalida ningún enjambre.
+
+#### D115 — en RUNNING la inspeccionada es la actual, con dos llamadas
+
+`app._seguir_epoca_actual` la iguala a la época global si el estado es RUNNING.
+Se llama desde **dos sitios, y ninguno sobra**:
+
+- en `procesar_eventos`, justo después de escribir la época global: cubre el
+  **avance**. Sin ella, el marcador se queda una época por detrás al terminar o al
+  pausar, porque `epoca_fin` y `terminado` se drenan en la misma pasada y el
+  estado ya no es RUNNING cuando corre la otra llamada;
+- como primera instrucción de `sincronizar_peticion_visual`: cubre el paso de
+  **PAUSED a RUNNING**, que llega sin evento. No va en `main.py` para no reescribir
+  la justificación del orden del fotograma (D56).
+
+Con las dos, reanudar después de rebobinar devuelve el marcador al extremo por
+construcción.
+
+#### D116 — el máximo del rango
+
+`app.maximo_epoca_inspeccionable`: para cada modelo, su `epoca_final` si terminó o
+la época global si sigue activo; y de todo, la mayor. Las dos ramas están en la
+misma escala por el invariante `epoca == len(historial)` que declara
+`_bucle_entrenamiento`, y `epoca_final` se escribe como la longitud del historial.
+Un modelo que terminó antes no tiene snapshot de la época máxima, y no hace falta
+nada: `solicitar_visual` ya toma el mayor snapshot menor o igual (D48).
+
+#### D117 — el orden de Panel 1 y el control siempre presente
+
+El contenedor del deslizador se crea al arrancar justo antes que el del carrete,
+y los dos `before` de D109 se reapuntan a él: enjambre, galería, deslizador,
+carrete. El deslizador está **presente también en IDLE**, con rango de cero a
+cero, y no aparece ni desaparece según el estado, así que el reparto vertical de
+Panel 1 no cambia. Es una desviación de §7.5, que lo ocultaba en IDLE.
+
+#### Lo observado
+
+Miguel respondió a las nueve observaciones una por una en un mensaje y corrigió
+después la tercera: todas valen. Entre ellas, que **un deslizador con el mínimo
+igual al máximo queda clavado** y no hace nada raro —en IDLE, "época 0 / 0"—,
+que era lo único que no se podía saber sin mirar.
+
+La sesión de pantalla dio **12 paquetes superados**, frente a cero en la de §4.6.
+**Explicación que encaja, no comprobada**: arrastrar el deslizador mueve la clave
+muchas veces seguidas, y cada paquete en vuelo cuando la clave vuelve a moverse
+llega caducado. En la sesión anterior, sin rebobinado, el contador quedó en cero.
+
+**Provisional, se revisa en el Milestone 4**: los 140 px reservados al rótulo
+(`config.ANCHO_ROTULO_EPOCA`), y que el control ocupa todo el ancho y no se
+reconoce como deslizador hasta que hay épocas.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
+
+- ⚠️ **[§4.5] Dos arneses quedaron desfasados por la época inspeccionada
+  (D114).** `experimentos/verificar_42c2.py`: W2, W3, W4 y W7 **caen por este
+  cambio**, porque fijan la época global y la petición lee la inspeccionada, que
+  sigue en cero. W6 **ya caía antes**: espera un token entero suelto y desde D76
+  recibe una `ClaveVisual`. Además **sale con código cero aunque falle**, así que
+  su código de salida no dice si pasó. `experimentos/verificar_carrera_snapshots.py`
+  pasa 4 de 4, pero queda una **sospecha, no un hallazgo**: con la inspeccionada
+  en cero el recorte elige siempre el snapshot cero, que el hilo escritor de la
+  prueba no toca, así que puede que ya no alcance la ventana de lectura que
+  vigila. No se comprobó si la alcanzaba antes del cambio.
+- **[§4.6] Deuda de código: el comentario de `config.RESERVA_CARRETE`** sigue
+  diciendo que el valor es provisional y que lo medirá §4.6. El carrete existe
+  —miniaturas de hasta 48 px (`LADO_CARRETE_MAX`) dentro de esos 52— y el valor no
+  se ha medido: hay que medirlo o reescribir la nota.
+- **[§4.6] La cifra de ~4 MB por entrada del carrete no cuadra.** Aparece en el
+  plan, en dos notas de este archivo y en un comentario de `app.cargar_dataset`.
+  Con 50 candidatos por clase salen unos **0.15 MB** por clase en Fashion-MNIST
+  (50 × 1×28×28 × 4 bytes) y unos **0.6 MB** en SVHN (50 × 3×32×32 × 4 bytes).
+  **Cálculo de Claude en la web, hecho a mano sobre las formas de los tensores; no
+  medido en la máquina.** El plan se corrigió; el comentario de `app.py` queda
+  como **deuda de código**.
+- **[§3.1/§9.2] La marca que aparece un instante al pulsar una casilla inerte NO
+  es un caso de I27.** En I27 el control **cambia de valor** bajo el dedo; en la
+  casilla el valor no cambia.
+- **[§4.3.c] El segmento verde de la barra de estado, MEDIO confirmado.**
+  Verificado contra el código: `visual.color_barra_modelo` tiene cuatro entradas,
+  **lanza** ante cualquier otro estado —no hay color por defecto por el que
+  colarse— y su único verde es `COLOR_CONVERGIDO`; y en el módulo Kernel los tres
+  colores de identidad son azul, naranja y violeta, así que ahí no hay otro verde.
+  Sigue sin verificar que lo visto en aquellas capturas fuera la barra de estado y
+  no otra cosa de la celda: eso solo lo puede decir quien miró. El rojo y el
+  magenta siguen sin observarse.
 
 - **[§3.1, sin investigar] La ventana se abrió a 1100 de ancho pidiendo 1280.**
   Al verificar D105, `main.py` abrió la ventana a 1100×800 con `ANCHO_DEF` en
@@ -3943,6 +4216,8 @@ explícito al respecto. Tres elementos:
   que el usuario padece sin verla.
   **✅ RESUELTA en `e561252`** (D103, D104): la barra global muestra el
   dispositivo y el recorte, y las casillas de Panel 3 nacen marcadas según él.
+  ⚠️ **Acotado**: resuelta en la barra global y en Panel 3. La rejilla del
+  enjambre, por su cuenta, sigue sin decir que faltan celdas por el hardware.
 
 ### Notas para §3.7 (calibración) — RESUELTA en §3.7
 
@@ -3997,7 +4272,7 @@ explícito al respecto. Tres elementos:
   acoplarse a atributos internos).
 - Nota para Etapa 4: `generar_carrete` devuelve `stack[i]`, una vista que
   mantiene vivo el tensor de los 50 candidatos de esa clase (~4 MB en el
-  peor caso). Irrelevante hoy; un `.clone()` lo libera cuando el carrete
+  peor caso; ⚠️ no cuadra, ver las notas diferidas, §4.6). Irrelevante hoy; un `.clone()` lo libera cuando el carrete
   se conserve durante toda la sesión.
 - Revisada _dataset_en_cache() por sospecha de falso negativo en
   EMNIST-Letters (estructura anidada en EMNIST/raw/, no en el primer
@@ -4605,12 +4880,20 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 | I29 | **El botón del módulo activo SIGUE sin distinguirse de los otros cuatro.** Observado en pantalla **después** de `0755fd6`. **⚠️ D99 NO HA SURTIDO EFECTO, y el comentario que aquel commit dejó en `ui.construir_modulos` afirma una causa que no era la única**: dice que el intento anterior no se veía porque el tema del botón inactivo se declaraba con `theme_component(dpg.mvButton)`, que por omisión lleva `enabled_state=True` y no se aplica a un botón deshabilitado. **Ese diagnóstico es correcto sobre el intento ANTERIOR** —aquel color efectivamente no llegaba a la pantalla— **pero no explica por qué el intento NUEVO tampoco se ve**, y el comentario induce a creer que el asunto está cerrado. No lo está. **Estado real**: `dpg.get_item_theme` confirma que solo `btn_modulo_kernel` tiene tema propio y que los otros cuatro no llevan ninguno, así que **el enlace del tema sí ocurre**; lo que no ocurre es que se vea. **Hipótesis sin comprobar**: que un tema con `enabled_state=False` enlazado por item no gane al componente `mvAll` con `enabled_state=False` del tema global, o que `mvThemeCol_Button` no sea el color que Dear PyGui usa para dibujar un botón deshabilitado. **Cómo empezar a cerrarla**: darle al botón activo un color escandaloso y mirar si cambia algo — separa "el tema no llega" de "el tema llega y la diferencia es sutil". |
 | I30 | **Dear PyGui no deja deshabilitar una pestaña.** ⚠️ **ENTRADA RETROACTIVA**: la limitación se descubrió al abrir la primera tanda del armazón y **vivía solo en un comentario** de `ui.construir_modulos` y en el mensaje de `8401663`; nunca llegó a este archivo. **Ni `add_tab_bar`, ni `add_tab`, ni `add_tab_button` aceptan `enabled` en su firma.** `get_item_configuration` **sí devuelve la clave `enabled` con valor `True`** para un `tab_bar` y para un `tab`, así que parece que se puede; pero `configure_item(tag, enabled=False)` sobre cualquiera de los dos **se rechaza con un `SystemError` desde el binario**. La clave existe **para leerla y no para escribirla**. **CONSECUENCIA, y es la que se paga**: un `tab_bar` no puede cumplir a la vez las dos cosas que el armazón necesita —**verse deshabilitado** (D94) y **no hacer nada al pulsarlo**—, porque sin `callback` sigue cambiando de pestaña y no hay forma de atenuarlo. Por eso la fila de módulos de §3.2 son **cinco botones** y no una barra de pestañas (D95 del commit `8401663`). **PRECIO**: conectar los módulos **no será añadir un `callback`**; habrá que decidir si se quedan como botones o se migran al widget de pestañas, y esa migración **toca el reparto vertical**, porque `config.ALTO_MODULOS` está medido contra una fila de botones. Ver el patrón de arriba. |
 | I26 | **`delete_item` no libera el alias en la misma pasada.** Borrar un item y volver a crear otro con el **mismo tag** dentro de la misma pasada revienta con `Alias already exists`, y no llega como una excepción tranquila: viene **envuelta en un `SystemError` desde el binario de Dear PyGui**, en medio del bucle de dibujo. **✅ RESUELTA EN LA GALERÍA** (§4.4): `ui._liberar_alias` suelta los alias **después** del borrado y antes de recrear, y la llaman `_destruir_galeria` y `_rehacer_texturas_galeria`. **❌ NO RESUELTA EN LA REJILLA DEL ENJAMBRE**, y es el motivo de que esta entrada exista en vez de quedarse en el comentario de la función que la arregla: `ui._destruir_rejilla` borra `TAG_REGISTRO_CELDAS` y `sincronizar_celdas` recrea acto seguido las texturas `tex_celda_{id}` con los mismos tags, exactamente el mismo patrón. **Hoy no lo pisa por una razón que caduca**: la firma del enjambre solo cambia al cambiar de **módulo** o de **dataset**, y hoy ninguna de las dos cosas tiene control en pantalla, así que la reconstrucción ocurre **una vez por sesión**, cuando las texturas todavía no existen y no hay alias que chocar. **Deja de ser cierto en cuanto exista el selector de módulo o el de dataset** — es decir, en cuanto se construya el armazón de controles, que es la subtarea siguiente. **Por qué se registra y no se arregla aquí**: el commit que la encontró era de §4.4 y tocar `_destruir_rejilla` metería una corrección de la rejilla dentro de la galería, escondiendo su procedencia. **Corrección cuando se toque**: la misma llamada a `ui._liberar_alias` con los tags de `_texturas_celda`, después del `delete_item`. **La galería la pisó a la segunda** porque rehace sus texturas en cada redimensionado; la rejilla no las rehace nunca. |
+| I32 | **El cargador de datos aumentado solo existe si el arranque fue en Variantes.** `app.cargar_dataset` construye `loader_train_aug` **una sola vez**, dentro de `app.arrancar()`, y solo si el módulo activo en ese momento es Variantes. Si algún día se entra a Variantes **después** del arranque sin recargar el conjunto de datos, ese cargador vale `None` y `avanzar_enjambre` cae al cargador normal **sin aviso**: los modelos de aumento entrenarían con el mismo cargador que los demás, con sus etiquetas y sus colores diciendo que llevan aumento. No es un hueco visible: es una **comparación falsa y plausible**, que es lo que este programa existe para no producir. **Se cobra el mismo día que I26**: cuando se conecten los cinco botones de módulo. |
 | I12 | **Parada del hilo de entrenamiento por encima del timeout.** Observado en sesión interactiva sobre `d5ce397`: `[hilo] ADVERTENCIA: sigue vivo tras 2.000 s (timeout=2.0 s)`. En la **misma sesión** hubo cuatro paradas rápidas (147, 28, 31 y 38 ms) y una lenta — no es determinista. **NO es regresión de D44**: ese commit no tocó hilos (`estados.py`, `ui.py`, el loop de `main.py` y un docstring de `app.py`). **El comportamiento posterior fue correcto**: `detener_hilo()` devolvió `False`, `app.detener()` notificó `MSG_HILO_OCUPADO` y la app se quedó en RUNNING, que era la realidad — la guarda hizo exactamente lo que existe para hacer. **Hipótesis SIN CONFIRMAR, registrada como hipótesis y no como causa**: desmontaje de los workers del `DataLoader` (`config.num_workers_recomendado` da 4 en GPU) al abandonar el iterador a media época. **Hipótesis rival**: sincronización de CUDA en el punto de salida. Distinguirlas exige instrumentar `detener_hilo` con marcas de tiempo alrededor del `join`. **Riesgo para §4.2.c**: `app.cerrar()` usa el mismo `TIMEOUT_JOIN_HILO_S` al cerrar la ventana, así que el mismo evento puede dejar el proceso saliendo con un hilo vivo. **ACTUALIZACIÓN §4.2.c.3.1**: ese riesgo pasa de teórico a **ALCANZABLE**. `app.cerrar()` ya para los dos hilos (D55) y el piloto lo ejercitó cerrando la ventana **con el entrenamiento en marcha**: join del entrenamiento **28.775 ms**, cierre total **61.572 ms** contra un presupuesto de 2000 ms — el **3.1 %**. **Esa observación NO refuta I12**: la propia entrada registra que el fallo **no es determinista** y que en la misma sesión hubo cuatro paradas rápidas y una lenta, así que una corrida holgada es exactamente lo que se espera ver casi siempre. **Queda ABIERTO.** Lo que sí cambia es que ahora hay un camino de producción que lo recorre en cada cierre, y un piloto re-ejecutable (`experimentos/piloto_42c31.py`, secuencia 2) que lo ejercita a voluntad. **⚠️ ACTUALIZACIÓN §4.4 — HAY PATRÓN, Y UNA HIPÓTESIS DESCARTADA.** Reproducida con patrón por primera vez: **siete paradas seguidas funcionaron** (33, 38, 8, 42, 52, 157 y 43 ms), **todas dentro de una época**, y **la que falló cayó al cerrar la época**. **LO ESTABLECIDO LEYENDO EL DISCO, no midiendo**: la guarda cooperativa de **D19** vive **DENTRO** del bucle de lotes de `enjambre.paso_modelo`, así que el hilo **no puede mirar `evento_parada` hasta que el iterador del `DataLoader` le entrega el primer lote**. Durante la construcción de ese iterador el hilo es **sordo por construcción**, y esa construcción ocurre **al empezar cada época** — que es exactamente donde se detectó. Encaja con las siete rápidas: a media época el iterador ya existe y los lotes fluyen, y la guarda dispara en decenas de ms. **⚠️ HIPÓTESIS DESMENTIDA, anotada para que nadie la vuelva a proponer**: se propuso que los dos hilos se esperaban mutuamente —el de entrenamiento bloqueado escribiendo en una cola llena, el principal bloqueado esperándolo—. **NO PUEDE SER**: `app.cola_eventos` es un `queue.Queue()` **sin `maxsize`**, y en una cola sin límite `put()` **no puede bloquear**; y en `app.py` **no hay ni un `Lock` ni una espera sobre un `Event`** en el camino del hilo de entrenamiento — el único `join` es el del hilo principal sobre él. El orden invertido de las líneas de consola que la sugería se explica sin ella. **CRITERIO DE REAPERTURA, sin instrumentar nada**: el **orden de dos líneas** distingue los casos. La de reversión (`[D30] descartadas=…`) la imprime el **hilo de entrenamiento**; la de `[hilo] parada en N ms`, el **principal**. **Reversión primero** significa que el hilo oyó a tiempo; **advertencia primero y reversión después** significa que al vencer el plazo aún no había mirado el evento. Se **reabre** si aparece cualquiera de estas tres: que el tiempo de la advertencia sea **claramente mayor** que el plazo en vez de estar clavado en él, que salga **en medio de una época** y no al cerrarla, o que **el segundo clic deje de bastar**. **NO SE ARREGLA AHORA**, por proporción: el arreglo natural —mover la guarda antes del iterador, o `persistent_workers`— toca el hilo de entrenamiento, y §4.4 era dibujo. **✅ DESCARTADO EL MIEDO A DOS HILOS SOLAPADOS**: `app.arrancar_hilo` rechaza el arranque si ya hay uno vivo y notifica `MSG_HILO_OCUPADO`, y las dos transiciones que la llaman —`iniciar` y `continuar`— **revierten el estado** si falla. Ningún número medido en el proyecto está en duda por esa vía. |
 | I13 | **Píldora huérfana por carrera en `detener_hilo_visual`.** Las dos líneas `evento_parada_visual.set()` y `cola_peticiones.put(None)` **no son atómicas**. Si el hilo está entre el drenaje y el cálculo cuando llega el `set()`, muere por el `Event` **antes** de que la píldora entre en la cola, y esa píldora queda sin consumir. `arrancar_hilo_visual` limpia el `Event` y el contador de `descartadas`, pero **no las colas**, así que un hilo arrancado después se comería esa píldora vieja y moriría en su primer `get()`, **en silencio y sin excepción**. **INERTE POR INVARIANTE, NO POR CANDADO**: D49 fija arranque único por sesión, así que hoy no hay dos ciclos de parada/arranque en la misma sesión y la carrera no puede dispararse. Se registra porque **el invariante puede romperse sin que nadie lo note**. **Corrección propuesta cuando se toque**: drenar **ambas** colas en `arrancar_hilo_visual` — un residuo de una sesión visual anterior no debería sobrevivir a un rearranque en ningún escenario —, con una hipótesis que **fuerce la carrera antes de arreglarla**. **Hallado por lectura de código, no por ejecución**: ningún H de §4.2.c.1 lo cubre — H2/H4 prueban el hilo **ocioso**, donde la píldora sola basta, y H3/H5 lo retienen **dentro** de `calcular_paquete`, que es una ventana distinta y mucho más ancha. **ACTUALIZACIÓN §4.2.c.3.1**: sigue **INERTE**, pero ya **por código y no solo por prosa**. D60(1) añade `app._visual_activo` y un `RuntimeError` explícito si `app.arrancar()` se llama dos veces en la misma sesión, de modo que el invariante de D49 del que depende esta inercia **falla en voz alta** en vez de romperse en silencio. Hacía falta porque `visualizador.arrancar_hilo_visual()` es **idempotente y silenciosa**: sin la guarda, un segundo arranque no dejaría ni rastro. **La corrección propuesta —drenar ambas colas en `arrancar_hilo_visual`— sigue pendiente**; lo que hay hoy protege el invariante, no elimina la carrera. |
 | I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. **⚠️ AMPLIACIÓN §4.3.c — UNA CITA VIVA MÁS, encontrada al auditar el alcance de un commit de documentación y registrada aquí SIN corregirla.** La §14 de `TalleCNNspec.md` cita `estados.EstadoApp` (`estados.py:28-39`) y afirma que tiene **7 campos**. **Las dos cosas son falsas hoy**: esas líneas son la constante `CONVERGED`, el diccionario `ETIQUETA_BOTON` y, en la última, el `class EstadoApp:`; la clase empieza después y tiene **9 campos**. **NO ES UNA DE LAS SEIS HISTÓRICAS** —las seis son `app.py:NNN` y viven en este archivo—, así que **no está protegida y SÍ se corrige** cuando se aborde I18, anclando **por símbolo** (`estados.EstadoApp`, sin números) y arreglando también el recuento de campos. **POR QUÉ SE REGISTRA AQUÍ EN VEZ DE ARREGLARSE ALLÍ**: el commit que la encontró tocaba la §14 por otra deuda (I22), y colar la corrección de una deuda ajena en el commit de otra cosa **esconde su procedencia** — es exactamente lo que I22 dice por escrito que no se haga. Pero dejarla sin anotar la habría perdido hasta un commit futuro que puede no llegar, así que **registrar la deuda sí entra**: eso es lo que esta entrada hace. |
 | I19 | **Una época ocho veces más lenta, en un solo modelo y una sola vez.** En la corrida de verificación de `f5f7f49`, **época 3**, el modelo `id=0` (Kernel 3×3) tardó **11.5 s** mientras los otros dos tardaron **1.4 s** y **1.5 s**; las épocas contiguas volvieron a **1.4–1.5 s en los tres**. Un factor de **ocho**, sin correlato en ninguna otra celda ni en ninguna otra época. **UNA SOLA OBSERVACIÓN, no reproducida, causa DESCONOCIDA.** Se registra como observación y no como diagnóstico: la hipótesis más barata es **interferencia ajena de la máquina** —otro proceso, térmica, planificador— y no hay nada que la respalde ni que la descarte. **Por qué se anota pese a ser n=1**: la **duración de época es el denominador** contra el que hay que medir el coste de `visualizador.calcular_paquete`, y esa medición **sigue PENDIENTE** desde §4.2.c.3 —hoy solo existe una cota inferior de 32.784 ms, que no es una duración—. Si el denominador puede variar ×8 sin aviso, el margen que se calcule contra él **no significa lo que parece**. **Qué haría falta para cerrarla**: instrumentar la duración por modelo y por época y mirar si vuelve a aparecer; una segunda observación la convertiría en un bug y su ausencia en varias sesiones la cerraría como ruido. **⚠️ ACTUALIZACIÓN §4.3.b — LO QUE FALTABA YA NO ES INSTRUMENTAR.** La instrumentación pedida **YA EXISTE**: las líneas de entrenamiento imprimen la duración **por modelo y por época**, y en **todas** las corridas de §4.3.b los tres modelos se mantuvieron en **1.4–1.5 s**, **sin reaparición del pico**. **NO SE CIERRA**: una ausencia no es prueba, y el pico sigue siendo **n=1**. Lo que cambia es el *qué haría falta*: no hace falta instrumentar —eso está hecho—, hace falta **que vuelva a ocurrir**, y entonces es un bug, **o que pasen suficientes sesiones sin que ocurra**, y entonces se cierra como ruido. |
 | I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. **⚠️ ACTUALIZACIÓN §4.4 — CONFIRMADA POR LECTURA, con la cita delante.** La transición a PAUSED **cuelga del éxito de la espera**, y está en `app.detener()`: `if not detener_hilo(): estados.notificar(...); return` — `estados.detener()`, que es la única línea que hace RUNNING → PAUSED, queda **después de ese `return`**. Por eso el botón sigue diciendo «Detener»: `ui.sincronizar_controles` lo repinta desde `estados.ETIQUETA_BOTON`, y el estado no se movió. Y por eso el **segundo clic es inmediato**: para entonces el hilo ya murió y `detener_hilo` sale por su primera rama, sin `join`. **LO QUE ESTO AÑADE**: el segundo clic no completa la parada anterior — **funciona porque el hilo ya se murió solo**. Entre el `return False` y ese clic, `motor.modelos` estuvo siendo escrito por un hilo que la aplicación creía detenido. **Sigue ABIERTA y sigue siendo distinta de I12**: I12 es que el hilo tarde de más, I21 es que cuando eso pasa no haya reintento. **NO SE ARREGLA AHORA**, por proporción y por la misma razón que ya registraba esta entrada: toca la máquina de estados. |
 
+
+> ⚠️ **CUATRO COSAS SE COBRAN EL MISMO DÍA, el día que se conecten los cinco
+> botones de módulo** o el selector de conjunto de datos, y ninguna avisa antes:
+> **I26** en la rejilla del enjambre; **I32**, el cargador aumentado; y los dos
+> límites no ejercitados del carrete —las veintiséis clases de EMNIST-Letters,
+> que no se han visto nunca (D110), y la lista de dibujo del enjambre, que
+> `before` dejaría debajo de la galería si se recreara con ella montada (D109)—.
 
 ## BUGS / ISSUES RESUELTOS
 
