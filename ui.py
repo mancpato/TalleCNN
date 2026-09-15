@@ -221,6 +221,9 @@ def sincronizar_controles():
     # natural es una línea propia del bucle de dibujo.
     _sincronizar_reparto()
     _sincronizar_spacer_barra()
+    # El deslizador temporal de Panel 1 (§4.5). Sigue esta disciplina con UNA
+    # excepción, en RUNNING, que explica su docstring (D113).
+    _sincronizar_deslizador()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -1367,7 +1370,7 @@ def _sincronizar_rejilla():
 
         dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
                          parent=config.TAG_PANEL1,
-                         before=config.TAG_CONTENEDOR_CARRETE)
+                         before=config.TAG_CONTENEDOR_DESLIZADOR)
 
         # El clic va sobre la LISTA DE DIBUJO entera, no sobre cada celda: las
         # celdas son primitivas de dibujo, no widgets, y no tienen manejadores
@@ -1789,7 +1792,7 @@ def _montar_galeria(n_capas: int, alto_zona: int):
     provoca a propósito y en el que mirar Conv1 es lo razonable.
     """
     with dpg.child_window(tag=TAG_ZONA_GALERIA, parent=config.TAG_PANEL1,
-                          before=config.TAG_CONTENEDOR_CARRETE,
+                          before=config.TAG_CONTENEDOR_DESLIZADOR,
                           height=alto_zona, border=True, no_scrollbar=True,
                           no_scroll_with_mouse=True):
         with dpg.tab_bar(tag=TAG_TABS_GALERIA):
@@ -1996,6 +1999,120 @@ def _sincronizar_galeria():
     _clave_galeria_pintada = clave
 
 
+# ── Deslizador temporal — Panel 1, entre la galería y el carrete (§4.5) ─────
+# Estado privado de módulo, como los bloques de alrededor: la interfaz recuerda
+# qué escribió para no reescribirlo, y todo es reconstruible desde el motor.
+
+_ultimo_max_epoca = None        # max_value ya escrito en el deslizador
+_ultimo_valor_epoca = None      # época inspeccionada ya escrita en el widget
+_ultimo_rotulo_epoca = None     # texto ya escrito en el rótulo
+
+
+def construir_deslizador_temporal():
+    """D117 — el contenedor del deslizador temporal, con el deslizador y su
+    rótulo dentro, entre la galería y el carrete de Panel 1.
+
+    SE CREA JUSTO ANTES QUE EL CONTENEDOR DEL CARRETE, y los dos montajes
+    dinámicos de Panel 1 —la lista de dibujo del enjambre y la zona de la
+    galería— se crean delante de él con `before`. El orden queda enjambre,
+    galería, deslizador y carrete. Es el mecanismo de D109 con otro destino:
+    hasta §4.5 los dos `before` apuntaban al carrete.
+
+    A DIFERENCIA DEL CARRETE, EL CONTENIDO SE CREA YA. El deslizador no depende
+    de nada que genere app.arrancar(): nace con rango de cero a cero, y
+    _sincronizar_deslizador le escribe el máximo cuando el enjambre exista.
+
+    SIEMPRE PRESENTE, también en IDLE, donde el rango es de cero a cero y no hay
+    nada que inspeccionar. No aparece ni desaparece según el estado, así que el
+    reparto vertical de Panel 1 no cambia; su alto ya lo reserva la galería
+    (config.RESERVA_DESLIZADOR).
+
+    Sin etiqueta: lo que acompaña al deslizador es el rótulo, a su derecha, en
+    el hueco que deja la anchura negativa. `clamped=True` recorta al rango lo
+    que se escriba con Ctrl+clic, y aun así el callback filtra.
+    """
+    with dpg.group(tag=config.TAG_CONTENEDOR_DESLIZADOR,
+                   parent=config.TAG_PANEL1):
+        with dpg.group(horizontal=True):
+            dpg.add_slider_int(tag=config.TAG_DESLIZADOR_EPOCA, label="",
+                               default_value=0, min_value=0, max_value=0,
+                               width=-config.ANCHO_ROTULO_EPOCA,
+                               clamped=True, callback=_cb_deslizador_epoca)
+            dpg.add_text("", tag=config.TAG_ROTULO_EPOCA,
+                         color=config.COLOR_TEXTO)
+
+
+def _cb_deslizador_epoca(sender, app_data):
+    """Arrastrar el deslizador temporal: fija la época inspeccionada a través
+    de app.py. La interfaz no escribe el motor directamente.
+
+    EN RUNNING NO HACE NADA. El deslizador no se deshabilita, porque
+    deshabilitar no bloquea la interacción (I27) y se arrastraría igual. Lo que
+    impide inspeccionar otra época mientras se entrena es que el sincronizador
+    reescribe el valor en cada fotograma (D113) y que la petición se arma con
+    la época actual (D115). Ignorar aquí lo arrastrado es una barrera más, y la
+    más barata.
+
+    Un valor fuera del rango inspeccionable no llega a app.py, que lanzaría: un
+    gesto del alumno no puede tumbar la aplicación.
+    """
+    if estados.app.en_estado(estados.RUNNING):
+        return
+    if not isinstance(app_data, int):
+        return
+    if not 0 <= app_data <= orq.maximo_epoca_inspeccionable():
+        return
+    orq.fijar_epoca_inspeccionada(app_data)
+
+
+def _sincronizar_deslizador():
+    """Refleja en el deslizador temporal y en su rótulo el máximo del rango y la
+    época inspeccionada. La llama sincronizar_controles una vez por fotograma, y
+    conserva las guardas does_item_exist.
+
+    D113 — EN RUNNING SE COMPARA CONTRA EL VALOR REAL DEL WIDGET, LEYÉNDOLO, y
+    no contra el último valor escrito. Es una excepción a la caché de
+    idempotencia de D95, y es la que hace funcionar la mitigación de I27: como
+    deshabilitar no bloquea la interacción, el marcador se mantiene en su sitio
+    reescribiéndolo en cada fotograma. CON LA CACHÉ DE SIEMPRE ESA REESCRITURA
+    NO OCURRIRÍA: el alumno arrastra, el widget cambia de valor, el recuerdo
+    sigue diciendo el mismo número, el sincronizador se salta la escritura y el
+    marcador se queda donde lo soltó, sin error y sin aviso. El tirón que se ve
+    al intentar arrastrarlo es esperado y aceptado.
+
+    FUERA DE RUNNING SÍ SE USA LA CACHÉ, y sobre el valor del MOTOR, no sobre el
+    del widget. Ahí manda el alumno, y comparar contra el widget podría pelear
+    con su mano mientras arrastra si el callback llegara después del cambio de
+    valor. Con la caché solo se escribe cuando el motor cambia por otra vía
+    —Reiniciar lo devuelve a cero, o se viene de RUNNING—; cuando lo mueve el
+    callback, se escribe el mismo número que el widget ya tiene.
+    """
+    global _ultimo_max_epoca, _ultimo_valor_epoca, _ultimo_rotulo_epoca
+
+    if not (dpg.does_item_exist(config.TAG_DESLIZADOR_EPOCA)
+            and dpg.does_item_exist(config.TAG_ROTULO_EPOCA)):
+        return
+
+    maximo = orq.maximo_epoca_inspeccionable()
+    if maximo != _ultimo_max_epoca:
+        dpg.configure_item(config.TAG_DESLIZADOR_EPOCA, max_value=maximo)
+        _ultimo_max_epoca = maximo
+
+    epoca = orq.motor.epoca_inspeccionada
+    if estados.app.en_estado(estados.RUNNING):
+        if dpg.get_value(config.TAG_DESLIZADOR_EPOCA) != epoca:
+            dpg.set_value(config.TAG_DESLIZADOR_EPOCA, epoca)
+        _ultimo_valor_epoca = epoca
+    elif epoca != _ultimo_valor_epoca:
+        dpg.set_value(config.TAG_DESLIZADOR_EPOCA, epoca)
+        _ultimo_valor_epoca = epoca
+
+    texto = config.TEXTO_ROTULO_EPOCA.format(epoca=epoca, maximo=maximo)
+    if texto != _ultimo_rotulo_epoca:
+        dpg.set_value(config.TAG_ROTULO_EPOCA, texto)
+        _ultimo_rotulo_epoca = texto
+
+
 # ── Carrete de clases — Panel 1, al pie (§4.6) ──────────────────────────────
 # Mismo estilo que los dos bloques de arriba: estado privado de módulo, todo
 # reconstruible desde el motor, y la interfaz recordando qué pintó para no
@@ -2025,12 +2142,13 @@ def construir_contenedor_carrete():
     orden en que se crean, y la lista de dibujo del enjambre y la zona de la
     galería se crean más tarde, en el bucle de dibujo; la galería, además,
     cada vez que cambia el número de capas. Sin decir delante de qué van, cada
-    una se colocaría al final y el carrete quedaría entre las dos o encima. Por
-    eso las dos llevan `before=config.TAG_CONTENEDOR_CARRETE`, y el contenedor
-    se queda abajo.
+    una se colocaría al final y el carrete quedaría entre las dos o encima.
+    Desde §4.5 las dos llevan `before=config.TAG_CONTENEDOR_DESLIZADOR`: el
+    deslizador temporal va entre la galería y el carrete, y su contenedor se
+    crea justo antes que éste (D117). El carrete se queda abajo.
 
     ⚠️ LO QUE ESTO NO CUBRE. Si la lista de dibujo del enjambre se recreara con
-    la galería ya montada, `before` la pondría justo encima del carrete, es
+    la galería ya montada, `before` la pondría justo encima del deslizador, es
     decir DEBAJO de la galería. Hoy no ocurre: la lista solo se recrea al
     cambiar la firma del enjambre, y ningún control cambia todavía de módulo
     ni de conjunto de datos. Ese día habrá que decidirlo.
@@ -2307,6 +2425,9 @@ def construir_ventana_raiz() -> dict:
             construir_panel_vacio(config.TAG_PANEL4, g["ancho_der"],
                                   g["alto_inf"], "Panel 4 · Estadísticas")
 
+    # D117 — el deslizador temporal, justo ANTES que el carrete: los dos
+    # montajes dinámicos de Panel 1 se crean delante de él.
+    construir_deslizador_temporal()
     # D109 — el contenedor del carrete, VACÍO y antes de que el bucle de
     # dibujo cree nada más en Panel 1. Ver construir_contenedor_carrete.
     construir_contenedor_carrete()

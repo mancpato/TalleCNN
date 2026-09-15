@@ -49,6 +49,13 @@ class EstadoMotor:
         # config, igual que hace con todo lo demás del motor.
         self.nombres_clase = None
         self.imagen_activa_idx = 0
+        # D114 — época del enjambre que se MUESTRA en Panel 1, y la única de la
+        # que lee la petición visual. Es una preferencia de visualización, como
+        # la imagen activa y el modelo seleccionado, y por eso vive aquí y no
+        # en estados.app, cuya época sigue siendo la del entrenamiento. En
+        # RUNNING la iguala a esa _seguir_epoca_actual (D115); en PAUSED y
+        # CONVERGED la mueve el deslizador temporal.
+        self.epoca_inspeccionada = 0
 
         self.modelos = None
         self.modelo_seleccionado = 0
@@ -188,6 +195,10 @@ def regenerar_enjambre():
     motor.modelos = modelos
     motor.modelo_seleccionado = 0
     motor.modelo_hover = None
+    # D114 — el enjambre nuevo solo tiene la época cero. Una época inspeccionada
+    # heredada del anterior dejaría el deslizador y la clave de la petición en
+    # una época que este enjambre no tiene.
+    motor.epoca_inspeccionada = 0
 
     # D50 — el enjambre anterior acaba de dejar de existir: cualquier paquete
     # visual en vuelo se calculó sobre modelos que ya nadie tiene. Se invalida
@@ -388,6 +399,9 @@ def procesar_eventos():
 
         if evento[0] == "epoca_fin":
             estados.app.epoca = evento[1]
+            # D115 — una de las dos llamadas, y ninguna sobra: ver el docstring
+            # de _seguir_epoca_actual.
+            _seguir_epoca_actual()
             _imprimir_epoca(evento[1])
         elif evento[0] == "terminado":
             msg = _motivo_terminacion()
@@ -606,7 +620,10 @@ def solicitar_visual():
               f"dibujar, no se publica petición (D52).")
         return
 
-    epoca = estados.app.epoca
+    # D114 — la época INSPECCIONADA, siempre y sin ramas: un solo camino de
+    # código para la época en vivo y para la rebobinada. En RUNNING las dos
+    # coinciden porque _seguir_epoca_actual ya las igualó.
+    epoca = motor.epoca_inspeccionada
 
     entradas = []
     efectivas = {}
@@ -699,7 +716,10 @@ def solicitar_visual():
     visualizador.cola_peticiones.put((
         visualizador.ClaveVisual(
             token=estados.app.token_visual,
-            epoca=estados.app.epoca,
+            # D114 — la inspeccionada, igual que en sincronizar_peticion_visual.
+            # Leerla aquí de una fuente y allí de otra es el caso mudo del
+            # precio de D108: las dos claves no coincidirían nunca.
+            epoca=motor.epoca_inspeccionada,
             modelo_seleccionado=motor.modelo_seleccionado,
             imagen_idx=motor.imagen_activa_idx),
         peticion))
@@ -721,8 +741,18 @@ def sincronizar_peticion_visual():
     Que la clave lleve el TOKEN y no solo la época es lo que hace que Reiniciar
     se note: reiniciar no cambia la época (vuelve a 0, que puede ser el valor
     que ya había), pero sí incrementa el token (D50). Comparar solo por época
-    no detectaría esa invalidación."""
+    no detectaría esa invalidación.
+
+    D114 — la época de la clave es la INSPECCIONADA, no la del entrenamiento:
+    es lo que hace que mover el deslizador temporal publique una petición."""
     global _ultima_clave_visual
+
+    # D115 — PRIMERA INSTRUCCIÓN, y aquí y no en main.py a propósito. El orden
+    # del fotograma está fijado y justificado en main.py (D56), y añadirle un
+    # paso obligaría a reescribir esa justificación; esto corre una vez por
+    # fotograma y está pegado a lo único que consume la época inspeccionada.
+    # Es una de las dos llamadas, y ninguna sobra: ver _seguir_epoca_actual.
+    _seguir_epoca_actual()
 
     # D75 — el TERCER campo es el modelo seleccionado, y no se puede inferir
     # de los otros dos: un cambio de selección NO mueve el token ni la época,
@@ -747,7 +777,8 @@ def sincronizar_peticion_visual():
     # precio en el docstring de visualizador.ClaveVisual.
     clave = visualizador.ClaveVisual(
         token=estados.app.token_visual,
-        epoca=estados.app.epoca,
+        # D114 — la inspeccionada, igual que en el put() de solicitar_visual.
+        epoca=motor.epoca_inspeccionada,
         modelo_seleccionado=motor.modelo_seleccionado,
         imagen_idx=motor.imagen_activa_idx)
     if clave == _ultima_clave_visual:
@@ -816,6 +847,99 @@ def seleccionar_imagen_carrete(idx: int):
             f"seleccionar_imagen_carrete: índice {idx!r} fuera del carrete "
             f"vigente, que tiene {n} imagen(es) — válidos 0..{n - 1}.")
     motor.imagen_activa_idx = idx
+
+
+def _seguir_epoca_actual():
+    """D115 — en RUNNING la época inspeccionada ES la actual del entrenamiento.
+    Fuera de RUNNING no hace nada: en PAUSED y CONVERGED la mueve el
+    deslizador temporal, y en IDLE solo existe la época cero.
+
+    SE LLAMA DESDE DOS SITIOS Y NINGUNO SOBRA. Quien lea esto dentro de unos
+    meses intentará quitar uno, así que va el porqué de cada uno:
+
+    - DESDE procesar_eventos, justo después de escribir la época global, que
+      es el único sitio donde se escribe. Cubre el AVANCE de época. Sin esta
+      llamada el marcador se queda una época por detrás al terminar o al
+      pausar: el hilo publica 'epoca_fin' y 'terminado' con milisegundos de
+      diferencia, procesar_eventos drena los dos en la misma pasada y acaba en
+      estados.converger(), así que cuando corre la otra llamada el estado ya no
+      es RUNNING. Al pausar pasa lo mismo: detener() drena un 'epoca_fin'
+      pendiente y pasa a PAUSED antes del fotograma siguiente.
+    - AL PRINCIPIO DE sincronizar_peticion_visual. Cubre el paso de PAUSED a
+      RUNNING: al pulsar Continuar el estado cambia sin que llegue ningún
+      evento, y sin esta llamada el marcador se quedaría donde el alumno lo
+      dejó hasta la primera época nueva.
+
+    Con las dos, reanudar después de rebobinar devuelve el marcador al extremo
+    por construcción, sin ninguna regla aparte.
+
+    No toca la máquina de estados, ni el token de vigencia visual, ni ningún
+    hilo: lee el estado y escribe una preferencia de visualización.
+    """
+    if estados.app.en_estado(estados.RUNNING):
+        motor.epoca_inspeccionada = estados.app.epoca
+
+
+def maximo_epoca_inspeccionable() -> int:
+    """D116 — la mayor época que el deslizador temporal deja inspeccionar: la
+    última en que ALGÚN modelo del enjambre cambió. Para cada modelo, su
+    `epoca_final` si ya terminó o la época global si sigue activo; y de todo
+    eso, la mayor. 0 si todavía no hay enjambre.
+
+    LAS DOS RAMAS ESTÁN EN LA MISMA ESCALA, sin un desplazamiento de uno que
+    temer, y lo respalda un invariante escrito: `_bucle_entrenamiento` declara
+    que epoca == len(historial). Para un modelo activo, la época global ES la
+    longitud de su historial; para uno terminado, enjambre.py escribe
+    `epoca_final` precisamente como len(modelo_dict["historial"]).
+
+    Un modelo que terminó antes que el máximo NO tiene snapshot de esa época,
+    porque sus snapshots posteriores se purgaron. No hace falta nada aquí:
+    solicitar_visual ya toma el mayor snapshot menor o igual a la época pedida
+    (D48), así que ese modelo se muestra en su estado final. No duplicar ese
+    recorte.
+
+    No toca la máquina de estados, ni el token de vigencia visual, ni ningún
+    hilo: solo lee.
+    """
+    if not motor.modelos:
+        return 0
+    return max(m["epoca_final"] if m["epoca_final"] is not None
+               else estados.app.epoca
+               for m in motor.modelos)
+
+
+def fijar_epoca_inspeccionada(epoca: int):
+    """D114 — fija la época del enjambre que se muestra en Panel 1. La llama
+    ui.py desde el deslizador temporal, en PAUSED y en CONVERGED.
+
+    SE REBOBINA EL ENJAMBRE ENTERO, nunca un modelo suelto (D23). La época es
+    UNA para todas las celdas, y cada modelo se muestra en su mayor snapshot
+    menor o igual a ella: celdas de épocas distintas entre sí romperían la
+    comparación controlada.
+
+    NO TOCA LA MÁQUINA DE ESTADOS, NO INCREMENTA EL TOKEN DE VIGENCIA VISUAL Y
+    NO PARA NINGÚN HILO, y conviene decirlo porque es la pregunta que se hará
+    quien la lea al lado de `reiniciar_enjambre`. Rebobinar no invalida ningún
+    enjambre: los modelos, sus historiales y sus snapshots siguen siendo los
+    mismos, y lo único que cambia es qué época se les pide. El recálculo sale
+    solo, porque la época forma parte de la clave de la petición visual.
+
+    En RUNNING no tiene efecto duradero: _seguir_epoca_actual la iguala a la
+    actual antes de que se arme la petición (D115).
+
+    Guarda de rango con RuntimeError y no assert, en el estilo de
+    seleccionar_modelo. La interfaz filtra antes de llamar, así que un valor
+    fuera de rango aquí es un error de programa y no un gesto del alumno.
+    """
+    maximo = maximo_epoca_inspeccionable()
+    if not isinstance(epoca, int) or epoca < 0 or epoca > maximo:
+        raise RuntimeError(
+            f"fijar_epoca_inspeccionada: época {epoca!r} fuera del rango "
+            f"inspeccionable, que va de 0 a {maximo}. Un valor inventado no "
+            f"falla aquí sino después y en silencio: la petición recortaría "
+            f"cada modelo a su último snapshot y el rótulo diría una época "
+            f"que el enjambre no ha alcanzado.")
+    motor.epoca_inspeccionada = epoca
 
 
 def _vigilar_hilo_visual():

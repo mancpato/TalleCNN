@@ -441,6 +441,38 @@ COLOR_HUECO_GALERIA = (205, 205, 205, 255)
 # es texto que se ve, y el texto que se ve vive en config.
 TEXTO_GALERIA_ESPERANDO = "esperando mapas"
 
+# ── §4.5 Deslizador temporal ────────────────────────────────────────────────
+# Etiqueta del contenedor del deslizador temporal, ENTRE la galería y el
+# carrete. Se crea al construir la ventana justo antes que el del carrete, y es
+# a él a quien apuntan los `before` de la lista de dibujo del enjambre y de la
+# zona de la galería (D117).
+TAG_CONTENEDOR_DESLIZADOR = "contenedor_deslizador"
+
+# Etiqueta del deslizador de época. La nombran su construcción, su callback y
+# el sincronizador por fotograma.
+TAG_DESLIZADOR_EPOCA = "slider_epoca_inspeccionada"
+
+# Etiqueta del rótulo que va a la derecha del deslizador.
+TAG_ROTULO_EPOCA = "txt_epoca_inspeccionada"
+
+# Texto del rótulo: la época que se está mirando y la máxima que se puede
+# inspeccionar. Aquí y no en ui.py porque es texto que se ve. La "é" está
+# confirmada en pantalla desde §4.3.c y la barra es ASCII.
+TEXTO_ROTULO_EPOCA = "época {epoca} / {maximo}"
+
+# Píxeles que el deslizador deja libres a su derecha para el rótulo. Se pasan
+# como anchura NEGATIVA, que en ImGui quiere decir "todo el ancho disponible
+# menos esto". Sale del caso más largo, "época 1000 / 1000" —el deslizador de
+# épocas máximas llega a 1000—: 17 caracteres a 7 px cada uno, más los 8 px de
+# separación entre elementos, dan 127 px, y se deja en 140.
+#
+# ⚠️ PROVISIONAL, y con dos supuestos sin medir. Los 7 px por carácter están
+# medidos para draw_text a tamaño 13 (ANCHO_CHAR_ROTULO), y se supone que
+# add_text usa la misma fuente a ese tamaño. Y la anchura negativa solo se ha
+# medido en este proyecto con -1, en un botón (experimentos/medir_44_espacio.py):
+# que -140 deje de verdad 140 px se comprueba en pantalla.
+ANCHO_ROTULO_EPOCA = 140
+
 # ── §4.6 Carrete de clases ──────────────────────────────────────────────────
 # Etiqueta del contenedor del carrete, al pie de Panel 1. Se crea VACÍO al
 # construir la ventana, y los dos montajes dinámicos de Panel 1 —la lista de

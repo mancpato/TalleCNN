@@ -78,6 +78,9 @@ def montar_motor(n=3, epoca=0, token=1, seleccionado=0):
     """Estado sintético conocido. No toca disco ni hilos."""
     estados.app.dataset = "Fashion-MNIST"
     estados.app.epoca = epoca
+    # D114 — la clave lee la época INSPECCIONADA, no la global; en IDLE nadie
+    # las iguala, así que el arnés fija las dos.
+    motor.epoca_inspeccionada = epoca
     estados.app.token_visual = token
     motor.modulo_activo = "kernel"
     motor.modelos = [modelo_falso(i) for i in range(n)]
