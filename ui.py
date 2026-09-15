@@ -1296,9 +1296,12 @@ def sincronizar_celdas():
     del carrete (D52), sin poder medir la franja— y ninguno de los seis es
     motivo para dejar la galería sin sincronizar. Metida dentro, un carrete sin
     imagen en el índice activo congelaría también el nivel inferior.
+
+    El CARRETE de clases de §4.6, al pie, va fuera por la misma razón.
     """
     _sincronizar_rejilla()
     _sincronizar_galeria()
+    _sincronizar_carrete()
 
 
 def _sincronizar_rejilla():
@@ -1363,7 +1366,8 @@ def _sincronizar_rejilla():
                 _texturas_celda[modelo_dict["id"]] = tag
 
         dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
-                         parent=config.TAG_PANEL1)
+                         parent=config.TAG_PANEL1,
+                         before=config.TAG_CONTENEDOR_CARRETE)
 
         # El clic va sobre la LISTA DE DIBUJO entera, no sobre cada celda: las
         # celdas son primitivas de dibujo, no widgets, y no tienen manejadores
@@ -1785,6 +1789,7 @@ def _montar_galeria(n_capas: int, alto_zona: int):
     provoca a propósito y en el que mirar Conv1 es lo razonable.
     """
     with dpg.child_window(tag=TAG_ZONA_GALERIA, parent=config.TAG_PANEL1,
+                          before=config.TAG_CONTENEDOR_CARRETE,
                           height=alto_zona, border=True, no_scrollbar=True,
                           no_scroll_with_mouse=True):
         with dpg.tab_bar(tag=TAG_TABS_GALERIA):
@@ -1991,6 +1996,223 @@ def _sincronizar_galeria():
     _clave_galeria_pintada = clave
 
 
+# ── Carrete de clases — Panel 1, al pie (§4.6) ──────────────────────────────
+# Mismo estilo que los dos bloques de arriba: estado privado de módulo, todo
+# reconstruible desde el motor, y la interfaz recordando qué pintó para no
+# repintarlo.
+
+_clases_pobladas = None            # nº de clases con que se pobló el carrete;
+                                   # None = todavía sin poblar
+_clases_con_imagen = frozenset()   # índices que tienen textura; el resto son
+                                   # clases sin imagen (D52) y su clic se ignora
+_rejilla_carrete = None            # RejillaCeldas vigente, o None si no cabe
+_medida_carrete_pintada = None     # (ancho_util, alto) con la que se dibujó;
+                                   # None = todavía ninguna
+_activa_pintada = None             # imagen_activa_idx con la que se dibujó el
+                                   # borde; None = todavía ninguno
+
+TAG_REGISTRO_CARRETE = "registro_texturas_carrete"
+TAG_DRAWLIST_CARRETE = "drawlist_carrete"
+TAG_HANDLERS_CARRETE = "handlers_carrete"
+TAG_BORDE_CARRETE = "borde_carrete_activa"
+
+
+def construir_contenedor_carrete():
+    """D109 — el contenedor VACÍO del carrete, al pie de Panel 1. Se crea al
+    construir la ventana, antes de que exista nada que poner dentro.
+
+    ESTE CONTENEDOR DECIDE EL ORDEN DE PANEL 1. Panel 1 apila sus hijos en el
+    orden en que se crean, y la lista de dibujo del enjambre y la zona de la
+    galería se crean más tarde, en el bucle de dibujo; la galería, además,
+    cada vez que cambia el número de capas. Sin decir delante de qué van, cada
+    una se colocaría al final y el carrete quedaría entre las dos o encima. Por
+    eso las dos llevan `before=config.TAG_CONTENEDOR_CARRETE`, y el contenedor
+    se queda abajo.
+
+    ⚠️ LO QUE ESTO NO CUBRE. Si la lista de dibujo del enjambre se recreara con
+    la galería ya montada, `before` la pondría justo encima del carrete, es
+    decir DEBAJO de la galería. Hoy no ocurre: la lista solo se recrea al
+    cambiar la firma del enjambre, y ningún control cambia todavía de módulo
+    ni de conjunto de datos. Ese día habrá que decidirlo.
+    """
+    dpg.add_group(tag=config.TAG_CONTENEDOR_CARRETE, parent=config.TAG_PANEL1)
+
+
+def _poblar_carrete():
+    """D110 — crea UNA textura ESTÁTICA por clase con imagen, la lista de
+    dibujo del carrete y su manejador de clic. UNA SOLA VEZ por sesión.
+
+    POR QUÉ NO AL CONSTRUIR LA VENTANA: las imágenes del carrete todavía no
+    existen. main.py llama a app.arrancar() después de
+    ui.construir_ventana_raiz(), y es arrancar() quien las genera; es el mismo
+    hueco que obligó al texto del reparto a nacer vacío (D100). Por eso el
+    contenedor nace vacío y esto corre en el primer fotograma en que el
+    carrete existe.
+
+    NADA DE LO QUE SE CREA AQUÍ SE DESTRUYE NI SE RECREA, así que el alias que
+    no se libera (I26) no puede darse. Estáticas y no dinámicas porque una
+    imagen del carrete no cambia en toda la sesión.
+
+    NO HAY ARITMÉTICA NUEVA. El fondo sale de app.fondo_imagen_carrete, y el
+    RGBA de visual.rgba_celda con el mapa a None y calculado=True, que compone
+    contra un mapa de ceros y devuelve la imagen EXACTA bit a bit (V3 de
+    experimentos/verificar_43a.py), con uno o con tres canales. La tabla de
+    color y el alfa no pesan nada con un mapa nulo; se pasan los de la celda
+    porque la firma los pide.
+
+    Las clases sin imagen (D52) no tienen textura y su índice queda FUERA de
+    _clases_con_imagen, que es lo que consulta el manejador de clic.
+    """
+    global _clases_pobladas, _clases_con_imagen
+
+    n = len(orq.motor.imagenes_carrete)
+    lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
+    con_imagen = set()
+    with dpg.texture_registry(tag=TAG_REGISTRO_CARRETE):
+        for i in range(n):
+            fondo = orq.fondo_imagen_carrete(i)
+            if fondo is None:
+                continue
+            alto, ancho = fondo.shape[:2]
+            rgba = visual.rgba_celda(fondo, None, lut, config.ALFA_CAM_MAX,
+                                     True)
+            dpg.add_static_texture(ancho, alto, rgba, tag=f"tex_carrete_{i}")
+            con_imagen.add(i)
+
+    dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_CARRETE,
+                     parent=config.TAG_CONTENEDOR_CARRETE)
+    # El clic va sobre la lista de dibujo ENTERA, igual que en el enjambre: las
+    # miniaturas son primitivas de dibujo y no tienen manejadores propios.
+    with dpg.item_handler_registry(tag=TAG_HANDLERS_CARRETE):
+        dpg.add_item_clicked_handler(callback=_cb_clic_carrete)
+    dpg.bind_item_handler_registry(TAG_DRAWLIST_CARRETE, TAG_HANDLERS_CARRETE)
+
+    _clases_con_imagen = frozenset(con_imagen)
+    _clases_pobladas = n
+
+
+def _cb_clic_carrete(sender, app_data, user_data):
+    """Clic sobre la lista de dibujo del carrete: traduce el punto a índice de
+    clase con visual.celda_en_punto, sobre los MISMOS rectángulos que se
+    dibujaron (D71), y fija esa imagen como activa a través de app.py.
+
+    No mueve el borde: solo escribe el motor. El borde lo mueve
+    _sincronizar_carrete en el fotograma siguiente, desde el estado (D95).
+
+    DOS CLICS NO HACEN NADA, ni seleccionan ni imprimen, igual que en el
+    enjambre: el que no cae en ninguna miniatura y el que cae en el hueco de
+    una clase SIN IMAGEN (D52). El segundo no puede llegar a app.py: con el
+    índice activo en una clase vacía, app.fondo_carrete devuelve None, la
+    rejilla del enjambre deja de pintarse y el enjambre se quedaría congelado
+    en la imagen anterior, sin excepción y con un solo aviso en consola.
+    """
+    if _rejilla_carrete is None:
+        return
+
+    x, y = dpg.get_drawing_mouse_pos()
+    indice = visual.celda_en_punto(_rejilla_carrete, int(x), int(y))
+    if indice is None or indice not in _clases_con_imagen:
+        return
+
+    orq.seleccionar_imagen_carrete(indice)
+
+
+def _sincronizar_carrete():
+    """Puebla, redimensiona y mueve el borde de la imagen activa. Misma
+    disciplina que la rejilla y la galería: repintar por fotograma desde el
+    estado, con caché de idempotencia (D95, D44). Conserva las guardas
+    does_item_exist, porque puede correr antes de que los tags existan.
+
+    Tres motivos para hacer algo, separados porque cuestan cosas distintas:
+
+    - el carrete existe y todavía no está poblado → se puebla, una vez.
+    - cambió el ancho CONCEDIDO de Panel 1 → se recalculan los rectángulos y
+      se redibujan las miniaturas. Se compara contra la medida pintada, con el
+      mismo recurso que el bloque (2-ter) de _sincronizar_rejilla (I25).
+    - cambió el índice activo → se borra el borde y se vuelve a dibujar, como
+      el rótulo y la barra de estado de cada celda.
+    """
+    global _rejilla_carrete, _medida_carrete_pintada, _activa_pintada
+
+    if not dpg.does_item_exist(config.TAG_CONTENEDOR_CARRETE):
+        return
+    # El hueco entre construir la ventana y arrancar el motor: no es un error.
+    if orq.motor.imagenes_carrete is None:
+        return
+
+    # (1) Poblado único.
+    if _clases_pobladas is None:
+        _poblar_carrete()
+
+    # (2) Geometría. El ancho útil es el de la franja del enjambre y se pide a
+    # la misma función, para que el descuento del margen del panel viva en un
+    # solo sitio. El alto es la reserva que la galería ya le deja.
+    medida = _medir_franja()
+    if medida is None:
+        return
+    medida_carrete = (medida[0], config.RESERVA_CARRETE)
+
+    if medida_carrete != _medida_carrete_pintada:
+        # Se guarda ANTES de intentarlo, también si no cabe: así el aviso sale
+        # una vez por cada tamaño que no quepa y no una vez por fotograma. Es
+        # el mismo tratamiento que el bloque (3) de _sincronizar_rejilla.
+        _medida_carrete_pintada = medida_carrete
+        # Las miniaturas y el borde son hijos de la lista de dibujo y se van
+        # juntos; el borde se vuelve a dibujar en el bloque (3).
+        dpg.delete_item(TAG_DRAWLIST_CARRETE, children_only=True)
+        _activa_pintada = None
+        ancho_util, alto = medida_carrete
+        try:
+            # D112 — alto_barra=1 ES UN VALOR FALSO, puesto solo para sortear
+            # la guarda de calcular_rejilla, que exige 1 <= alto_barra < lado.
+            # Es inocuo: alto_barra no entra en la aritmética del lado —el alto
+            # ocupado es lado + alto_rotulo, sin barra, porque la barra se
+            # pinta superpuesta a la imagen— y los campos barra_* del resultado
+            # no los lee nadie en el carrete. alto_rotulo=0 y hueco_barra=0 sí
+            # son verdad: el carrete no lleva rótulo ni barra partida.
+            #
+            # Esa guarda se mide CONTRA EL LADO, así que con veintiséis clases
+            # y la ventana estrecha puede lanzar en pleno fotograma. Sin este
+            # except, un redimensionado agresivo tumbaría el bucle de dibujo.
+            _rejilla_carrete = visual.calcular_rejilla(
+                ancho_util, alto, _clases_pobladas,
+                config.SEPARACION_CARRETE, config.LADO_CARRETE_MAX,
+                0, 1, 0)
+        except RuntimeError as e:
+            print(f"[carrete] no se puede montar: {e}")
+            _rejilla_carrete = None
+            return
+
+        dpg.configure_item(TAG_DRAWLIST_CARRETE, width=ancho_util,
+                           height=alto)
+        for celda in _rejilla_carrete.celdas:
+            if celda.indice not in _clases_con_imagen:
+                continue
+            dpg.draw_image(f"tex_carrete_{celda.indice}",
+                           (celda.x0, celda.y0), (celda.x1, celda.y1),
+                           parent=TAG_DRAWLIST_CARRETE)
+
+    if _rejilla_carrete is None:
+        return
+
+    # (3) El borde de la activa. Va DESPUÉS de las imágenes en la lista de
+    # dibujo: Dear PyGui pinta los hijos en el orden en que se añadieron, y un
+    # rectángulo creado antes quedaría debajo.
+    activa = orq.motor.imagen_activa_idx
+    if activa == _activa_pintada:
+        return
+    if dpg.does_item_exist(TAG_BORDE_CARRETE):
+        dpg.delete_item(TAG_BORDE_CARRETE)
+    if activa in _clases_con_imagen:
+        celda = _rejilla_carrete.celdas[activa]
+        dpg.draw_rectangle((celda.x0, celda.y0), (celda.x1, celda.y1),
+                           color=config.COLOR_BORDE_CARRETE,
+                           thickness=config.GROSOR_BORDE_CARRETE,
+                           tag=TAG_BORDE_CARRETE,
+                           parent=TAG_DRAWLIST_CARRETE)
+    _activa_pintada = activa
+
+
 def al_redimensionar(ancho: int, alto: int):
     """Callback de resize con nombre, en vez de la lambda que había: reaplica
     las proporciones de los paneles y MARCA la geometría de la rejilla.
@@ -2085,6 +2307,9 @@ def construir_ventana_raiz() -> dict:
             construir_panel_vacio(config.TAG_PANEL4, g["ancho_der"],
                                   g["alto_inf"], "Panel 4 · Estadísticas")
 
+    # D109 — el contenedor del carrete, VACÍO y antes de que el bucle de
+    # dibujo cree nada más en Panel 1. Ver construir_contenedor_carrete.
+    construir_contenedor_carrete()
     construir_panel3_controles()
     construir_controles_modulo()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])

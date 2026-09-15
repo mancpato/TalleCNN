@@ -441,6 +441,29 @@ COLOR_HUECO_GALERIA = (205, 205, 205, 255)
 # es texto que se ve, y el texto que se ve vive en config.
 TEXTO_GALERIA_ESPERANDO = "esperando mapas"
 
+# ── §4.6 Carrete de clases ──────────────────────────────────────────────────
+# Etiqueta del contenedor del carrete, al pie de Panel 1. Se crea VACÍO al
+# construir la ventana, y los dos montajes dinámicos de Panel 1 —la lista de
+# dibujo del enjambre y la zona de la galería— se crean DELANTE de él con
+# `before` (D109). Vive aquí y no en ui.py porque la nombran tres funciones de
+# montaje distintas, igual que TAG_PANEL1.
+TAG_CONTENEDOR_CARRETE = "contenedor_carrete"
+
+# Píxeles entre dos miniaturas contiguas del carrete. PROVISIONAL, mismo trato
+# que SEPARACION_MINIATURA: hacía falta un número, y se revisa en pantalla.
+SEPARACION_CARRETE = 4
+
+# Techo del lado de miniatura del carrete, en px. Con diez clases manda él; con
+# las veintiséis de EMNIST-Letters manda el ancho. Es el 48 que RESERVA_CARRETE
+# ya suponía, y dentro de sus 52 px deja 2 arriba y 2 abajo, para que la mitad
+# exterior del borde de la activa no la recorte la lista de dibujo.
+LADO_CARRETE_MAX = 48
+
+# Borde de la imagen ACTIVA del carrete: blanco y de 2 px, como pide §7.4 de la
+# especificación. Se borra y se vuelve a dibujar en cada cambio de imagen.
+COLOR_BORDE_CARRETE  = (255, 255, 255, 255)
+GROSOR_BORDE_CARRETE = 2
+
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A

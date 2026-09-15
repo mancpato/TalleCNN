@@ -446,6 +446,35 @@ _fondo_cache_clave = None
 _fondo_cache_valor = None
 
 
+def fondo_imagen_carrete(idx: int):
+    """D110 — el fondo de UNA imagen del carrete, la de índice `idx` y no la
+    activa: desnormalizado y recortado a [0,1], listo para `visual.rgba_celda`.
+    Devuelve None, sin lanzar, si esa entrada del carrete es None (D52).
+
+    SIN CACHÉ, a propósito. La llama ui.py una vez por clase al poblar el
+    carrete, una sola vez por sesión, y una caché de un espacio recorrida con
+    diez índices distintos solo acabaría guardando el último.
+
+    ⚠️ ES EL ÚNICO SITIO DE ESTE ARCHIVO QUE DESNORMALIZA. `fondo_carrete`
+    delega aquí y se queda solo con su caché y sus guardas. Dos llamadas
+    idénticas a `datos.tensor_a_fondo` serían dos fórmulas que hoy dan lo
+    mismo, que es la forma en que una se queda atrás cuando la otra cambia.
+
+    Guarda de rango con RuntimeError y no assert (los assert desaparecen con
+    `python -O`): un índice fuera del carrete no fallaría aquí, sino como un
+    IndexError en el bucle de dibujo y sin decir de dónde viene.
+    """
+    n = len(motor.imagenes_carrete) if motor.imagenes_carrete else 0
+    if not isinstance(idx, int) or idx < 0 or idx >= n:
+        raise RuntimeError(
+            f"fondo_imagen_carrete: índice {idx!r} fuera del carrete vigente, "
+            f"que tiene {n} imagen(es) — válidos 0..{n - 1}.")
+    imagen = motor.imagenes_carrete[idx]
+    if imagen is None:
+        return None
+    return datos.tensor_a_fondo(imagen, motor.mu, motor.sigma)
+
+
 def fondo_carrete():
     """Devuelve el fondo de la imagen ACTIVA del carrete, ya desnormalizado y
     recortado a [0,1], listo para `visual.rgba_celda`: float32 contiguo, (H,W)
@@ -483,7 +512,7 @@ def fondo_carrete():
     if clave == _fondo_cache_clave:
         return _fondo_cache_valor
 
-    _fondo_cache_valor = datos.tensor_a_fondo(imagen, motor.mu, motor.sigma)
+    _fondo_cache_valor = fondo_imagen_carrete(idx)
     _fondo_cache_clave = clave
     return _fondo_cache_valor
 
@@ -754,6 +783,39 @@ def seleccionar_modelo(idx: int):
             f"inventado no falla aquí: falla después y lejos, en "
             f"calcular_paquete o en una galería vacía sin causa visible.")
     motor.modelo_seleccionado = idx
+
+
+def seleccionar_imagen_carrete(idx: int):
+    """D111 — fija la imagen activa del carrete. La llama ui.py cuando el
+    usuario pulsa una miniatura del carrete de Panel 1, y es el primer escritor
+    de `motor.imagen_activa_idx` fuera de la carga del conjunto de datos.
+
+    NO TOCA LA MÁQUINA DE ESTADOS, NO INCREMENTA EL TOKEN DE VIGENCIA VISUAL Y
+    NO PARA NINGÚN HILO, y conviene decirlo aquí porque es lo primero que se
+    preguntará quien la lea al lado de `reiniciar_enjambre`. Aquella invalida
+    un enjambre entero; ésta no invalida nada: los modelos, sus historiales y
+    sus snapshots siguen siendo los mismos, y lo único que cambia es qué imagen
+    se les enseña. Por eso funciona en cualquier estado, RUNNING incluido, y el
+    entrenamiento sigue sin enterarse.
+
+    El recálculo no lo pide esta función. El índice forma parte de la clave de
+    la petición visual (D108), así que `sincronizar_peticion_visual` publica en
+    el fotograma siguiente, y las claves de repintado de ui.py lo llevan
+    también.
+
+    Misma frontera y misma guarda que `seleccionar_modelo`: la interfaz no
+    escribe el motor directamente, y un índice fuera de rango lanza
+    RuntimeError, nunca assert. NO rechaza las entradas None del carrete (D52):
+    un clic del usuario no puede tumbar la aplicación, y quien sabe qué clases
+    salieron sin imagen es ui.py, que lo descubrió al poblar y filtra el clic
+    antes de llegar aquí.
+    """
+    n = len(motor.imagenes_carrete) if motor.imagenes_carrete else 0
+    if not isinstance(idx, int) or idx < 0 or idx >= n:
+        raise RuntimeError(
+            f"seleccionar_imagen_carrete: índice {idx!r} fuera del carrete "
+            f"vigente, que tiene {n} imagen(es) — válidos 0..{n - 1}.")
+    motor.imagen_activa_idx = idx
 
 
 def _vigilar_hilo_visual():
