@@ -3979,14 +3979,93 @@ La sesión de pantalla dio **12 paquetes superados**, frente a cero en la de §4
 muchas veces seguidas, y cada paquete en vuelo cuando la clave vuelve a moverse
 llega caducado. En la sesión anterior, sin rebobinado, el contador quedó en cero.
 
-**Provisional, se revisa en el Milestone 4**: los 140 px reservados al rótulo
-(`config.ANCHO_ROTULO_EPOCA`), y que el control ocupa todo el ancho y no se
-reconoce como deslizador hasta que hay épocas.
+**✅ CERRADO en el Milestone 4, por observación de Miguel en pantalla**: los 140
+px reservados al rótulo (`config.ANCHO_ROTULO_EPOCA`) dejan de ser provisionales
+—el rótulo tiene el sitio que necesita— y el control a todo el ancho se acepta
+como está.
+
+### Milestone 4 — Panel 1 verificado ✅ CERRADO
+
+Cierra la Etapa 4. **Siete criterios aceptados**, seis por pantalla y el de D20
+por consola; dos quedan sin marcar por falta de camino, no por fallo.
+
+**Observaciones de PANTALLA, hechas por Miguel**, las ocho en un solo mensaje,
+una por punto: recién arrancado y sin entrenar hay tres celdas y cada una
+muestra su mapa de activación sobre la imagen del carrete; entrenando, los mapas
+cambian de una época a otra y la ventana responde sin congelarse; al pulsar una
+celda el nivel inferior muestra los mapas de características de ese modelo; al
+pulsar una imagen del carrete todas las celdas actualizan su mapa y el
+entrenamiento sigue sin reiniciarse; con el enjambre pausado y el deslizador en
+la época 2 el mapa es distinto y cada época se muestra; la ventana se cierra sin
+colgarse y sin error; el rótulo de la época tiene el sitio que necesita; y el
+deslizador a todo el ancho se deja como está.
+
+**La corrida de esa tanda, por CONSOLA (Claude Code)**: 18 líneas y cero
+errores. Tres épocas, una pausa que descartó correctamente la época 4 a medias
+en el modelo 0 (D30) y paró el hilo en 56 ms, y cierre limpio con los dos hilos
+muertos y los tres contadores del canal visual en cero.
+
+⚠️ **QUE NO SE DESCARTARA NINGÚN PAQUETE NO CONTRADICE QUE EL DESLIZADOR SE
+MOVIERA**, y conviene dejarlo escrito para que nadie lo lea al revés. En una
+corrida de tres épocas, ir de la época actual a la dos es un salto corto: si el
+hilo devuelve el paquete antes de que la clave vuelva a moverse, no queda
+ninguno caducado. Los 12 paquetes superados de la sesión de §4.5 salieron de
+arrastrar a lo largo de un rango mucho más ancho.
+
+#### El criterio D20, verificado por consola
+
+`experimentos/verificar_d20_bn_hilo_visual.py`, en `5defb1a`. Entrena **dos
+veces** el mismo modelo con normalización por lotes —la variante V2 del módulo
+Variantes, misma semilla, mismos datos, dos épocas—, una **sin** hilo visual y
+otra **con** un hilo pidiendo paquetes sin descanso, y compara `running_mean` y
+`running_var` de todas sus capas de normalización.
+
+- **Corrida limpia**: 2491 cálculos visuales completados durante el
+  entrenamiento y diferencia máxima **0.000e+00** sobre valores de escala 1.067.
+- **Control negativo**, con la pasada hecha sobre la **instancia viva**:
+  diferencia máxima **1.026e-01** sobre esa misma escala, es decir del orden de
+  los propios valores y no del último bit. El arnés **no afirma** si nace de la
+  pasada contaminante o de que la red viva pasara por modo evaluación; lo que
+  demuestra es que la comparación detecta que alguien la tocó.
+
+**Por qué cuenta los cálculos completados**, y falla si fueron cero: sin ese
+número, "idénticas" podría significar que el hilo no llegó a solaparse ni una
+vez.
+
+**Por qué fija UN SOLO hilo de cálculo y corre en CPU**: con dos hilos de Python
+compitiendo por el grupo de hilos de PyTorch, el reparto de las sumas dentro de
+una operación puede mover el último bit, y eso se leería como contaminación; y
+en CUDA los algoritmos de cuDNN no son deterministas salvo que se pidan
+explícitamente, así que comparar dos corridas no significaría nada. Los
+cargadores se reconstruyen en cada corrida porque el generador del barajado
+avanza con la primera.
+
+#### Nota anexa a D20 — la mitad SILENCIOSA del riesgo vive en la galería
+
+El control negativo reventó el hilo a las pocas pasadas con un error de
+autograd: el entrenamiento mete una pasada por medio y el tensor capturado deja
+de estar en el grafo. Pero eso ocurre por el camino del **Grad-CAM**, que
+construye grafo. La **extracción de mapas de características no lo construye**
+—corre bajo `torch.no_grad()`—, así que por ESE camino no reventaría nada y la
+contaminación sería **muda**. De las dos mitades del riesgo que D20 cubre, la
+ruidosa está en la rejilla y la silenciosa en la galería.
+
+#### Las dos casillas que se quedan sin marcar
+
+El sub-panel del autoencoder y las dimensiones del espacio latente dependen de
+modelos con autoencoder activo, que solo genera el módulo Variantes, y a ese
+módulo no se puede llegar porque los botones siguen inertes. Además el sub-panel
+está declarado desde §4.4 como **subtarea propia y no como deuda**, porque el
+paquete visual no transporta la reconstrucción. Quedan para cuando se conecten
+los módulos; no son un fallo del Milestone.
 
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
+- **[§3.2] Deuda de código: el comentario de `enjambre._enjambre_variantes` dice
+  que `usar_aug` "aún no tiene efecto"**, y lo tiene desde que `avanzar_enjambre`
+  lo consume para elegir el cargador aumentado. Hay que reescribir esa frase.
 - ⚠️ **[§4.5] Dos arneses quedaron desfasados por la época inspeccionada
   (D114).** `experimentos/verificar_42c2.py`: W2, W3, W4 y W7 **caen por este
   cambio**, porque fijan la época global y la petición lee la inspeccionada, que
@@ -4743,6 +4822,24 @@ hermana de **A9**: aquélla cuida que el mensaje describa el diff, y ésta que
 describa lo que de verdad se observó.
 
 ---
+
+### A14 — una comprobación contra disco que sale VACÍA no demuestra ausencia
+
+Vacío se lee igual que "no está" y que "no supe buscarlo". Mientras no se haya
+verificado que el patrón encuentra algo que SÍ está, un resultado vacío no
+distingue las dos cosas.
+
+**Ha ocurrido dos veces seguidas.** En el commit de documentación de D106–D117,
+dos comprobaciones quedaron sin demostrar por patrones mal escritos —una barra
+vertical que la expresión regular leyó como alternativa— y lo que buscaban sí
+estaba en disco. Y al verificar el arnés de D20, la búsqueda fallida era del
+propio buscador: el patrón decía `self.completados > 0` y la línea del arnés
+dice `hilo.completados > 0`.
+
+**La regla**: cuando una comprobación salga vacía, buscar primero algo que se
+sepa presente; solo si ESE patrón acierta, el vacío significa ausencia. Es el
+mismo mecanismo que **A11** recoge para el máximo de identificadores — el
+resultado de una búsqueda depende de cómo se buscó, no solo de lo que hay.
 
 ## PENDIENTE INMEDIATO
 

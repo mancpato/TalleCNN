@@ -192,7 +192,15 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**La Etapa 4 está hecha a falta del Milestone 4.** Panel 1 tiene, de arriba
+**LA ETAPA 4 ESTÁ CERRADA, Milestone 4 incluido.** Siete criterios aceptados:
+seis por observación de pantalla de Miguel y el de D20 por consola, con su arnés
+en `5defb1a` —2491 cálculos visuales completados y diferencia máxima cero, frente
+a 1.026e-01 con el control negativo sobre la instancia viva—. **Dos casillas se
+quedan sin marcar y no es un fallo**: el sub-panel del autoencoder y las
+dimensiones del espacio latente necesitan el módulo Variantes, al que no se
+llega con los botones inertes. **Lo siguiente es la Etapa 5**, Paneles 2, 3 y 4.
+
+Panel 1 tiene, de arriba
 abajo: la rejilla del enjambre (§4.3), la galería del modelo seleccionado
 (§4.4), el deslizador temporal (§4.5, `3640dea`, D113–D117) y el carrete de
 clases (§4.6, `4906d28` y `f897221`, D108–D112). El deslizador rebobina el

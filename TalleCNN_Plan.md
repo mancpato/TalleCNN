@@ -351,7 +351,7 @@ no solo Filtros/Fashion-MNIST a 15 épocas: el umbral final es 0.015, no
 
 ---
 
-## Etapa 4 — Hilo asíncrono y Panel 1
+## Etapa 4 — Hilo asíncrono y Panel 1 ✅ CERRADA
 
 **Objetivo**: la visualización central de TalleCNN. Es la etapa más compleja técnicamente. Se construye en orden estricto: primero la orquestación, luego el hilo aislado, luego Grad-CAM, luego la UI.
 
@@ -637,24 +637,33 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 
 ---
 
-## Milestone 4 — Panel 1 verificado
+## Milestone 4 — Panel 1 verificado ✅ CERRADO
 
-> ⚠️ **Estado**: con §4.5 y §4.6 cerradas, **la Etapa 4 está hecha a falta de este
-> Milestone**. Las casillas de abajo siguen sin marcar a propósito: se marcan al
-> verificar el Milestone, no al cerrar las subtareas.
+> ✅ **CERRADO, y con él la Etapa 4.** Siete criterios aceptados: seis por
+> observación de pantalla de Miguel, dadas las ocho respuestas en un solo
+> mensaje, y el de **D20** por consola con su arnés (`5defb1a`). Detalle en
+> `PROGRESO.md`, Milestone 4. **Lo siguiente es la Etapa 5.**
+>
+> ⚠️ **DOS CASILLAS SE QUEDAN SIN MARCAR, y no es un fallo**: el sub-panel
+> "Latente" y las dimensiones del espacio latente necesitan modelos con AE
+> activo, que solo genera el módulo Variantes, y a ese módulo no se puede llegar
+> porque los botones de módulo siguen inertes. El sub-panel, además, está
+> declarado desde §4.4 como **subtarea propia y no como deuda**, porque el
+> paquete visual no transporta la reconstrucción. Quedan para cuando se conecten
+> los módulos.
 
 **Criterios de aceptación**:
 
-- [ ] Enjambre de 3 modelos (módulo Kernel) con Grad-CAMs visibles sobre imagen del carrete en época 0
-- [ ] Los Grad-CAMs se actualizan cada época sin bloquear la UI (el render loop no se congela)
-- [ ] Click en celda del enjambre: nivel inferior muestra feature maps del modelo seleccionado
-- [ ] Sub-panel "Latente" aparece para modelos con AE activo y desaparece para los demás
-- [ ] Dimensiones del espacio latente mostradas correctamente: "16×7×7 = 784 dims" para Fashion-MNIST
-- [ ] Slider temporal: en PAUSED, mover al epoch 2 muestra Grad-CAM distinto al de época actual
-- [ ] Cerrar la ventana termina el hilo asíncrono limpiamente (sin bloqueo ni error)
-- [ ] Click en carrete: todo el enjambre actualiza Grad-CAMs para la nueva imagen sin reiniciar entrenamiento
+- [x] Enjambre de 3 modelos (módulo Kernel) con Grad-CAMs visibles sobre imagen del carrete en época 0
+- [x] Los Grad-CAMs se actualizan cada época sin bloquear la UI (el render loop no se congela)
+- [x] Click en celda del enjambre: nivel inferior muestra feature maps del modelo seleccionado
+- [ ] Sub-panel "Latente" aparece para modelos con AE activo y desaparece para los demás — **sin camino hoy**, ver la nota de arriba
+- [ ] Dimensiones del espacio latente mostradas correctamente: "16×7×7 = 784 dims" para Fashion-MNIST — **sin camino hoy**, ver la nota de arriba
+- [x] Slider temporal: en PAUSED, mover al epoch 2 muestra Grad-CAM distinto al de época actual
+- [x] Cerrar la ventana termina el hilo asíncrono limpiamente (sin bloqueo ni error)
+- [x] Click en carrete: todo el enjambre actualiza Grad-CAMs para la nueva imagen sin reiniciar entrenamiento
 - [~] ~~Tooltip de normalización: aparece al hover sobre cualquier celda Grad-CAM~~ — **descartado por D87**: una celda es una primitiva de dibujo y no admite emergente propio.
-- [ ] **D20**: entrenar un modelo con `usar_bn=True` mientras el hilo visual calcula Grad-CAMs en paralelo no altera `running_mean`/`running_var` de sus capas `BatchNorm2d` respecto a una corrida equivalente sin hilo visual (mismo modelo, misma semilla, mismos datos) — confirma que el hilo visual reconstruye la red desde el snapshot en vez de hacer forward sobre la instancia que se está entrenando
+- [x] **D20** (verificado por consola, `experimentos/verificar_d20_bn_hilo_visual.py` en `5defb1a`: 2491 cálculos visuales completados y diferencia máxima 0.000e+00; con el control negativo sobre la instancia viva, 1.026e-01): entrenar un modelo con `usar_bn=True` mientras el hilo visual calcula Grad-CAMs en paralelo no altera `running_mean`/`running_var` de sus capas `BatchNorm2d` respecto a una corrida equivalente sin hilo visual (mismo modelo, misma semilla, mismos datos) — confirma que el hilo visual reconstruye la red desde el snapshot en vez de hacer forward sobre la instancia que se está entrenando
 
 ---
 
