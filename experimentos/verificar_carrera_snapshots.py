@@ -180,6 +180,10 @@ def montar_escena():
     app.motor.imagen_activa_idx = 0
     app.motor.modelo_seleccionado = 0
     estados.app.epoca = EPOCA
+    # La petición lee la época INSPECCIONADA del motor (D114), no la global; sin
+    # esta línea el clamp elegiría siempre la clave 0, que el escritor nunca
+    # toca, y C2 perdería la ventana de (a2).
+    app.motor.epoca_inspeccionada = EPOCA
     vaciar(visualizador.cola_peticiones)
     return modelos, [m["snapshots"] for m in modelos]
 

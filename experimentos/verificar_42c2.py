@@ -152,6 +152,10 @@ def montar_escena(modelos, epoca, idx=0, seleccionado=None, imagen_none=False):
     app.motor.modelo_seleccionado = (modelos[0]["id"] if seleccionado is None
                                      else seleccionado)
     estados.app.epoca = epoca
+    # La petición lee la época INSPECCIONADA del motor (D114), no la global:
+    # sin esta línea el clamp miraría siempre la época 0 y W2, W3, W4 y W7
+    # fallarían por el montaje, no por el mecanismo que dicen probar.
+    app.motor.epoca_inspeccionada = epoca
     vaciar(visualizador.cola_peticiones)
 
 
@@ -331,8 +335,9 @@ anotar("W5 guarda dura de snapshots vacío, con el id en el mensaje", ok_w5)
 # ── W6 ──────────────────────────────────────────────────────────────────────
 
 titulo("W6 — Publicación: qué acaba dentro de cola_peticiones",
-       "una sola tupla (token, PeticionVisual), token vigente, campos "
-       "tomados de motor. El hilo visual NO se arranca")
+       "una sola tupla (ClaveVisual, PeticionVisual) —desde D76 la clave viaja "
+       "entera, no el token suelto—, con el token vigente dentro de la clave y "
+       "los campos tomados de motor. El hilo visual NO se arranca")
 
 m0 = modelo_sintetico(0, [0, 1, 2], ARQ)
 m1 = modelo_sintetico(1, [0, 1, 2], ARQ)
@@ -355,10 +360,14 @@ if ok_w6:
     if es_tupla:
         tk, pet = item
         es_peticion = isinstance(pet, visualizador.PeticionVisual)
+        es_clave = isinstance(tk, visualizador.ClaveVisual)
         print(f"  segundo campo es PeticionVisual  OBSERVADO {es_peticion}"
               f"   ESPERADO True   (tipo={type(pet).__name__})")
-        print(f"  token del paquete                OBSERVADO {tk!r}"
-              f"   ESPERADO {t_vigente!r}  (el vigente)")
+        print(f"  primer campo es ClaveVisual      OBSERVADO {es_clave}"
+              f"   ESPERADO True   (tipo={type(tk).__name__})")
+        print(f"  token DENTRO de la clave         OBSERVADO "
+              f"{getattr(tk, 'token', None)!r}   ESPERADO {t_vigente!r}"
+              f"  (el vigente)")
         print(f"  imagen_idx                       OBSERVADO "
               f"{getattr(pet, 'imagen_idx', None)!r}   ESPERADO 3")
         print(f"  clase_objetivo                   OBSERVADO "
@@ -373,14 +382,16 @@ if ok_w6:
                      is app.motor.imagenes_carrete[3])
         print(f"  imagen is carrete[3]             OBSERVADO {imagen_ok}"
               f"   ESPERADO True")
-        ok_w6 = (es_peticion and tk == t_vigente and pet.imagen_idx == 3
+        ok_w6 = (es_peticion and es_clave and tk.token == t_vigente
+                 and pet.imagen_idx == 3
                  and pet.clase_objetivo == 3 and pet.modelo_seleccionado == 1
                  and len(pet.modelos) == len(app.motor.modelos) and imagen_ok)
     else:
         ok_w6 = False
-print("  ROTO SI: el token viajara DENTRO del NamedTuple (contra D47(d)) se "
-      "vería un solo objeto en la cola en vez de una tupla de dos; si se "
-      "publicara celda a celda, len(publicado) sería 3 y no 1.")
+print("  ROTO SI: la clave viajara DENTRO del NamedTuple de la petición (contra "
+      "D47(d), que la mantiene fuera para que el hilo la transporte sin "
+      "interpretarla) se vería un solo objeto en la cola en vez de una tupla de "
+      "dos; si se publicara celda a celda, len(publicado) sería 3 y no 1.")
 anotar("W6 forma y contenido de lo publicado", ok_w6)
 
 
@@ -527,3 +538,8 @@ print(f"  VEREDICTO GLOBAL: {'TODAS PASAN' if total_ok else 'HAY FALLOS'}"
       f"  ({n_ok}/{len(VEREDICTOS)} hipótesis"
       f" + {n_reg}/{len(REGRESIONES)} regresión)")
 print("=" * 78)
+
+# El código de salida TIENE que reflejar el veredicto. Sin esta línea el arnés
+# salía con 0 aunque hubiera fallos, que es una trampa para quien lo corra
+# después: el resumen decía HAY FALLOS y el proceso decía que todo bien.
+raise SystemExit(0 if total_ok else 1)

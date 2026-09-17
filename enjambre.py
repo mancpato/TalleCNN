@@ -206,7 +206,18 @@ def _enjambre_pooling(base, dispositivo):
 def _enjambre_variantes(base, dispositivo):
     """Hasta ocho combinaciones de los toggles (AE, BN, Aug) en orden V0..V7
     (tabla §6.5). El cap del dispositivo limita a 4 (CPU) u 8 (GPU). usar_aug es
-    un flag del modelo, no de la arquitectura, y aún no tiene efecto."""
+    un flag del modelo, no de la arquitectura, y SÍ TIENE EFECTO: avanzar_enjambre
+    lo consume para elegir entre loader_train y loader_train_aug.
+
+    ⚠️ I32 — EL CARGADOR AUMENTADO SOLO EXISTE SI EL ARRANQUE FUE EN VARIANTES,
+    y quien lea esta función es quien necesita saberlo. app.cargar_dataset lo
+    construye UNA SOLA VEZ, dentro de app.arrancar(), y solo si el módulo activo
+    en ese momento es Variantes. Si algún día se entra a Variantes DESPUÉS del
+    arranque sin recargar el conjunto de datos, loader_train_aug vale None y
+    avanzar_enjambre cae al cargador normal SIN AVISO: los modelos de aumento
+    entrenarían igual que los demás, con sus etiquetas y sus colores diciendo
+    que llevan aumento. No es un hueco visible, es una comparación falsa y
+    plausible. Se cobra el día que se conecten los botones de módulo."""
     # (AE, BN, Aug) — orden V0..V7.
     combinaciones = [
         (False, False, False),  # V0 base

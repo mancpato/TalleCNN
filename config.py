@@ -366,12 +366,17 @@ SEPARACION_MINIATURA = 4
 
 # Alto que la galería NO usa porque se lo guarda al carrete de imágenes (§7.4).
 #
-# ⚠️ PROVISIONAL, y esta más que ninguna: la especificación §7.4 describe el
-# carrete —una imagen por clase, selección por centroide, borde blanco de 2 px
-# en la activa— pero NO FIJA NINGÚN TAMAÑO DE MINIATURA, así que no hay de
-# dónde derivar este número. Sale de suponer una fila de miniaturas de 48 px
-# con su separación, y quien responde por él es §4.6, cuando el carrete exista
-# de verdad y se pueda medir en vez de suponerse.
+# Nació supuesto: la especificación §7.4 describe el carrete —una imagen por
+# clase, selección por centroide, borde blanco de 2 px en la activa— pero NO
+# FIJA NINGÚN TAMAÑO DE MINIATURA, así que este número salió de suponer una fila
+# de miniaturas de 48 px con su separación.
+#
+# ✅ YA NO ES PROVISIONAL, y conviene decir con qué respaldo: §4.6 construyó el
+# carrete dentro de estos 52 px —miniaturas de hasta LADO_CARRETE_MAX— y Miguel
+# CONFIRMÓ EN PANTALLA que la franja aparece entera y en su sitio, también con
+# la ventana en su tamaño mínimo. Es una observación de pantalla, NO una medida
+# con instrumento: quien cambie el techo de miniatura o la separación no puede
+# deducir de aquí el número nuevo, tiene que volver a mirarlo.
 RESERVA_CARRETE = 52
 
 # Alto que la galería NO usa porque se lo guarda el deslizador temporal (§7.5).
@@ -466,11 +471,19 @@ TEXTO_ROTULO_EPOCA = "época {epoca} / {maximo}"
 # épocas máximas llega a 1000—: 17 caracteres a 7 px cada uno, más los 8 px de
 # separación entre elementos, dan 127 px, y se deja en 140.
 #
-# ⚠️ PROVISIONAL, y con dos supuestos sin medir. Los 7 px por carácter están
-# medidos para draw_text a tamaño 13 (ANCHO_CHAR_ROTULO), y se supone que
-# add_text usa la misma fuente a ese tamaño. Y la anchura negativa solo se ha
-# medido en este proyecto con -1, en un botón (experimentos/medir_44_espacio.py):
-# que -140 deje de verdad 140 px se comprueba en pantalla.
+# ✅ YA NO ES PROVISIONAL: en el Milestone 4 Miguel CONFIRMÓ EN PANTALLA que el
+# rótulo tiene el sitio que necesita, y que el deslizador a todo el ancho se
+# queda como está.
+#
+# ⚠️ LO CONFIRMADO ES EL RESULTADO, NO EL MECANISMO, y la distinción importa
+# porque de aquí no se puede deducir el número siguiente. Sigue SIN MEDIR que
+# una anchura de -140 deje de verdad 140 px libres —la anchura negativa solo se
+# ha medido en este proyecto con -1, en un botón
+# (experimentos/medir_44_espacio.py)—, y sigue siendo un supuesto que add_text
+# use a tamaño 13 la misma fuente de la que salen los 7 px por carácter de
+# ANCHO_CHAR_ROTULO. Lo que se sabe es que con estos valores cabe; no por qué
+# cabe. Quien cambie el texto del rótulo o la fuente tiene que volver a mirarlo
+# en pantalla.
 ANCHO_ROTULO_EPOCA = 140
 
 # ── §4.6 Carrete de clases ──────────────────────────────────────────────────

@@ -168,8 +168,15 @@ def cargar_dataset():
     carrete = datos.generar_carrete(motor.dataset_test, n_clases, red_base=None,
                                     dispositivo=dispositivo)
     # Clonado explícito: generar_carrete devuelve vistas de un stack mayor
-    # (datos.py:274, sin .clone()) que mantendrían vivos ~4 MB por clase
-    # durante toda la sesión si no se clonan aquí.
+    # (datos.py:274, sin .clone()) que mantendrían vivo el stack entero de los
+    # 50 candidatos de esa clase durante toda la sesión si no se clonan aquí.
+    #
+    # ⚠️ LA CIFRA QUE ESTUVO AQUÍ, "~4 MB por clase", ERA FALSA y se propagó sin
+    # fuente hasta el plan. Con 50 candidatos por clase salen unos 0.15 MB en
+    # Fashion-MNIST (50 × 1×28×28 × 4 bytes) y unos 0.6 MB en SVHN
+    # (50 × 3×32×32 × 4 bytes). CÁLCULO A MANO sobre las formas de los tensores,
+    # hecho por Claude en la web y NO medido en máquina: se anota de dónde sale
+    # precisamente porque el número anterior no lo decía.
     motor.imagenes_carrete = [t.clone() if t is not None else None
                               for t in carrete]
     motor.etiquetas_carrete = list(range(n_clases))
