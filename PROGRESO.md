@@ -4063,30 +4063,53 @@ los módulos; no son un fallo del Milestone.
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
-- **[§3.2] Deuda de código: el comentario de `enjambre._enjambre_variantes` dice
-  que `usar_aug` "aún no tiene efecto"**, y lo tiene desde que `avanzar_enjambre`
-  lo consume para elegir el cargador aumentado. Hay que reescribir esa frase.
-- ⚠️ **[§4.5] Dos arneses quedaron desfasados por la época inspeccionada
-  (D114).** `experimentos/verificar_42c2.py`: W2, W3, W4 y W7 **caen por este
-  cambio**, porque fijan la época global y la petición lee la inspeccionada, que
-  sigue en cero. W6 **ya caía antes**: espera un token entero suelto y desde D76
-  recibe una `ClaveVisual`. Además **sale con código cero aunque falle**, así que
-  su código de salida no dice si pasó. `experimentos/verificar_carrera_snapshots.py`
-  pasa 4 de 4, pero queda una **sospecha, no un hallazgo**: con la inspeccionada
-  en cero el recorte elige siempre el snapshot cero, que el hilo escritor de la
-  prueba no toca, así que puede que ya no alcance la ventana de lectura que
-  vigila. No se comprobó si la alcanzaba antes del cambio.
-- **[§4.6] Deuda de código: el comentario de `config.RESERVA_CARRETE`** sigue
-  diciendo que el valor es provisional y que lo medirá §4.6. El carrete existe
-  —miniaturas de hasta 48 px (`LADO_CARRETE_MAX`) dentro de esos 52— y el valor no
-  se ha medido: hay que medirlo o reescribir la nota.
+- ✅ **[§3.2] CERRADA en `c716ac7`.** El docstring de
+  `enjambre._enjambre_variantes` decía que `usar_aug` "aún no tiene efecto" y
+  ahora dice lo contrario: `avanzar_enjambre` lo consume para elegir cargador. De
+  paso queda escrita ahí la incidencia del cargador aumentado (**I32**), que es
+  donde la necesita quien lea esa función.
+- ✅ **[§4.5] CERRADA en `c716ac7`: los dos arneses desfasados, reparados.**
+  `experimentos/verificar_42c2.py` pasa 9 de 9 hipótesis más su regresión. Los
+  cuatro casos que caían por la época inspeccionada (D114) —W2, W3, W4 y W7— se
+  levantan con UNA línea en `montar_escena`, que fija `motor.epoca_inspeccionada`
+  junto a la época global; y W6, que ya caía desde D76, compara la `ClaveVisual`
+  que viaja en vez de un token entero suelto. Se corrigieron también su subtítulo
+  y su línea "ROTO SI", que describían un mecanismo desaparecido: un arnés cuyo
+  texto miente es peor que uno caído, porque el caído se ve al correrlo. Además
+  **sale ya con código distinto de cero cuando algo falla** — antes calculaba el
+  veredicto global y no lo usaba para salir.
+- ✅ **[§4.5] La sospecha sobre `verificar_carrera_snapshots.py` queda RESUELTA, y
+  era cierta A MEDIAS.** La mitad que perdía cobertura era **C2**: con la época
+  inspeccionada en cero, el recorte elegía siempre la clave 0, que el hilo
+  escritor de la prueba no toca, así que la ventana de lectura de (a2) no podía
+  alcanzarse ni aunque alguien revirtiera la copia de D58. **C3 no la perdía**: su
+  trampa se dispara en el PRIMER acceso al diccionario vivo, sea cual sea la
+  clave, y lo que la mantiene sin disparar es `dict.copy()`, que copia sin pasar
+  por `__getitem__`. La misma línea que arregla el otro arnés —fijar la época
+  inspeccionada en `montar_escena`— le devuelve a C2 su ventana, y la evidencia es
+  la sonda del propio arnés: las claves elegidas pasan a ser `{24: 10, 25: 44,
+  26: 13, 27: 9, 28: 7, 29: 15, 30: 1502}`, las volátiles que el escritor borra y
+  reinserta. Sigue en 4 de 4, con el defecto declarado AUSENTE.
+- ✅ **[§4.6] CERRADA en `c716ac7`.** El comentario de `config.RESERVA_CARRETE` ya
+  no dice que §4.6 lo medirá: deja constancia de que el valor está **confirmado
+  por observación de pantalla y no medido con instrumento**. Lo mismo se hizo con
+  `config.ANCHO_ROTULO_EPOCA`, los 140 px del rótulo, separando lo confirmado —que
+  el rótulo cabe— de lo que sigue **sin medir** —que una anchura de −140 deje de
+  verdad 140 px libres—.
 - **[§4.6] La cifra de ~4 MB por entrada del carrete no cuadra.** Aparece en el
   plan, en dos notas de este archivo y en un comentario de `app.cargar_dataset`.
   Con 50 candidatos por clase salen unos **0.15 MB** por clase en Fashion-MNIST
   (50 × 1×28×28 × 4 bytes) y unos **0.6 MB** en SVHN (50 × 3×32×32 × 4 bytes).
   **Cálculo de Claude en la web, hecho a mano sobre las formas de los tensores; no
-  medido en la máquina.** El plan se corrigió; el comentario de `app.py` queda
-  como **deuda de código**.
+  medido en la máquina.** ✅ **CERRADA**: el plan se corrigió en su commit, y el
+  comentario de `app.cargar_dataset` en `c716ac7`, con la cifra nueva y su
+  procedencia escrita al lado — que es lo que le faltaba a la anterior.
+- **[§4.0] Deuda de código NUEVA: el comentario de `app.cargar_dataset` cita
+  `datos.py` POR NÚMERO DE LÍNEA en dos sitios** (`datos.py:274` y `datos.py:314`).
+  Es la incidencia de las citas obsoletas (**I18**) y lo que CLAUDE.md prohíbe
+  para referencias durables, que se anclan por símbolo o por hash. No entró en
+  `c716ac7` a propósito: reanclarlas no es corregir un texto falso, es un cambio
+  que hay que verificar, y aquello era limpieza de textos.
 - **[§3.1/§9.2] La marca que aparece un instante al pulsar una casilla inerte NO
   es un caso de I27.** En I27 el control **cambia de valor** bajo el dedo; en la
   casilla el valor no cambia.
