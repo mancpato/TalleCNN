@@ -19,6 +19,24 @@ import app
 def main():
     dpg.create_context()
 
+    # D118 — GESTIÓN MANUAL DE CALLBACKS, para que los callbacks corran en el
+    # hilo del bucle de dibujo y no en uno propio de Dear PyGui.
+    # POR QUÉ: MEDIDO, no supuesto. Con una impresión temporal sobre `0515513`
+    # el bucle imprimió `MainThread` y el callback del botón principal
+    # (`ui.cb_boton_principal`), `Dummy-1` — dos hilos distintos.
+    # QUÉ CIERRA: la carrera con el motor. Un callback escribe en
+    # `app.motor` mientras el bucle lo recorre para dibujarlo, y el caso peor ya
+    # está en pantalla: `ui.cb_boton_reiniciar` regenera el enjambre ENTERO.
+    # Cuando los cinco botones de módulo dejen de ser inertes, cambiar de módulo
+    # sustituirá la lista de modelos por otra de longitud distinta, que es la
+    # misma carrera con las consecuencias más visibles.
+    # QUÉ CUESTA: un callback lento congela el dibujo mientras corre, porque
+    # deja de ser concurrente con él. El caso real es Detener, que espera al
+    # hilo de entrenamiento hasta `config.TIMEOUT_JOIN_HILO_S`. Precio aceptado:
+    # una ventana quieta durante esa espera es preferible a un enjambre que se
+    # sustituye por debajo del dibujo.
+    dpg.configure_app(manual_callback_management=True)
+
     refs = ui.construir_ventana_raiz()
 
     dpg.create_viewport(
@@ -40,7 +58,6 @@ def main():
     # El motor arranca con la ventana ya visible: carga el dataset, prepara
     # los loaders y genera el enjambre. Bloquea unos segundos la primera vez.
     app.arrancar()
-    dpg.set_exit_callback(lambda: app.cerrar())
 
     # Render loop manual: en cada frame se actualiza la notificación y se
     # drena cola_eventos con lo que el hilo de entrenamiento haya publicado.
@@ -59,6 +76,14 @@ def main():
     # respecto al resto del frame.
     #
     # D56 — dentro del primer tiempo el orden también está fijado:
+    #   run_callbacks()             ejecuta lo que el usuario pulsó desde la
+    #                               última vuelta (D118). Va la PRIMERA porque
+    #                               los callbacks MUEVEN ESTADO —arrancan,
+    #                               detienen, reinician el enjambre, mueven el
+    #                               deslizador temporal—, y ponerla aquí hace
+    #                               que ESTE fotograma pinte su efecto en vez
+    #                               del siguiente. Detrás de render_frame() el
+    #                               clic se vería con un fotograma de retraso;
     #   procesar_eventos()          mueve estados.app.epoca con lo que llegó
     #                               del hilo de entrenamiento;
     #   procesar_paquetes()         aplica el paquete visual cuya clave sea la
@@ -71,6 +96,7 @@ def main():
     # que se aplica o lo que se publica, que es la clase de error que nadie
     # encuentra mirando la pantalla.
     while dpg.is_dearpygui_running():
+        dpg.run_callbacks(dpg.get_callback_queue())
         estados.actualizar_notificacion()
         app.procesar_eventos()
         app.procesar_paquetes()
@@ -80,6 +106,18 @@ def main():
         ui.sincronizar_celdas()
         dpg.render_dearpygui_frame()
 
+    # D119 — EL CIERRE NO DEPENDE DE DEAR PYGUI. Antes, app.cerrar() se
+    # registraba con dpg.set_exit_callback(); con la gestión manual de callbacks
+    # (D118) el de salida se encola como cualquier otro, y la cola solo se vacía
+    # dentro del bucle de arriba, que para entonces YA SE ROMPIÓ: nadie lo
+    # sacaba y app.cerrar() no llegaba a correr. MEDIDO: las dos líneas [cierre]
+    # que imprime app.cerrar(), que son incondicionales, dejaron de aparecer al
+    # cerrar la ventana con su botón. Llamarla aquí no depende de que Dear PyGui
+    # ejecute nada — es la línea siguiente del hilo del bucle en cuanto
+    # is_dearpygui_running() da False. Lo que hace es el cierre ordenado de los
+    # dos hilos que describe §13.6 de la especificación: las dos señales
+    # primero y los dos joins después, con los presupuestos de tiempo solapados.
+    app.cerrar()
     dpg.destroy_context()
 
 
