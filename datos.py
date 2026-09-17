@@ -485,6 +485,43 @@ def info_dataset(dataset_train, dataset_test) -> str:
 
 # ── Loaders para entrenamiento (§3.3) ───────────────────────────────────────
 
+def crear_loader_aumentado(nombre: str, dataset_test, mu, sigma,
+                           batch_size: int, semilla: int,
+                           dispositivo: str = "cpu",
+                           n_train: int | None = None):
+    """Construye el DataLoader de entrenamiento CON aumento (§2.5) y lo
+    devuelve. Solo el módulo Variantes lo necesita: es el único cuyos modelos
+    llevan usar_aug.
+
+    D121 — función propia y no un bloque dentro de preparar_loaders, porque
+    hacen falta DOS momentos de construcción y así solo se cubría uno: el
+    arranque en Variantes, que sigue pasando por preparar_loaders, y el cambio
+    a Variantes con la aplicación ya en marcha, que llama aquí directamente.
+    Mientras estuvo incrustada, arrancar en otro módulo y entrar a Variantes
+    después dejaba el cargador en None para el resto de la sesión (I32).
+
+    El test NO se augmenta (§2.5): dataset_test entra solo porque
+    crear_dataloaders devuelve la pareja, y de ella se toma el [0].
+    """
+    if n_train is None:
+        n_train = config.N_TRAIN_DEFECTO
+
+    # Solo el train se augmenta; el test conserva la normalización base.
+    transform_aug = T.Compose([
+        T.RandomAffine(degrees=15, translate=(0.1, 0.1)),
+        T.ToTensor(),
+        T.Normalize(mean=mu, std=sigma),
+    ])
+    dataset_train_aug, _ = _cargar_torchvision(nombre, transform_aug)
+    if n_train is not None and n_train < len(dataset_train_aug):
+        dataset_train_aug = Subset(dataset_train_aug, range(n_train))
+
+    workers = config.num_workers_recomendado(dispositivo)
+    # [0] = loader_train; se descarta el [1] (loader_test redundante).
+    return crear_dataloaders(dataset_train_aug, dataset_test, batch_size,
+                             semilla, num_workers=workers)[0]
+
+
 def preparar_loaders(nombre: str, semilla: int,
                      batch_size: int = config.BATCH_SIZE_DEFECTO,
                      necesita_aug: bool = False,
@@ -521,18 +558,12 @@ def preparar_loaders(nombre: str, semilla: int,
 
     loader_train_aug = None
     if necesita_aug:
-        # Solo el train se augmenta; el test conserva la normalización base.
-        transform_aug = T.Compose([
-            T.RandomAffine(degrees=15, translate=(0.1, 0.1)),
-            T.ToTensor(),
-            T.Normalize(mean=mu, std=sigma),
-        ])
-        dataset_train_aug, _ = _cargar_torchvision(nombre, transform_aug)
-        if n_train is not None and n_train < len(dataset_train_aug):
-            dataset_train_aug = Subset(dataset_train_aug, range(n_train))
-        # [0] = loader_train; se descarta el [1] (loader_test redundante).
-        loader_train_aug = crear_dataloaders(
-            dataset_train_aug, dataset_test, batch_size, semilla,
-            num_workers=workers)[0]
+        # D121 — el cuerpo vive ahora en crear_loader_aumentado, porque el
+        # cambio de módulo en caliente también tiene que poder construirlo.
+        # Aquí no cambia nada: se sigue construyendo en el arranque y solo si
+        # el módulo de arranque es Variantes.
+        loader_train_aug = crear_loader_aumentado(
+            nombre, dataset_test, mu, sigma, batch_size, semilla,
+            dispositivo=dispositivo, n_train=n_train)
 
     return loader_train, loader_train_aug, loader_test

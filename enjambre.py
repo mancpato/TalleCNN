@@ -541,9 +541,11 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
     Avanza todos los modelos ACTIVOS del enjambre exactamente una época
     (entrenamiento secuencial; la estrategia de paralelismo se decide en §3.5) y
     les aplica los criterios de terminación de §3.4 en orden divergencia →
-    convergencia → límite. Los modelos con usar_aug usan loader_train_aug si
-    existe; el resto usan loader_train. Un modelo en estado terminal queda
-    congelado: en llamadas posteriores se salta sin error.
+    convergencia → límite. Los modelos con usar_aug usan loader_train_aug, que
+    TIENE que estar construido: si falta se lanza RuntimeError en vez de caer al
+    cargador sin aumento (D121, cierra I32). El resto usan loader_train. Un
+    modelo en estado terminal queda congelado: en llamadas posteriores se salta
+    sin error.
 
     Un OOM durante la época no aborta el enjambre: ese modelo muere con
     motivo 'sin_memoria' sin anexar la época al historial, se libera la caché de
@@ -563,9 +565,22 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
         if modelo_dict["estado"] != "activo":
             continue
 
-        loader = (loader_train_aug
-                  if modelo_dict["usar_aug"] and loader_train_aug is not None
-                  else loader_train)
+        # D121 — antes, un modelo con usar_aug y sin cargador aumentado caía
+        # al cargador normal SIN avisar: entrenaba sin aumento con su etiqueta
+        # diciendo lo contrario, y la comparación que el módulo Variantes existe
+        # para enseñar salía falsa (I32). Es el fallo silencioso que justifica
+        # una guarda: falla limpio y temprano en vez de enseñar algo que no es.
+        if modelo_dict["usar_aug"]:
+            if loader_train_aug is None:
+                raise RuntimeError(
+                    f"El modelo {modelo_dict['id']} "
+                    f"({modelo_dict['etiqueta']!r}) pide entrenamiento con "
+                    f"aumento (usar_aug=True) y el cargador aumentado no está "
+                    f"construido (loader_train_aug is None). Sin él entrenaría "
+                    f"sin aumento con la etiqueta diciendo lo contrario.")
+            loader = loader_train_aug
+        else:
+            loader = loader_train
 
         try:
             metricas = paso_modelo(modelo_dict, loader, loader_test,

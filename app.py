@@ -230,6 +230,74 @@ def reiniciar_enjambre():
     estados.reiniciar()
 
 
+def cambiar_modulo(clave: str):
+    """D120 — Cambia el módulo activo y regenera el enjambre para el nuevo.
+    Es el motor de los cinco botones de módulo; el cableado de la interfaz va
+    aparte, así que hoy nada de la pantalla llama aquí todavía.
+
+    PARAR EL ENTRENAMIENTO SE DELEGA EN detener() Y NO SE HACE A MANO, y es
+    deliberado: detener() drena la cola de eventos llamando a
+    procesar_eventos(). Un fin de época que el hilo publicara justo antes de
+    morir, si no se drena, se aplicaría DESPUÉS de haber regenerado el enjambre
+    y escribiría la época vieja sobre el nuevo — un enjambre recién creado, en
+    IDLE, diciendo estar en la época 7 sin haber entrenado ninguna.
+
+    EL AVISO SALE SIEMPRE QUE EL CAMBIO TIRE ÉPOCAS ENTRENADAS, no solo cuando
+    había entrenamiento en marcha: lo que el alumno pierde es lo mismo en
+    RUNNING, en PAUSED y en CONVERGED — el enjambre que estaba mirando. Por eso
+    la condición se lee de la época y no del estado.
+    """
+    if clave == motor.modulo_activo:
+        return
+    # RuntimeError y no assert: es una guarda, y un assert desaparece con -O.
+    # Las cinco claves no se repiten aquí; la lista vive en config.
+    if clave not in config.MODULOS_DISPONIBLES:
+        raise RuntimeError(
+            f"Módulo desconocido: {clave!r}. "
+            f"Opciones: {sorted(config.MODULOS_DISPONIBLES)}")
+
+    if estados.app.en_estado(estados.RUNNING):
+        detener()
+        # NO es redundante con lo que detener() acaba de hacer. detener() NO
+        # DEVUELVE NADA: cuando el hilo sigue ocupado avisa con
+        # MSG_HILO_OCUPADO y se va con un return desnudo, así que mirar
+        # motor.hilo es la única forma de saber si la parada funcionó. Si sigue
+        # vivo no se cambia nada y se sale en silencio, porque el aviso ya lo
+        # dio detener() y repetirlo solo pisaría su propia notificación.
+        if motor.hilo is not None and motor.hilo.is_alive():
+            return
+    elif motor.hilo is not None and motor.hilo.is_alive():
+        # Misma guarda que reiniciar_enjambre(): fuera de RUNNING el hilo
+        # debería estar muerto, y si no lo está queremos verlo y no regenerar
+        # los modelos bajo sus pies.
+        estados.notificar(estados.MSG_HILO_OCUPADO)
+        return
+
+    # Se lee ANTES de tocar nada: estados.resetear() pone la época a cero, y a
+    # partir de ahí ya no hay forma de saber si el cambio tiró algo entrenado.
+    habia_epocas = estados.app.epoca > 0
+
+    # ANTES de escribir el módulo, para que un fallo construyendo el cargador no
+    # deje el cambio a medias: con el módulo ya en 'variantes' y el cargador sin
+    # construir, el enjambre nuevo reventaría en su primera época contra la
+    # guarda de D121. Se construye una sola vez por sesión y se conserva: el
+    # cargador no depende del módulo, solo del conjunto de datos.
+    if clave == "variantes" and motor.loader_train_aug is None:
+        motor.loader_train_aug = datos.crear_loader_aumentado(
+            estados.app.dataset, motor.dataset_test, motor.mu, motor.sigma,
+            config.BATCH_SIZE_DEFECTO, motor.semilla,
+            dispositivo=estados.app.dispositivo,
+            n_train=config.N_TRAIN_DEFECTO,
+        )
+
+    motor.modulo_activo = clave
+    regenerar_enjambre()
+    estados.resetear()
+
+    if habia_epocas:
+        estados.notificar(estados.MSG_MODULO_CAMBIADO)
+
+
 # ── Hilo de entrenamiento (§4.0.c — D19, D30, D31) ──────────────────────────
 
 def _bucle_entrenamiento(evento_parada):
