@@ -2561,8 +2561,8 @@ def _medir_panel2():
 
 
 def _clave_panel2():
-    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Cinco campos, y
-    ninguno sobra:
+    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Seis campos desde
+    D134, y ninguno sobra:
 
     - estados.app.token_visual: sube al regenerar el enjambre y al volver a
       IDLE (D50), y con él las curvas desaparecen. Es también lo que cumple
@@ -2581,22 +2581,38 @@ def _clave_panel2():
     - motor.modelo_seleccionado: cambia el grosor de una curva.
     - motor.modelo_hover: cambia la opacidad. Hoy vale siempre None; entra
       ahora para que §5.2 no tenga que acordarse.
+    - D134 — la tupla de ESTADOS de los modelos. El rango vertical depende de
+      qué modelos son divergentes (D132), y NO SE DEDUCE DE LOS OTROS CINCO
+      porque hay un camino que cambia el estado SIN mover ninguna longitud: la
+      muerte por falta de memoria. avanzar_enjambre marca "divergente" y
+      motivo "sin_memoria" en el except del OOM SIN anexar la época, porque
+      paso_modelo abortó antes del append. Las longitudes no se moverían, la
+      clave no cambiaría y el rango se quedaría calculado contando a un modelo
+      que acaba de dejar de contar. Panel 1 lleva el estado en su clave por la
+      misma clase de razón (D84).
+      ⚠️ Los otros tres caminos a un estado terminal —convergencia, divergencia
+      numérica y límite de épocas— SÍ anexan la época primero, y para ésos el
+      campo es redundante. Se dice para que nadie lo quite: un campo que solo
+      hace falta en uno de los cuatro caminos parece de sobra al leerlo, y quien
+      lo quite no verá romperse nada hasta que alguien se quede sin memoria.
 
     LA LONGITUD SE LEE UNA VEZ Y SE REUSA porque el historial lo escribe el
     hilo de entrenamiento. `len()` y el corte `[:n]` son atómicos y no pueden
     ver un append a medias; leer la longitud dos veces sí podría dar dos
     números distintos. Es la disciplina de la copia del índice de snapshots de
-    D58, aplicada a una lista.
+    D58, aplicada a una lista. LO MISMO VALE PARA LOS ESTADOS: los escribe el
+    mismo hilo, y _dibujar_panel2 usa los de la clave, no los relee.
     """
     modelos = orq.motor.modelos or []
     return (estados.app.token_visual,
             orq.firma_enjambre(),
             tuple(len(m["historial"]) for m in modelos),
             orq.motor.modelo_seleccionado,
-            orq.motor.modelo_hover)
+            orq.motor.modelo_hover,
+            tuple(m["estado"] for m in modelos))
 
 
-def _dibujar_panel2(area, longitudes):
+def _dibujar_panel2(area, longitudes, estados_modelos):
     """Repuebla la lista de dibujo de Panel 2, ya vaciada, dentro de `area`.
 
     EL ORDEN DE CREACIÓN ES EL ORDEN EN QUE DEAR PYGUI PINTA, de abajo arriba:
@@ -2613,7 +2629,6 @@ def _dibujar_panel2(area, longitudes):
     modelos = orq.motor.modelos
     n_clases = config.ARQUITECTURA_BASE_POR_DATASET[
         estados.app.dataset]["n_clases"]
-    techo = visual.techo_perdida(n_clases)
 
     # Cada historial cortado por la longitud que ya está en la clave, nunca
     # releída. La época de cada punto sale del campo "epoca", NUNCA de su
@@ -2632,9 +2647,18 @@ def _dibujar_panel2(area, longitudes):
     # con una época vieja hasta que otra cosa forzara el repintado. Derivado de
     # las series, el rango depende solo de la clave, y además contiene por
     # construcción todos los puntos dibujados, que es la primera suposición de
-    # visual.recortar_por_techo. En reposo las dos fuentes dan el mismo número.
+    # visual.recortar_por_banda. En reposo las dos fuentes dan el mismo número.
     max_epoca = max((s[-1][0] for _, s in series if s), default=0)
     rango = visual.rango_epocas(max_epoca)
+
+    # D131 y D132 — la banda vertical sigue a las curvas de los modelos NO
+    # divergentes, con el techo de log(K) como respaldo cuando no hay ningún
+    # valor que mirar. El estado sale de la clave, igual que la longitud.
+    suelo, techo = visual.rango_perdida(
+        [(s, estado == "divergente")
+         for (_, s), estado in zip(series, estados_modelos)],
+        visual.techo_perdida(n_clases))
+    paso_y = (techo - suelo) / config.DIVISIONES_REJILLA_PANEL2
 
     tam = config.TAM_TEXTO_ROTULO
     ancho_char = config.ANCHO_CHAR_ROTULO
@@ -2643,7 +2667,7 @@ def _dibujar_panel2(area, longitudes):
     dl = TAG_DRAWLIST_PANEL2
 
     def px(epoca, valor):
-        return visual.punto_a_pixel(epoca, valor, area, rango, techo)
+        return visual.punto_a_pixel(epoca, valor, area, rango, suelo, techo)
 
     # Fondo del área de dibujo.
     dpg.draw_rectangle((area.x0, area.y0), (area.x1, area.y1),
@@ -2651,8 +2675,9 @@ def _dibujar_panel2(area, longitudes):
                        fill=config.COLOR_FONDO_GRAFICA, parent=dl)
 
     # Rejilla: horizontales en las marcas del eje vertical, verticales en las
-    # del horizontal. Las del cero no se dibujan: ahí van los ejes.
-    marcas_y = visual.marcas_eje_y(techo, config.DIVISIONES_REJILLA_PANEL2)
+    # del horizontal. Las del suelo y del cero no se dibujan: ahí van los ejes.
+    marcas_y = visual.marcas_eje_y(suelo, techo,
+                                   config.DIVISIONES_REJILLA_PANEL2)
     marcas_x = visual.marcas_eje_x(rango)
     for valor in marcas_y[1:]:
         _, y = px(0, valor)
@@ -2670,9 +2695,12 @@ def _dibujar_panel2(area, longitudes):
                   color=config.COLOR_BORDE, parent=dl)
 
     # Etiquetas: las del eje vertical alineadas a la derecha junto al eje y
-    # centradas en su marca; las del horizontal centradas bajo su marca.
+    # centradas en su marca; las del horizontal centradas bajo su marca. El
+    # ancho para alinear se calcula sobre la cadena YA COMPUESTA y no sobre el
+    # peor caso: alinear con el peor caso dejaría las etiquetas cortas
+    # despegadas del eje.
     for valor in marcas_y:
-        texto = visual.etiqueta_eje_y(valor)
+        texto = visual.etiqueta_eje_y(valor, paso_y)
         _, y = px(0, valor)
         dpg.draw_text((area.x0 - sep - len(texto) * ancho_char,
                        y - alto_linea / 2),
@@ -2705,7 +2733,7 @@ def _dibujar_panel2(area, longitudes):
         es_sel = m["id"] == seleccionado
         r, g, b = m["color"][:3]
         color = (r, g, b, visual.alfa_curva(es_sel, m["id"] == hover))
-        for tramo in visual.recortar_por_techo(serie, techo):
+        for tramo in visual.recortar_por_banda(serie, suelo, techo):
             if len(tramo) == 1:
                 dpg.draw_circle(px(*tramo[0]),
                                 config.RADIO_PUNTO_CURVA_PANEL2,
@@ -2771,7 +2799,7 @@ def _sincronizar_panel2():
         _area_panel2 = None
         print(f"[panel2] no se puede dibujar: {e}")
         return
-    _dibujar_panel2(_area_panel2, clave[2])
+    _dibujar_panel2(_area_panel2, clave[2], clave[5])
 
 
 def al_redimensionar(ancho: int, alto: int):

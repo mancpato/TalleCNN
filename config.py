@@ -515,14 +515,21 @@ GROSOR_BORDE_CARRETE = 2
 # porque alojaba los botones, y aquí los conmutadores tienen banda propia
 # (RESERVA_CONMUTADORES_PANEL2, abajo).
 #
-# 42 A LA IZQUIERDA BASTA CON LA FUENTE DE ESTE PROYECTO: la etiqueta más larga
-# del eje vertical son 5 caracteres —"3.421", el techo de EMNIST-Letters— a
-# ANCHO_CHAR_ROTULO = 7 px, que son 35, más los 3 de SEPARACION_ETIQUETA_EJE,
-# 38. ⚠️ ESA CUENTA CADUCA si llega el modo logarítmico de la subtarea (d):
-# en notación exponencial una etiqueta son 6 caracteres, 45 px, y el margen se
-# queda corto. El síntoma sería mudo: la etiqueta se dibujaría igual, solo que
-# empezando fuera de la lista de dibujo.
-MARGEN_IZQ_PANEL2 = 42
+# EL MARGEN IZQUIERDO SALE DEL ANCHO DE LA ETIQUETA MÁS LARGA del eje vertical,
+# y hay dos cuentas, a ANCHO_CHAR_ROTULO = 7 px por carácter:
+#   - la de D125, que justificaba 42: a tres decimales la etiqueta más larga son
+#     5 caracteres —"3.421", el techo de EMNIST-Letters—, 35 px, más los 3 de
+#     SEPARACION_ETIQUETA_EJE, 38;
+#   - LA QUE MANDA DESDE D131: con el eje siguiendo a las curvas la etiqueta
+#     llega a DECIMALES_MAX_ETIQUETA_Y = 5 decimales, 7 caracteres, 49 px, más
+#     3, 52. Se dejan 54.
+# Las dos suponen UNA sola cifra entera, que es lo que da un eje de pérdida
+# cuyo techo no pasa de log(26)·1.05.
+# ⚠️ LA CUENTA VUELVE A CADUCAR en el modo logarítmico de la subtarea (d): allí
+# el piso de 1e-8 sí trae valores pequeños en magnitud, y la notación
+# exponencial vuelve por el motivo bueno. El síntoma sería mudo: la etiqueta se
+# dibujaría igual, solo que empezando fuera de la lista de dibujo.
+MARGEN_IZQ_PANEL2 = 54
 MARGEN_DER_PANEL2 = 12
 MARGEN_SUP_PANEL2 = 6
 MARGEN_INF_PANEL2 = 36
@@ -559,9 +566,20 @@ RESERVA_CONMUTADORES_PANEL2 = 19
 DIVISIONES_REJILLA_PANEL2 = 5      # tramos del eje vertical, 6 marcas
 FACTOR_AIRE_EJE_X_PANEL2  = 1.08   # D126 — aire a la derecha de la última época
 MIN_RANGO_EPOCAS_PANEL2   = 10     # D126 — suelo del eje horizontal, en épocas
-FACTOR_TECHO_EJE_Y_PANEL2 = 1.05   # D125 — aire sobre log(K)
+# Aire sobre log(K). D125 lo hizo techo FIJO del eje; desde D131 es solo el
+# techo de RESPALDO, el de cuando no hay ningún valor que mirar (ver
+# visual.techo_perdida). No se borra: cambia de papel.
+FACTOR_TECHO_EJE_Y_PANEL2 = 1.05
+# D131 — el eje vertical sigue a las curvas: el margen que se añade por arriba
+# y por abajo, en fracción del recorrido, y el margen fijo que se usa cuando el
+# recorrido es cero. Los dos salen de TalleRNA (_calcularRangoY de panel2.js).
+MARGEN_RANGO_Y_PANEL2  = 0.05
+MARGEN_MINIMO_Y_PANEL2 = 0.01
 MARCAS_OBJETIVO_EJE_X     = 6      # cuántas marcas busca el paso redondeado
-DECIMALES_ETIQUETA_Y      = 3
+DECIMALES_ETIQUETA_Y      = 3      # MÍNIMO de decimales de una etiqueta
+# MÁXIMO desde D131: acota el ancho de la etiqueta, y con él MARGEN_IZQ_PANEL2.
+# Ver visual.etiqueta_eje_y, que declara el límite que esto deja.
+DECIMALES_MAX_ETIQUETA_Y  = 5
 SEPARACION_ETIQUETA_EJE   = 3      # px entre una etiqueta y su eje
 
 # Grosores y opacidades de las curvas. Salen de §8.1 de la especificación

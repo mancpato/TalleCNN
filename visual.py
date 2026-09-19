@@ -891,7 +891,7 @@ def rango_epocas(max_epoca_observada: int) -> int:
     27.000000000000004 y el ceil sin tolerancia devolvería 28 en vez de 27.
 
     Siempre devuelve AL MENOS max_epoca_observada, porque el factor es mayor
-    que uno: es lo que sostiene la primera suposición de recortar_por_techo.
+    que uno: es lo que sostiene la primera suposición de recortar_por_banda.
     """
     con_aire = math.ceil(
         max_epoca_observada * config.FACTOR_AIRE_EJE_X_PANEL2 - 1e-9)
@@ -899,7 +899,7 @@ def rango_epocas(max_epoca_observada: int) -> int:
 
 
 def techo_perdida(n_clases: int) -> float:
-    """D125 — Techo FIJO del eje vertical: log(n_clases) ×
+    """Techo de RESPALDO del eje vertical: log(n_clases) ×
     FACTOR_TECHO_EJE_Y_PANEL2.
 
     log(K) es la pérdida de entropía cruzada de una red que reparte la
@@ -909,14 +909,70 @@ def techo_perdida(n_clases: int) -> float:
     verificar_convergencia. No se importa de allí: es una línea, y visual.py no
     importa torch.
 
-    Fijo y no autoescalado, y eso es lo que deja dibujar el marco desde IDLE.
-    Una curva que arranque por encima se recorta contra él (D128).
+    CAMBIÓ DE PAPEL CON D131, Y NO DESAPARECE. D125 la hacía la regla del eje:
+    un eje fijo de 0 a este techo. D131 hace que el eje siga a las curvas, y a
+    esta función le queda ser el recurso de cuando no hay nada que mirar
+    —ningún valor finito de un modelo que fije el rango—: rango_perdida la
+    devuelve entonces como techo, con el suelo en cero. Es exactamente el papel
+    que tiene en TalleRNA (panel2.js), y es lo que permite que el marco se siga
+    dibujando desde IDLE, antes de que exista ninguna época.
     """
     if n_clases < 2:
         raise RuntimeError(
             f"techo_perdida necesita al menos 2 clases, recibió {n_clases}: "
             f"con una, log(1) = 0 y el eje no tendría alto")
     return math.log(n_clases) * config.FACTOR_TECHO_EJE_Y_PANEL2
+
+
+def rango_perdida(series, techo_respaldo: float) -> tuple:
+    """D131 — El eje vertical SIGUE A LAS CURVAS. Devuelve (suelo, techo).
+
+    Portada de _calcularRangoY de TalleRNA (panel2.js). `series` son las mismas
+    secuencias de (epoca, valor) que se dibujan, cada una acompañada de si su
+    modelo es divergente: una secuencia de pares (puntos, es_divergente). Toma
+    el mínimo y el máximo de todos los valores FINITOS de los modelos NO
+    divergentes y les añade un margen de MARGEN_RANGO_Y_PANEL2 de la
+    diferencia; el suelo no baja de cero. Si mínimo y máximo coinciden —una sola
+    época, o curvas idénticas— el margen es MARGEN_MINIMO_Y_PANEL2, para que la
+    banda no tenga alto cero. Si no queda NINGÚN valor finito, devuelve
+    (0, techo_respaldo): ver techo_perdida.
+
+    POR QUÉ D125 SE ABANDONA, y no es cuestión de gusto. D125 fijaba el eje de 0
+    a log(K)·1.05 y se probó en pantalla. Con el módulo Kernel sobre
+    Fashion-MNIST, en la época 9 los tres J_train valían 0.3020, 0.2866 y 0.2840
+    —leídos de la consola de esa corrida, observación de Miguel—: 0.018 de
+    diferencia sobre un eje que llegaba a 2.418, el 0.74 % del alto. Las tres
+    curvas se superponían y el resaltado del seleccionado no se leía aunque
+    estuviera bien dibujado. Y es el caso CORRIENTE: las diferencias entre
+    modelos de un módulo son de uno a tres puntos porcentuales, y el panel
+    existe para enseñarlas. Un eje calibrado para el recorrido que la pérdida
+    PODRÍA tener no resuelve el que de verdad tiene.
+
+    LAS DOS OBJECIONES QUE LLEVARON A D125 SIGUEN SIENDO CIERTAS y se aceptan
+    como coste: dos capturas de momentos distintos ya no son comparables entre
+    sí, y el panel se mueve solo cada época. Se prefieren a un panel que no
+    distingue lo que existe para distinguir.
+
+    D132 — LOS DIVERGENTES SE DIBUJAN PERO NO ENTRAN EN EL RANGO. Un modelo cuya
+    pérdida explota arrastraría el techo y aplastaría a los demás contra el
+    suelo, que es la objeción que llevó a D125 y la única de las dos que sí se
+    puede quitar. Se quita excluyéndolos del CÁLCULO y no del dibujo: su curva
+    se sigue viendo, recortada en el borde, que es lo que §8.2 pide. Es la misma
+    regla que §10.1 de la especificación aplica a las tarjetas de Panel 4, que
+    calculan sus medias excluyendo divergentes. El que llama decide quién es
+    divergente con modelo_dict["estado"] == "divergente"; los otros tres
+    estados —"activo", "convergido" y "no_convergido"— sí entran.
+    """
+    valores = [valor
+               for puntos, es_divergente in series if not es_divergente
+               for _, valor in puntos if math.isfinite(valor)]
+    if not valores:
+        return 0.0, techo_respaldo
+    minimo, maximo = min(valores), max(valores)
+    diferencia = maximo - minimo
+    margen = (diferencia * config.MARGEN_RANGO_Y_PANEL2 if diferencia > 0
+              else config.MARGEN_MINIMO_Y_PANEL2)
+    return max(0.0, minimo - margen), maximo + margen
 
 
 def marcas_eje_x(rango: int) -> tuple:
@@ -944,33 +1000,89 @@ def marcas_eje_x(rango: int) -> tuple:
     return tuple(range(0, rango + 1, paso))
 
 
-def marcas_eje_y(techo: float, divisiones: int) -> tuple:
-    """divisiones + 1 valores repartidos por igual entre 0 y el techo."""
-    return tuple(techo * i / divisiones for i in range(divisiones + 1))
+def marcas_eje_y(suelo: float, techo: float, divisiones: int) -> tuple:
+    """divisiones + 1 valores repartidos por igual entre el suelo y el techo.
+    Desde D131 el suelo ya no es siempre cero."""
+    paso = (techo - suelo) / divisiones
+    return tuple(suelo + paso * i for i in range(divisiones + 1))
 
 
-def etiqueta_eje_y(valor: float) -> str:
-    """"0" para el cero y DECIMALES_ETIQUETA_Y decimales para el resto.
+def etiqueta_eje_y(valor: float, paso: float) -> str:
+    """"0" para el cero y, para el resto, tantos decimales como pida `paso`, la
+    separación entre dos marcas —la amplitud de la banda entre
+    DIVISIONES_REJILLA_PANEL2—:
 
-    La notación exponencial de TalleRNA NO entra: con el eje fijo entre 0 y
-    log(K)·1.05 (D125), la primera marca distinta de cero es un quinto del
-    techo —0.484 en diez clases— y ninguna cae por debajo de 0.01. ⚠️ El modo
-    logarítmico de la subtarea (d) lo cambia: ahí sí hacen falta, y con ellas
-    MARGEN_IZQ_PANEL2 se queda corto.
+        decimales = min(DECIMALES_MAX_ETIQUETA_Y,
+                        max(DECIMALES_ETIQUETA_Y, ceil(-log10(paso)) + 1))
+
+    El mínimo de 3 conserva el aspecto de TalleRNA en el caso corriente: con una
+    banda que cubra toda la trayectoria del entrenamiento el paso ronda las
+    décimas y la cuenta da 3. El máximo de 5 acota el ancho de la etiqueta, y
+    con él MARGEN_IZQ_PANEL2.
+
+    LA NOTACIÓN EXPONENCIAL DE TalleRNA SIGUE FUERA, pero por otro motivo. El que
+    daba D125 —con el eje fijo ninguna marca caía por debajo de 0.01— dejó de
+    valer con D131, que hace el eje tan estrecho como las curvas. El fallo que se
+    quiere evitar es que las seis marcas salgan con LA MISMA etiqueta, y eso pasa
+    cuando la banda es ESTRECHA, no cuando los valores son PEQUEÑOS: con las
+    curvas rondando 0.2866 y una banda de milésimas, la exponencial con un
+    decimal da seis veces "2.9e-01", la misma colisión y menos legible. Lo que
+    hace falta es resolución, es decir más decimales, no otra notación.
+
+    ⚠️ EL LÍMITE SE DECLARA, NO SE PERSIGUE. Con el máximo en 5 decimales, una
+    banda de amplitud menor que unas cinco diezmilésimas vuelve a dar etiquetas
+    repetidas. Se acepta a sabiendas: para llegar ahí todos los modelos no
+    divergentes tendrían que coincidir en todas sus épocas hasta la cuarta
+    cifra, y si ocurriera el panel seguiría siendo legible, solo que con las
+    marcas rotuladas igual. Es un límite elegido, no un descuido.
     """
     if valor == 0:
         return "0"
-    return f"{valor:.{config.DECIMALES_ETIQUETA_Y}f}"
+    if paso <= 0:
+        raise RuntimeError(f"etiqueta_eje_y necesita un paso positivo: {paso}")
+    decimales = min(config.DECIMALES_MAX_ETIQUETA_Y,
+                    max(config.DECIMALES_ETIQUETA_Y,
+                        math.ceil(-math.log10(paso)) + 1))
+    return f"{valor:.{decimales}f}"
 
 
-def recortar_por_techo(puntos, techo: float) -> tuple:
-    """D128 — Parte una curva en tramos que no pasan del techo.
+def _recortar_segmento(p0, p1, suelo: float, techo: float):
+    """El trozo del segmento p0–p1 que cae dentro de la banda [suelo, techo],
+    como (a, b, empieza_en_p0, acaba_en_p1), o None si no toca la banda. Se
+    recorta solo en el eje de los valores, interpolando la época en los
+    cruces. Los extremos que caen dentro se devuelven TAL CUAL, sin pasar por la
+    interpolación, para que un punto del historial no se mueva por redondeo."""
+    (e0, v0), (e1, v1) = p0, p1
+    if v0 == v1:
+        return (p0, p1, True, True) if suelo <= v0 <= techo else None
+    t_suelo = (suelo - v0) / (v1 - v0)
+    t_techo = (techo - v0) / (v1 - v0)
+    t_entra = max(0.0, min(t_suelo, t_techo))
+    t_sale = min(1.0, max(t_suelo, t_techo))
+    if t_entra > t_sale:
+        return None
+
+    def en(t_):
+        v = min(max(v0 + t_ * (v1 - v0), suelo), techo)
+        return (e0 + t_ * (e1 - e0), v)
+
+    empieza = t_entra == 0.0
+    acaba = t_sale == 1.0
+    return (p0 if empieza else en(t_entra), p1 if acaba else en(t_sale),
+            empieza, acaba)
+
+
+def recortar_por_banda(puntos, suelo: float, techo: float) -> tuple:
+    """D128, CORREGIDA POR D133 — Parte una curva en tramos que no se salen de
+    la banda [suelo, techo]. Hasta D133 se llamaba recortar_por_techo y solo
+    recortaba por arriba.
 
     `puntos` es una secuencia de pares (epoca, valor) en espacio de DATOS, no
     de píxeles. Devuelve una tupla de tramos, cada uno una tupla de pares, con
-    todos los valores por debajo del techo o iguales. Un segmento que cruza el
-    techo se corta en el cruce, interpolando linealmente la época; un segmento
-    con los dos extremos por encima no aporta nada y parte el tramo.
+    todos los valores dentro de la banda. Un segmento que cruza el suelo o el
+    techo se corta en el cruce, interpolando linealmente la época; uno que cruza
+    los dos en el mismo paso deja un tramo de dos puntos, entre los dos cruces;
+    uno que queda entero fuera no aporta nada y parte el tramo.
 
     UN VALOR NO FINITO —NaN o infinito— TAMBIÉN PARTE EL TRAMO, sin punto de
     cruce. No es un caso teórico: enjambre.paso_modelo anexa la época ANTES de
@@ -979,56 +1091,63 @@ def recortar_por_techo(puntos, techo: float) -> tuple:
     un NaN daría un cruce en (NaN, techo), y esa coordenada llegaría a la lista
     de dibujo.
 
-    ⚠️ LAS DOS SUPOSICIONES QUE HACEN SUFICIENTE RECORTAR SOLO CONTRA EL TECHO,
-    y las dos pueden dejar de valer:
-    (1) el rango horizontal se construye para contener todas las épocas
-        dibujadas —rango_epocas nunca devuelve menos que su argumento—, así que
-        ningún punto se sale por los lados;
-    (2) la pérdida y la accuracy son no negativas, así que ninguno se sale por
-        abajo.
-    Si alguna se rompe hace falta recortar contra el rectángulo entero, y esto
-    NO avisaría: las curvas se saldrían del marco dibujando encima de los ejes.
+    LAS DOS SUPOSICIONES QUE D128 ESCRIBIÓ, Y CUÁL SOBREVIVIÓ. D128 recortaba
+    solo contra el techo y lo justificaba con dos suposiciones, avisando de que
+    si alguna se rompía esto NO avisaría: las curvas se saldrían del marco
+    dibujando encima de los ejes.
+    (1) SIGUE EN PIE: el rango horizontal se construye para contener todas las
+        épocas dibujadas —rango_epocas nunca devuelve menos que su argumento—,
+        así que ningún punto se sale por los lados. Por eso el recorte sigue
+        siendo solo en el eje de los valores.
+    (2) ⚠️ SE ROMPIÓ CON D131: "la pérdida y la accuracy son no negativas, así
+        que ninguno se sale por abajo". Valía mientras el suelo del eje fuera
+        cero. Ahora el suelo flota por encima del mínimo de los modelos que
+        fijan el rango, y un modelo excluido de ese cálculo (D132) puede caer
+        por debajo. Por eso el recorte es contra una BANDA y no solo contra el
+        techo.
     """
     tramos = []
     actual = []
     previo = None
-    for epoca, valor in puntos:
-        if not math.isfinite(valor):
+    for punto in puntos:
+        if not math.isfinite(punto[1]):
             if actual:
                 tramos.append(tuple(actual))
             actual = []
             previo = None
             continue
-        dentro = valor <= techo
         if previo is None:
-            if dentro:
-                actual.append((epoca, valor))
+            if suelo <= punto[1] <= techo:
+                actual = [punto]
         else:
-            e0, v0 = previo
-            dentro0 = v0 <= techo
-            if dentro0 and dentro:
-                actual.append((epoca, valor))
-            elif dentro0 or dentro:
-                cruce = e0 + (techo - v0) * (epoca - e0) / (valor - v0)
-                if dentro0:            # sale por el techo: cierra el tramo
-                    actual.append((cruce, techo))
+            trozo = _recortar_segmento(previo, punto, suelo, techo)
+            if trozo is None:
+                if actual:
+                    tramos.append(tuple(actual))
+                actual = []
+            else:
+                a, b, empieza, acaba = trozo
+                if not empieza or not actual:     # entra en la banda: abre
+                    if actual:
+                        tramos.append(tuple(actual))
+                    actual = [a]
+                actual.append(b)
+                if not acaba:                     # sale de la banda: cierra
                     tramos.append(tuple(actual))
                     actual = []
-                else:                  # entra por el techo: abre uno nuevo
-                    actual = [(cruce, techo), (epoca, valor)]
-        previo = (epoca, valor)
+        previo = punto
     if actual:
         tramos.append(tuple(actual))
     return tuple(tramos)
 
 
 def punto_a_pixel(epoca: float, valor: float, area: AreaGrafica,
-                  rango_x: int, techo_y: float) -> tuple:
+                  rango_x: int, suelo_y: float, techo_y: float) -> tuple:
     """De espacio de datos a píxeles dentro de la lista de dibujo. x crece a la
-    derecha; y crece hacia ABAJO, así que el valor cero cae en area.y1 y el
-    techo en area.y0."""
+    derecha; y crece hacia ABAJO, así que el suelo de la banda cae en area.y1 y
+    el techo en area.y0. Desde D131 el suelo ya no es siempre cero."""
     x = area.x0 + (epoca / rango_x) * (area.x1 - area.x0)
-    y = area.y1 - (valor / techo_y) * (area.y1 - area.y0)
+    y = area.y1 - ((valor - suelo_y) / (techo_y - suelo_y)) * (area.y1 - area.y0)
     return x, y
 
 
