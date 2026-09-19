@@ -5,6 +5,7 @@ de Dear PyGui. Funciones de cálculo puro (sin efectos secundarios sobre dpg)
 separadas de las funciones que sí registran texturas.
 """
 
+import math
 from typing import NamedTuple
 
 import numpy as np
@@ -849,6 +850,207 @@ def componer_mosaico(mapas_capa: np.ndarray, lut: np.ndarray, lado: int,
         lienzo[y:y + lado, x:x + lado] = rgba
 
     return lienzo.flatten(), ancho, alto
+
+
+# ── §8 Panel 2 — curvas de pérdida (§5.1 del plan, subtarea a) ──────────────
+
+class AreaGrafica(NamedTuple):
+    """Rectángulo del área de dibujo DENTRO de la lista de dibujo de Panel 2,
+    en píxeles y ya resuelto: los márgenes están descontados. Quien dibuje no
+    vuelve a sumarlos (D71), igual que con CeldaRejilla."""
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+def geometria_panel2(ancho_lista: int, alto_lista: int, margen_izq: int,
+                     margen_der: int, margen_sup: int,
+                     margen_inf: int) -> AreaGrafica:
+    """El área de dibujo de Panel 2 dentro de una lista de ancho_lista ×
+    alto_lista. Lanza RuntimeError si no queda área con ancho y alto
+    positivos, como calcular_rejilla cuando la rejilla no cabe."""
+    x0, y0 = margen_izq, margen_sup
+    x1, y1 = ancho_lista - margen_der, alto_lista - margen_inf
+    if x1 <= x0 or y1 <= y0:
+        raise RuntimeError(
+            f"el área de dibujo de Panel 2 no cabe: lista de "
+            f"{ancho_lista}×{alto_lista} px con márgenes "
+            f"{margen_izq}/{margen_der}/{margen_sup}/{margen_inf}")
+    return AreaGrafica(x0, y0, x1, y1)
+
+
+def rango_epocas(max_epoca_observada: int) -> int:
+    """D126 — Techo del eje horizontal: el mayor entre el máximo observado por
+    FACTOR_AIRE_EJE_X_PANEL2, redondeado hacia arriba, y el suelo
+    MIN_RANGO_EPOCAS_PANEL2. Con cero épocas devuelve el suelo, que es lo que
+    permite dibujar el marco desde IDLE.
+
+    El ceil lleva una tolerancia de 1e-9 porque la multiplicación en coma
+    flotante se pasa por arriba en casos redondos: 25 × 1.08 da
+    27.000000000000004 y el ceil sin tolerancia devolvería 28 en vez de 27.
+
+    Siempre devuelve AL MENOS max_epoca_observada, porque el factor es mayor
+    que uno: es lo que sostiene la primera suposición de recortar_por_techo.
+    """
+    con_aire = math.ceil(
+        max_epoca_observada * config.FACTOR_AIRE_EJE_X_PANEL2 - 1e-9)
+    return max(con_aire, config.MIN_RANGO_EPOCAS_PANEL2)
+
+
+def techo_perdida(n_clases: int) -> float:
+    """D125 — Techo FIJO del eje vertical: log(n_clases) ×
+    FACTOR_TECHO_EJE_Y_PANEL2.
+
+    log(K) es la pérdida de entropía cruzada de una red que reparte la
+    probabilidad por igual entre las K clases —la ignorancia total—, y el 5 %
+    es aire. Es el MISMO número que enjambre.py ya usa como referencia de
+    arranque sano en verificar_divergencia y como guardia de "ha aprendido" en
+    verificar_convergencia. No se importa de allí: es una línea, y visual.py no
+    importa torch.
+
+    Fijo y no autoescalado, y eso es lo que deja dibujar el marco desde IDLE.
+    Una curva que arranque por encima se recorta contra él (D128).
+    """
+    if n_clases < 2:
+        raise RuntimeError(
+            f"techo_perdida necesita al menos 2 clases, recibió {n_clases}: "
+            f"con una, log(1) = 0 y el eje no tendría alto")
+    return math.log(n_clases) * config.FACTOR_TECHO_EJE_Y_PANEL2
+
+
+def marcas_eje_x(rango: int) -> tuple:
+    """Marcas enteras del eje de épocas, desde 0 hasta el rango inclusive.
+
+    Paso redondeado portado de tickNice de TalleRNA (panel2.js): divide el
+    rango entre MARCAS_OBJETIVO_EJE_X, toma la potencia de diez inmediatamente
+    inferior y redondea el cociente a 1, 2, 5 o 10 según caiga por debajo de
+    1.5, 3.5 o 7.5. El paso es entero y nunca menor que 1, porque las épocas lo
+    son."""
+    if rango <= 0:
+        raise RuntimeError(f"marcas_eje_x necesita un rango positivo: {rango}")
+    bruto = rango / config.MARCAS_OBJETIVO_EJE_X
+    potencia = 10 ** math.floor(math.log10(bruto))
+    fraccion = bruto / potencia
+    if fraccion < 1.5:
+        redondo = 1
+    elif fraccion < 3.5:
+        redondo = 2
+    elif fraccion < 7.5:
+        redondo = 5
+    else:
+        redondo = 10
+    paso = max(1, int(round(redondo * potencia)))
+    return tuple(range(0, rango + 1, paso))
+
+
+def marcas_eje_y(techo: float, divisiones: int) -> tuple:
+    """divisiones + 1 valores repartidos por igual entre 0 y el techo."""
+    return tuple(techo * i / divisiones for i in range(divisiones + 1))
+
+
+def etiqueta_eje_y(valor: float) -> str:
+    """"0" para el cero y DECIMALES_ETIQUETA_Y decimales para el resto.
+
+    La notación exponencial de TalleRNA NO entra: con el eje fijo entre 0 y
+    log(K)·1.05 (D125), la primera marca distinta de cero es un quinto del
+    techo —0.484 en diez clases— y ninguna cae por debajo de 0.01. ⚠️ El modo
+    logarítmico de la subtarea (d) lo cambia: ahí sí hacen falta, y con ellas
+    MARGEN_IZQ_PANEL2 se queda corto.
+    """
+    if valor == 0:
+        return "0"
+    return f"{valor:.{config.DECIMALES_ETIQUETA_Y}f}"
+
+
+def recortar_por_techo(puntos, techo: float) -> tuple:
+    """D128 — Parte una curva en tramos que no pasan del techo.
+
+    `puntos` es una secuencia de pares (epoca, valor) en espacio de DATOS, no
+    de píxeles. Devuelve una tupla de tramos, cada uno una tupla de pares, con
+    todos los valores por debajo del techo o iguales. Un segmento que cruza el
+    techo se corta en el cruce, interpolando linealmente la época; un segmento
+    con los dos extremos por encima no aporta nada y parte el tramo.
+
+    UN VALOR NO FINITO —NaN o infinito— TAMBIÉN PARTE EL TRAMO, sin punto de
+    cruce. No es un caso teórico: enjambre.paso_modelo anexa la época ANTES de
+    que verificar_divergencia la mire, así que la época en que un modelo
+    diverge llega al historial con J_train a NaN o infinito. Interpolar contra
+    un NaN daría un cruce en (NaN, techo), y esa coordenada llegaría a la lista
+    de dibujo.
+
+    ⚠️ LAS DOS SUPOSICIONES QUE HACEN SUFICIENTE RECORTAR SOLO CONTRA EL TECHO,
+    y las dos pueden dejar de valer:
+    (1) el rango horizontal se construye para contener todas las épocas
+        dibujadas —rango_epocas nunca devuelve menos que su argumento—, así que
+        ningún punto se sale por los lados;
+    (2) la pérdida y la accuracy son no negativas, así que ninguno se sale por
+        abajo.
+    Si alguna se rompe hace falta recortar contra el rectángulo entero, y esto
+    NO avisaría: las curvas se saldrían del marco dibujando encima de los ejes.
+    """
+    tramos = []
+    actual = []
+    previo = None
+    for epoca, valor in puntos:
+        if not math.isfinite(valor):
+            if actual:
+                tramos.append(tuple(actual))
+            actual = []
+            previo = None
+            continue
+        dentro = valor <= techo
+        if previo is None:
+            if dentro:
+                actual.append((epoca, valor))
+        else:
+            e0, v0 = previo
+            dentro0 = v0 <= techo
+            if dentro0 and dentro:
+                actual.append((epoca, valor))
+            elif dentro0 or dentro:
+                cruce = e0 + (techo - v0) * (epoca - e0) / (valor - v0)
+                if dentro0:            # sale por el techo: cierra el tramo
+                    actual.append((cruce, techo))
+                    tramos.append(tuple(actual))
+                    actual = []
+                else:                  # entra por el techo: abre uno nuevo
+                    actual = [(cruce, techo), (epoca, valor)]
+        previo = (epoca, valor)
+    if actual:
+        tramos.append(tuple(actual))
+    return tuple(tramos)
+
+
+def punto_a_pixel(epoca: float, valor: float, area: AreaGrafica,
+                  rango_x: int, techo_y: float) -> tuple:
+    """De espacio de datos a píxeles dentro de la lista de dibujo. x crece a la
+    derecha; y crece hacia ABAJO, así que el valor cero cae en area.y1 y el
+    techo en area.y0."""
+    x = area.x0 + (epoca / rango_x) * (area.x1 - area.x0)
+    y = area.y1 - (valor / techo_y) * (area.y1 - area.y0)
+    return x, y
+
+
+def alfa_curva(es_seleccionado: bool, es_hover: bool) -> int:
+    """Opacidad de una curva según §8.1, por este orden de prioridad:
+    seleccionada, bajo el ratón, resto.
+
+    ⚠️ LA RAMA DEL RATÓN NO SE EJERCITA en la subtarea (a): motor.modelo_hover
+    existe y hoy no lo escribe nadie; quien lo escribe es §5.2. Se deja dicho en
+    vez de dar la rama por probada."""
+    if es_seleccionado:
+        return config.ALFA_CURVA_SELECCIONADA
+    if es_hover:
+        return config.ALFA_CURVA_HOVER
+    return config.ALFA_CURVA_RESTO
+
+
+def grosor_curva(es_seleccionado: bool) -> float:
+    """Grosor de una curva según §8.1."""
+    if es_seleccionado:
+        return config.GROSOR_CURVA_SELECCIONADA
+    return config.GROSOR_CURVA_PANEL2
 
 
 # ── Logo ──────────────────────────────────────────────────────────────────────

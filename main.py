@@ -104,6 +104,7 @@ def main():
         ui.sincronizar_controles()
         ui.sincronizar_notificacion()
         ui.sincronizar_celdas()
+        ui._sincronizar_panel2()
         dpg.render_dearpygui_frame()
 
     # D119 — EL CIERRE NO DEPENDE DE DEAR PYGUI. Antes, app.cerrar() se

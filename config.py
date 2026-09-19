@@ -509,6 +509,92 @@ LADO_CARRETE_MAX = 48
 COLOR_BORDE_CARRETE  = (255, 255, 255, 255)
 GROSOR_BORDE_CARRETE = 2
 
+# ── §8 Panel 2 — curvas de pérdida (§5.1 del plan, subtarea a) ──────────────
+# Márgenes del área de dibujo DENTRO de la lista de dibujo. Los cuatro salen de
+# TalleRNA (panel2.js, _panel2PlotArea), salvo el superior: allí valía 38
+# porque alojaba los botones, y aquí los conmutadores tienen banda propia
+# (RESERVA_CONMUTADORES_PANEL2, abajo).
+#
+# 42 A LA IZQUIERDA BASTA CON LA FUENTE DE ESTE PROYECTO: la etiqueta más larga
+# del eje vertical son 5 caracteres —"3.421", el techo de EMNIST-Letters— a
+# ANCHO_CHAR_ROTULO = 7 px, que son 35, más los 3 de SEPARACION_ETIQUETA_EJE,
+# 38. ⚠️ ESA CUENTA CADUCA si llega el modo logarítmico de la subtarea (d):
+# en notación exponencial una etiqueta son 6 caracteres, 45 px, y el margen se
+# queda corto. El síntoma sería mudo: la etiqueta se dibujaría igual, solo que
+# empezando fuera de la lista de dibujo.
+MARGEN_IZQ_PANEL2 = 42
+MARGEN_DER_PANEL2 = 12
+MARGEN_SUP_PANEL2 = 6
+MARGEN_INF_PANEL2 = 36
+
+# Lo que se descuenta del ancho de Panel 2 y del alto medido bajo la lista al
+# dimensionarla. NO ES MARGEN_INTERIOR_PANEL: aquel vale 18 y su propio
+# comentario dice que el relleno interior REAL medido es de 1 px; se conserva
+# por no mover la rejilla del enjambre, ya juzgada en pantalla, y heredarlo en
+# un panel nuevo sería heredar un valor que ya se sabe equivocado. Estos 2 son
+# ese píxel por cada lado.
+MARGEN_INTERIOR_PANEL2 = 2
+
+# D130 — Alto que la lista de dibujo NO usa porque se lo guarda la fila de
+# conmutadores de la subtarea (d). SE RESERVA AHORA Y NO CUANDO LLEGUEN, por lo
+# que explica el comentario de ALTO_ROTULO_CELDA: si la banda no se reserva, las
+# curvas encogen el día que los conmutadores se añadan, y todo juicio visual
+# hecho entre medias habrá quedado hecho al tamaño equivocado. Esa clase de
+# conclusión no se revisa: se hereda.
+#
+# SE USA EN UN SOLO SITIO, el espaciador que ocupa el grupo de los
+# conmutadores en ui.construir_panel2. La lista de dibujo nace debajo de ese
+# grupo y su borde superior ya lo tiene descontado, así que restarla otra vez
+# al medir robaría la banda dos veces, y en silencio.
+#
+# ⚠️ EL VALOR ES SUPUESTO. Los 19 px están MEDIDOS para una fila de
+# add_slider_int CON etiqueta (RESERVA_DESLIZADOR, M6 de
+# experimentos/medir_44_espacio.py); una fila de casillas o botones es del
+# mismo orden pero NO se ha medido. Quien monte los conmutadores tiene que
+# volver a mirarlo.
+RESERVA_CONMUTADORES_PANEL2 = 19
+
+# Rejilla, aire y marcas. Las cinco primeras y la separación salen de TalleRNA;
+# el 1.05 lo piden §8.2 de la especificación y §5.1 del plan.
+DIVISIONES_REJILLA_PANEL2 = 5      # tramos del eje vertical, 6 marcas
+FACTOR_AIRE_EJE_X_PANEL2  = 1.08   # D126 — aire a la derecha de la última época
+MIN_RANGO_EPOCAS_PANEL2   = 10     # D126 — suelo del eje horizontal, en épocas
+FACTOR_TECHO_EJE_Y_PANEL2 = 1.05   # D125 — aire sobre log(K)
+MARCAS_OBJETIVO_EJE_X     = 6      # cuántas marcas busca el paso redondeado
+DECIMALES_ETIQUETA_Y      = 3
+SEPARACION_ETIQUETA_EJE   = 3      # px entre una etiqueta y su eje
+
+# Grosores y opacidades de las curvas. Salen de §8.1 de la especificación
+# —100 %, 80 % y 50 % de 255—, NO de TalleRNA, que reparte cuatro estados y
+# pone el resto al 24 %.
+GROSOR_CURVA_PANEL2       = 1.5
+GROSOR_CURVA_SELECCIONADA = 2.5
+ALFA_CURVA_SELECCIONADA   = 255
+ALFA_CURVA_HOVER          = 204
+ALFA_CURVA_RESTO          = 128
+
+# Radio del punto que se dibuja cuando un modelo tiene UNA sola época: una
+# polilínea de un punto no dibuja nada, y sin él el panel se quedaría vacío
+# durante toda la primera época y se leería como que está roto.
+RADIO_PUNTO_CURVA_PANEL2 = 2
+
+# Colores. Los ejes y el texto REUSAN el tema y no llevan constante nueva: ejes
+# con COLOR_BORDE y etiquetas con COLOR_ATENUADO. Los dos nuevos conservan la
+# relación que establece TalleRNA —rejilla más clara que los ejes, área de
+# dibujo más clara que el panel— dentro de la familia del tema.
+#
+# ⚠️ LOS DOS SON CROMO DE LA INTERFAZ, no vocabulario de estado ni identidad de
+# modelo. Comprobado por máquina contra los 68 colores RGBA de este archivo,
+# constantes y elementos de las paletas: NINGUNO de los dos coincide
+# EXACTAMENTE con ninguno. Coincidencia exacta y no cercanía, porque es lo único
+# comprobable por máquina —el mismo criterio que D85 y D92—.
+COLOR_REJILLA_PANEL2 = (225, 230, 235, 255)
+COLOR_FONDO_GRAFICA  = (250, 252, 254, 255)
+
+# Texto que se ve, y por eso vive aquí. Solo ASCII (I17).
+TEXTO_PANEL2_SIN_DATOS = "Sin datos"
+
+
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A

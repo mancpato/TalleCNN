@@ -2469,6 +2469,311 @@ def _sincronizar_carrete():
     _activa_pintada = activa
 
 
+# ── Panel 2 — curvas de pérdida (§5.1 del plan, subtarea a) ─────────────────
+# Estado privado del módulo, en el mismo estilo que el de la rejilla del
+# enjambre: la interfaz recuerda qué pintó para no repintarlo, y todo lo que
+# recuerda es reconstruible desde el motor.
+
+TAG_DRAWLIST_PANEL2 = "drawlist_panel2"
+TAG_GRUPO_CONMUTADORES_PANEL2 = "grupo_conmutadores_panel2"
+
+_area_panel2 = None             # AreaGrafica vigente, o None si no hay
+_clave_panel2_pintada = None    # _clave_panel2() con la que se pintó
+_medida_panel2_pintada = None   # (ancho, alto) con la que se pintó (I25)
+_geometria_panel2_sucia = True  # ¿hay que redimensionar y redibujar?
+
+
+def construir_panel2():
+    """Monta, dentro de config.TAG_PANEL2 y debajo de su cabecera, la banda de
+    los conmutadores y la lista de dibujo. Se llama UNA vez, desde
+    construir_ventana_raiz, después de los cuatro construir_panel_vacio.
+
+    D130 — EL GRUPO DE LOS CONMUTADORES SE CREA AHORA, VACÍO, con un
+    espaciador de config.RESERVA_CONMUTADORES_PANEL2 px que la subtarea (d)
+    quitará al meter los conmutadores. Dos razones: que la banda ocupe desde el
+    primer día el alto que ocupará siempre, para que ningún juicio visual se
+    haga al tamaño equivocado; y que el orden vertical quede fijado antes de
+    que exista nada más. Es el mecanismo de D109 y D117 con otro destino.
+
+    LA LISTA DE DIBUJO SE CREA UNA SOLA VEZ Y NO SE DESTRUYE NUNCA, con 1×1
+    que el sincronizador corrige. Es la lección de D124: lo que se destruye y
+    se recrea con el mismo tag es lo que revienta con "Alias already exists"
+    (I26) y lo que acaba colocado en el sitio equivocado (D109).
+    """
+    with dpg.group(tag=TAG_GRUPO_CONMUTADORES_PANEL2,
+                   parent=config.TAG_PANEL2):
+        dpg.add_spacer(height=config.RESERVA_CONMUTADORES_PANEL2)
+    dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_PANEL2,
+                     parent=config.TAG_PANEL2)
+
+
+def _medir_panel2():
+    """Tamaño que le toca a la lista de dibujo de Panel 2, como (ancho, alto),
+    o None si todavía no se puede medir.
+
+    EL ALTO NO SALE DEL rect_size DE PANEL 2. El panel lleva una cabecera
+    —espaciador, título y separador— que construir_panel_vacio pone antes que
+    nada, y restar desde el alto del panel entero daría una lista más alta que
+    el hueco que le queda. Con no_scrollbar=True lo que sobrase se recortaría
+    por abajo SIN AVISO, y abajo viven el eje horizontal y sus etiquetas.
+
+    Se mide como _alto_zona_galeria mide la galería: desde donde el elemento
+    anterior ACABA DE VERDAD, que aquí es el borde superior de la propia lista
+    —el borde inferior del panel menos el rect_min de la lista—. Es el argumento
+    de _alto_zona_galeria y de _medir_galeria: preguntar por el tamaño
+    CONCEDIDO en vez de recalcular el PEDIDO. Si mañana el tema cambia y la
+    cabecera mide otra cosa, esto lo sigue solo.
+
+    ⚠️ DOS MARCOS DE COORDENADAS, medidos y escritos en _alto_zona_galeria:
+    `pos` de Panel 2 es relativo a la ventana raíz, que está en (0,0) y ocupa el
+    viewport, así que coincide con la pantalla; `rect_min` de una lista de
+    dibujo ya viene en pantalla. Los dos están en el mismo marco.
+
+    ⚠️ AQUÍ NO SE RESTA RESERVA_CONMUTADORES_PANEL2. El grupo de los
+    conmutadores se crea antes que la lista, así que la lista ya nace debajo y
+    su rect_min lo tiene descontado. Restarla otra vez robaría la banda dos
+    veces, y sería mudo: la gráfica saldría 19 px más baja y nada lo diría.
+
+    NO HAY BUCLE DE REALIMENTACIÓN, que es justo lo que _medir_galeria evita
+    para el ancho: aquí se lee el borde SUPERIOR de la lista, que depende de lo
+    que tiene encima y no de su propio alto. Configurarla no mueve la medida
+    que decidió configurarla. El ancho sí sale del panel, como en
+    _medir_franja, porque no depende de lo que tenga dentro.
+
+    En el primer fotograma la lista todavía no tiene posición concedida y esto
+    devuelve None. No es un error: es el desfase de siempre, y la comparación de
+    _sincronizar_panel2 lo recoge al fotograma siguiente.
+    """
+    if not (dpg.does_item_exist(config.TAG_PANEL2)
+            and dpg.does_item_exist(TAG_DRAWLIST_PANEL2)):
+        return None
+    est_panel = dpg.get_item_state(config.TAG_PANEL2)
+    est_draw = dpg.get_item_state(TAG_DRAWLIST_PANEL2)
+    if "rect_min" not in est_draw:
+        return None
+    ancho = int(est_panel["rect_size"][0]) - config.MARGEN_INTERIOR_PANEL2
+    fondo_panel = est_panel["pos"][1] + est_panel["rect_size"][1]
+    alto = (int(fondo_panel - est_draw["rect_min"][1])
+            - config.MARGEN_INTERIOR_PANEL2)
+    if ancho <= 0 or alto <= 0:
+        return None
+    return ancho, alto
+
+
+def _clave_panel2():
+    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Cinco campos, y
+    ninguno sobra:
+
+    - estados.app.token_visual: sube al regenerar el enjambre y al volver a
+      IDLE (D50), y con él las curvas desaparecen. Es también lo que cumple
+      §8.4 —limpiar el gráfico al volver a IDLE— sin ninguna regla aparte.
+    - orq.firma_enjambre(): cambia con el módulo, y con él los colores y el
+      número de curvas. ⚠️ NO CONTIENE EL CONJUNTO DE DATOS —es módulo, número
+      de modelos, sus ids y el lado de la imagen—, así que por sí sola no
+      detecta un cambio entre dos conjuntos de 28 px con distinto número de
+      clases. No hace falta que lo haga: cambiar de conjunto regenera el
+      enjambre, y eso sube el token del primer campo.
+    - las longitudes de historial, una por modelo. Detectan que una curva
+      creció, y también que MENGUÓ: _revertir_epoca_abortada descarta épocas al
+      parar a media época (D30), y sin este campo el panel seguiría dibujando
+      una época que ya no existe. _dibujar_panel2 corta cada historial por ESTA
+      MISMA longitud, así que la clave describe exactamente lo que se dibujó.
+    - motor.modelo_seleccionado: cambia el grosor de una curva.
+    - motor.modelo_hover: cambia la opacidad. Hoy vale siempre None; entra
+      ahora para que §5.2 no tenga que acordarse.
+
+    LA LONGITUD SE LEE UNA VEZ Y SE REUSA porque el historial lo escribe el
+    hilo de entrenamiento. `len()` y el corte `[:n]` son atómicos y no pueden
+    ver un append a medias; leer la longitud dos veces sí podría dar dos
+    números distintos. Es la disciplina de la copia del índice de snapshots de
+    D58, aplicada a una lista.
+    """
+    modelos = orq.motor.modelos or []
+    return (estados.app.token_visual,
+            orq.firma_enjambre(),
+            tuple(len(m["historial"]) for m in modelos),
+            orq.motor.modelo_seleccionado,
+            orq.motor.modelo_hover)
+
+
+def _dibujar_panel2(area, longitudes):
+    """Repuebla la lista de dibujo de Panel 2, ya vaciada, dentro de `area`.
+
+    EL ORDEN DE CREACIÓN ES EL ORDEN EN QUE DEAR PYGUI PINTA, de abajo arriba:
+    fondo del área, rejilla, los dos ejes, etiquetas, curvas del resto de
+    modelos y, la última, la del seleccionado, para que quede encima. Es la
+    misma razón por la que en la rejilla el rótulo y la barra se crean después
+    de la imagen.
+
+    D127 — EL TEXTO DE LOS EJES VA A TAMAÑO 13, el de config.TAM_TEXTO_ROTULO,
+    porque es el único tamaño al que ANCHO_CHAR_ROTULO y ALTO_LINEA_ROTULO están
+    medidos. A cualquier otro, centrar y alinear las etiquetas dejaría de tener
+    fundamento, y el error sería mudo.
+    """
+    modelos = orq.motor.modelos
+    n_clases = config.ARQUITECTURA_BASE_POR_DATASET[
+        estados.app.dataset]["n_clases"]
+    techo = visual.techo_perdida(n_clases)
+
+    # Cada historial cortado por la longitud que ya está en la clave, nunca
+    # releída. La época de cada punto sale del campo "epoca", NUNCA de su
+    # posición: en TalleCNN historial[0] es la época 1, y usar la posición
+    # desplazaría todas las curvas una época a la izquierda sin que nada
+    # fallara.
+    series = []
+    for m, n in zip(modelos, longitudes):
+        series.append((m, [(h["epoca"], h["J_train"])
+                           for h in m["historial"][:n]]))
+
+    # D126 — el rango horizontal se deriva de LO QUE SE DIBUJA, la mayor época
+    # de estas series, y no de app.maximo_epoca_inspeccionable(). Aquella lee
+    # estados.app.epoca, que NO está en la clave y que el hilo principal mueve
+    # un fotograma después de que el historial crezca: el eje quedaría calculado
+    # con una época vieja hasta que otra cosa forzara el repintado. Derivado de
+    # las series, el rango depende solo de la clave, y además contiene por
+    # construcción todos los puntos dibujados, que es la primera suposición de
+    # visual.recortar_por_techo. En reposo las dos fuentes dan el mismo número.
+    max_epoca = max((s[-1][0] for _, s in series if s), default=0)
+    rango = visual.rango_epocas(max_epoca)
+
+    tam = config.TAM_TEXTO_ROTULO
+    ancho_char = config.ANCHO_CHAR_ROTULO
+    alto_linea = config.ALTO_LINEA_ROTULO
+    sep = config.SEPARACION_ETIQUETA_EJE
+    dl = TAG_DRAWLIST_PANEL2
+
+    def px(epoca, valor):
+        return visual.punto_a_pixel(epoca, valor, area, rango, techo)
+
+    # Fondo del área de dibujo.
+    dpg.draw_rectangle((area.x0, area.y0), (area.x1, area.y1),
+                       color=config.COLOR_FONDO_GRAFICA,
+                       fill=config.COLOR_FONDO_GRAFICA, parent=dl)
+
+    # Rejilla: horizontales en las marcas del eje vertical, verticales en las
+    # del horizontal. Las del cero no se dibujan: ahí van los ejes.
+    marcas_y = visual.marcas_eje_y(techo, config.DIVISIONES_REJILLA_PANEL2)
+    marcas_x = visual.marcas_eje_x(rango)
+    for valor in marcas_y[1:]:
+        _, y = px(0, valor)
+        dpg.draw_line((area.x0, y), (area.x1, y),
+                      color=config.COLOR_REJILLA_PANEL2, parent=dl)
+    for epoca in marcas_x[1:]:
+        x, _ = px(epoca, 0)
+        dpg.draw_line((x, area.y0), (x, area.y1),
+                      color=config.COLOR_REJILLA_PANEL2, parent=dl)
+
+    # Los dos ejes.
+    dpg.draw_line((area.x0, area.y0), (area.x0, area.y1),
+                  color=config.COLOR_BORDE, parent=dl)
+    dpg.draw_line((area.x0, area.y1), (area.x1, area.y1),
+                  color=config.COLOR_BORDE, parent=dl)
+
+    # Etiquetas: las del eje vertical alineadas a la derecha junto al eje y
+    # centradas en su marca; las del horizontal centradas bajo su marca.
+    for valor in marcas_y:
+        texto = visual.etiqueta_eje_y(valor)
+        _, y = px(0, valor)
+        dpg.draw_text((area.x0 - sep - len(texto) * ancho_char,
+                       y - alto_linea / 2),
+                      texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
+    for epoca in marcas_x:
+        texto = str(epoca)
+        x, _ = px(epoca, 0)
+        dpg.draw_text((x - len(texto) * ancho_char / 2, area.y1 + sep),
+                      texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
+
+    # Sin ninguna curva que dibujar, el marco se queda y se dice por qué.
+    if not any(s for _, s in series):
+        texto = config.TEXTO_PANEL2_SIN_DATOS
+        dpg.draw_text(((area.x0 + area.x1) / 2 - len(texto) * ancho_char / 2,
+                       (area.y0 + area.y1) / 2 - alto_linea / 2),
+                      texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
+        return
+
+    # Las curvas: primero el resto, después el seleccionado, para que quede
+    # encima. Un modelo con historial vacío no dibuja nada; con una sola
+    # entrada, un punto, porque una polilínea de un punto no dibuja nada; con
+    # dos o más, una polilínea por tramo de los que devuelva el recorte.
+    seleccionado = orq.motor.modelo_seleccionado
+    hover = orq.motor.modelo_hover
+    orden = ([x for x in series if x[0]["id"] != seleccionado]
+             + [x for x in series if x[0]["id"] == seleccionado])
+    for m, serie in orden:
+        if not serie:
+            continue
+        es_sel = m["id"] == seleccionado
+        r, g, b = m["color"][:3]
+        color = (r, g, b, visual.alfa_curva(es_sel, m["id"] == hover))
+        for tramo in visual.recortar_por_techo(serie, techo):
+            if len(tramo) == 1:
+                dpg.draw_circle(px(*tramo[0]),
+                                config.RADIO_PUNTO_CURVA_PANEL2,
+                                color=color, fill=color, parent=dl)
+            else:
+                dpg.draw_polyline([px(e, v) for e, v in tramo], color=color,
+                                  thickness=visual.grosor_curva(es_sel),
+                                  parent=dl)
+
+
+def _sincronizar_panel2():
+    """Monta, redimensiona y repinta Panel 2. Disciplina de D95, la misma que
+    _sincronizar_rejilla: se repinta por fotograma desde el estado, con caché
+    de idempotencia, y si nada cambió no toca dpg.
+
+    Lo llama main.py una vez por fotograma, en el segundo tiempo del bucle, el
+    de pintar: lee el estado del motor y no lo escribe.
+
+    REDIBUJA LA LISTA ENTERA cuando algo cambia, y no por partes: son ocho
+    polilíneas como mucho, y es lo que evita tener que vigilar que los ejes y
+    las curvas no se separen.
+    """
+    global _area_panel2, _clave_panel2_pintada, _medida_panel2_pintada
+    global _geometria_panel2_sucia
+
+    # (1) Sin el panel o sin la lista no hay nada que hacer.
+    if not (dpg.does_item_exist(config.TAG_PANEL2)
+            and dpg.does_item_exist(TAG_DRAWLIST_PANEL2)):
+        return
+    # (2) Sin enjambre tampoco: en los primeros fotogramas no lo hay.
+    if orq.firma_enjambre() is None:
+        return
+
+    # (3) LA MEDIDA SE COMPARA, no se espera a que alguien la marque. Es el
+    # bloque (2-ter) de _sincronizar_rejilla y su razón es la misma, I25: el
+    # tamaño CONCEDIDO va un fotograma por detrás del pedido, así que comparar
+    # contra lo pintado es lo único que funciona con cualquier desfase.
+    medida = _medir_panel2()
+    if medida is not None and medida != _medida_panel2_pintada:
+        _geometria_panel2_sucia = True
+
+    # (4) Si no cambió ni la geometría ni la clave, no se llama a dpg.
+    clave = _clave_panel2()
+    if not _geometria_panel2_sucia and clave == _clave_panel2_pintada:
+        return
+    if medida is None:
+        return                     # se reintenta al fotograma siguiente
+
+    ancho, alto = medida
+    dpg.configure_item(TAG_DRAWLIST_PANEL2, width=ancho, height=alto)
+    dpg.delete_item(TAG_DRAWLIST_PANEL2, children_only=True)
+    _medida_panel2_pintada = medida
+    _clave_panel2_pintada = clave
+    _geometria_panel2_sucia = False
+    try:
+        _area_panel2 = visual.geometria_panel2(
+            ancho, alto, config.MARGEN_IZQ_PANEL2, config.MARGEN_DER_PANEL2,
+            config.MARGEN_SUP_PANEL2, config.MARGEN_INF_PANEL2)
+    except RuntimeError as e:
+        # No cabe. Se avisa UNA vez por medida, no una por fotograma: lo
+        # pintado ya quedó anotado arriba, así que hasta que algo cambie no se
+        # vuelve a entrar aquí.
+        _area_panel2 = None
+        print(f"[panel2] no se puede dibujar: {e}")
+        return
+    _dibujar_panel2(_area_panel2, clave[2])
+
+
 def al_redimensionar(ancho: int, alto: int):
     """Callback de resize con nombre, en vez de la lambda que había: reaplica
     las proporciones de los paneles y MARCA la geometría de la rejilla.
@@ -2562,6 +2867,10 @@ def construir_ventana_raiz() -> dict:
                                   g["alto_inf"], "Panel 3 · Controles")
             construir_panel_vacio(config.TAG_PANEL4, g["ancho_der"],
                                   g["alto_inf"], "Panel 4 · Estadísticas")
+
+    # Panel 2 (§5.1): la banda de los conmutadores y la lista de dibujo, debajo
+    # de la cabecera que construir_panel_vacio acaba de poner.
+    construir_panel2()
 
     # D117 — el deslizador temporal, justo ANTES que el carrete: los dos
     # montajes dinámicos de Panel 1 se crean delante de él.
