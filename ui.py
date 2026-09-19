@@ -79,6 +79,14 @@ _ultimo_show_reiniciar = None
 # espaciador que empuja el logo a la derecha. None = todavía ninguno.
 _ancho_izq_pintado = None
 
+# D123 — el tema del botón del módulo resaltado. Es variable de MÓDULO y no
+# local de construir_modulos porque ahora hay que moverlo de botón: con los
+# cinco habilitados, el resaltado ya no puede enlazarse una sola vez.
+_tema_modulo_activo = None
+# Clave cuyo botón lleva hoy ese tema y cuyo juego de casillas de Panel 3 está
+# visible. None = todavía ninguna, así que el primer fotograma pinta los dos.
+_modulo_pintado = None
+
 
 # Último texto escrito en el reparto (D44). None = todavía ninguno.
 _ultimo_reparto = None
@@ -180,6 +188,52 @@ def _sincronizar_spacer_barra():
     _ancho_izq_pintado = ancho_izq
 
 
+def _sincronizar_modulo_activo():
+    """D123 — Mueve el resaltado del botón de módulo y el juego de casillas de
+    Panel 3 al módulo activo. Disciplina de D95: se repinta por fotograma desde
+    `orq.motor.modulo_activo`, con caché de idempotencia, y no desde el callback
+    que hizo el cambio.
+
+    UNA SOLA CACHÉ PARA LAS DOS COSAS, y no dos, porque las dos leen la MISMA
+    fuente y cambian a la vez. Con cachés separadas podrían desincronizarse
+    —el resaltado en un módulo y las casillas en otro— y eso es precisamente la
+    interfaz mintiendo en pantalla que D96 prohíbe.
+
+    EL CAMBIO DE VISIBILIDAD ES CONMUTACIÓN Y NO RECONSTRUCCIÓN: los cinco
+    juegos se construyen al arrancar y no se destruyen nunca (D101), porque un
+    widget reconstruido nace con su valor por defecto mientras la caché de
+    idempotencia cree haber pintado el anterior. Aquí solo se mueve un `show`.
+    """
+    global _modulo_pintado
+
+    activo = orq.motor.modulo_activo
+    if activo == _modulo_pintado:
+        return
+    if _tema_modulo_activo is None:
+        return                     # construir_modulos todavía no ha corrido
+
+    # El tema se desenlaza del botón anterior ANTES de enlazarlo al nuevo. Con
+    # 0 se suelta: es como Dear PyGui expresa "sin tema de item".
+    if _modulo_pintado is not None:
+        tag_viejo = f"btn_modulo_{_modulo_pintado}"
+        if dpg.does_item_exist(tag_viejo):
+            dpg.bind_item_theme(tag_viejo, 0)
+    tag_nuevo = f"btn_modulo_{activo}"
+    if not dpg.does_item_exist(tag_nuevo):
+        return
+    dpg.bind_item_theme(tag_nuevo, _tema_modulo_activo)
+
+    # Los cinco juegos de Panel 3, uno visible y cuatro ocultos. Se recorren los
+    # cinco y no solo el par que cambia: cuesta lo mismo y deja la pantalla
+    # coherente aunque alguien haya tocado un `show` por otra vía.
+    for clave in config.MODULOS_DISPONIBLES:
+        tag_grupo = f"grp_modulo_{clave}"
+        if dpg.does_item_exist(tag_grupo):
+            dpg.configure_item(tag_grupo, show=(clave == activo))
+
+    _modulo_pintado = activo
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -210,9 +264,12 @@ def sincronizar_controles():
     Esto cierra la nota diferida de §4.3 que decía que quien añadiera el cuarto
     widget de Panel 3 no tendría una regla que seguir. Ya la tiene, y es ésta.
 
-    Los nueve controles del armazón NO aparecen aquí todavía, y es correcto:
-    están deshabilitados y sus valores no cambian, así que no hay nada que
-    repintar. Entran en esta función en cuanto alguno se conecte."""
+    LOS CINCO BOTONES DE MÓDULO YA ESTÁN AQUÍ, por _sincronizar_modulo_activo
+    (D123): se conectaron en D122 y con ellos se mueven el resaltado y el juego
+    de casillas de Panel 3. Los CUATRO controles restantes del armazón —los de
+    la barra global— siguen fuera, y es correcto: están deshabilitados y sus
+    valores no cambian, así que no hay nada que repintar. Entran en esta función
+    en cuanto alguno se conecte."""
     global _ultima_etiqueta_btn, _ultimo_show_reiniciar
 
     # El espaciador del logo, que depende del ancho REAL de los controles de la
@@ -224,6 +281,8 @@ def sincronizar_controles():
     # El deslizador temporal de Panel 1 (§4.5). Sigue esta disciplina con UNA
     # excepción, en RUNNING, que explica su docstring (D113).
     _sincronizar_deslizador()
+    # El resaltado del módulo activo y el juego de casillas de Panel 3 (D123).
+    _sincronizar_modulo_activo()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -833,6 +892,23 @@ def construir_barra_global(ancho_viewport: int, tex_logo: int,
         _ajustar_spacer_barra(ancho_viewport, ancho_logo)
 
 
+def _cb_boton_modulo(sender, app_data, user_data):
+    """D122 — Un botón de módulo pulsado cambia el módulo activo.
+
+    LA CLAVE VIAJA POR user_data Y NO POR CIERRE sobre la variable del bucle
+    que crea los cinco botones: un cierre capturaría la VARIABLE y no su valor,
+    así que los cinco acabarían pidiendo el último módulo de la lista. Es un
+    fallo mudo —los botones responden, y todos hacen lo mismo— y por eso se
+    evita por construcción en vez de comprobarse.
+
+    LLAMA DIRECTAMENTE Y NO DIFIERE NADA AL BUCLE DE DIBUJO, que es lo que
+    habría hecho falta antes: desde D118 los callbacks corren en el hilo del
+    bucle, así que esto YA está dentro del fotograma. Sin esta frase, dentro de
+    unos meses la llamada directa parece un descuido en vez de una consecuencia.
+    """
+    orq.cambiar_modulo(user_data)
+
+
 def construir_modulos():
     """La fila de módulos de §3.2: cinco controles, uno por módulo, con el del
     módulo activo resaltado. Va entre la barra global y los cuatro paneles.
@@ -870,32 +946,41 @@ def construir_modulos():
     motor cuesta lo mismo y no deja de ser cierto cuando alguien cambie la
     constante por defecto.
     """
-    # D99 — EL MÓDULO ACTIVO SE DISTINGUE POR AUSENCIA DE ATENUACIÓN. Los cinco
-    # botones están deshabilitados, así que los cinco reciben el tema de estado
-    # deshabilitado de D98; el activo lleva encima un tema propio que le
-    # devuelve el aspecto NORMAL. Los otros cuatro no llevan nada: se quedan
-    # atenuados como cualquier otro control apagado del programa.
+    # D99, REESCRITA POR D123 — EL MÓDULO ACTIVO SE DISTINGUE POR UN COLOR
+    # PROPIO. Lo que decía antes describía un mundo que ya no existe: los cinco
+    # botones deshabilitados, atenuados por el tema de estado deshabilitado de
+    # D98, y el activo distinguido por llevar encima un tema que le devolvía el
+    # aspecto NORMAL — se reconocía por ausencia de atenuación. Con D122 los
+    # cinco están habilitados, así que ni el tema de D98 ni aquel tema de
+    # rescate se aplican ya nunca, y no queda atenuación de la que el activo
+    # pueda distinguirse por ausencia. Ahora lleva color propio y los otros
+    # cuatro, el aspecto normal de cualquier botón del programa.
     #
-    # ⚠️ POR QUÉ EL INTENTO ANTERIOR NO SE VEÍA, que es lo que enseña este
-    # bloque: el tema del botón inactivo se declaraba con
-    # `theme_component(dpg.mvButton)`, que por omisión lleva `enabled_state=True`
-    # y por tanto NO SE APLICA a un botón deshabilitado. Los cinco salían
-    # idénticos y el color declarado no llegaba a la pantalla — sin error, sin
-    # aviso, sin nada que mirar salvo la propia pantalla.
+    # ⚠️ EL enabled_state ES LA PARTE QUE MUERDE, y ya se pagó una vez: un tema
+    # declarado con `theme_component(dpg.mvButton)` lleva por omisión
+    # `enabled_state=True` y NO SE APLICA a un botón deshabilitado, y al revés
+    # con `enabled_state=False`. El error no da excepción ni aviso: el color
+    # declarado simplemente no llega a la pantalla. Este tema se declara con el
+    # estado por omisión porque sus botones están habilitados; si algún día
+    # vuelven a deshabilitarse, esta línea hay que cambiarla con ellos.
     #
-    # ⚠️ ESTO MEZCLA DOS SIGNIFICADOS, y se acepta a sabiendas. Atenuado
-    # significa "esta pieza no está disponible ahora", y aquí significa además
-    # "este módulo no es el que está corriendo". Un alumno leerá el botón normal
-    # como "éste es el módulo activo", que es lo que se busca, y podría leerlo
-    # también como "éste sí se puede pulsar", que hoy es falso.
-    # **Alternativa rechazada**: un tercer tratamiento visual solo para separar
-    # las dos cosas. Añadiría vocabulario para distinguir algo que DEJA DE
-    # EXISTIR en cuanto los módulos se conecten — ese día los cinco estarán
-    # habilitados y la única lectura posible del resaltado será la buena.
+    # Anotado y SIN COMPROBAR: la incidencia del botón del módulo activo que no
+    # se distingue de los otros cuatro (I29) sigue abierta con la causa sin
+    # establecer. Este cambio mueve el estado para el que se declara el tema,
+    # así que si el resaltado pasa a verse habrá que comprobar si I29 se cierra
+    # con esto. No se da por resuelta aquí: eso lo dice la pantalla.
+    #
+    # La mezcla de significados que D99 aceptaba a sabiendas —atenuado como "no
+    # disponible" y como "no es el módulo activo"— DEJA DE EXISTIR, que es lo
+    # que aquel comentario ya anticipaba: hoy los cinco se pueden pulsar y la
+    # única lectura posible del resaltado es la buena.
+    global _tema_modulo_activo
     with dpg.theme() as tema_modulo_activo:
-        with dpg.theme_component(dpg.mvButton, enabled_state=False):
-            # Los tres estados con el MISMO color: el botón no es pulsable
-            # todavía, así que no debe iluminarse al pasar por encima.
+        with dpg.theme_component(dpg.mvButton):
+            # Los tres estados con el MISMO color: pulsar el módulo que ya está
+            # activo no hace nada —cambiar_modulo vuelve en la primera línea—,
+            # así que iluminarlo al pasar por encima prometería una respuesta
+            # que no llega.
             for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered,
                         dpg.mvThemeCol_ButtonActive):
                 dpg.add_theme_color(col, config.COLOR_MODULO_ACTIVO,
@@ -905,17 +990,27 @@ def construir_modulos():
             # solo uso.
             dpg.add_theme_color(dpg.mvThemeCol_Text, config.COLOR_FONDO,
                                 category=dpg.mvThemeCat_Core)
+    _tema_modulo_activo = tema_modulo_activo
 
-    activo = orq.motor.modulo_activo
+    # D122 — LOS CINCO NACEN HABILITADOS Y EN LOS CUATRO ESTADOS. Lo manda §3.2
+    # de la especificación: cambiar de módulo con el entrenamiento activo lo
+    # detiene, conserva conjunto de datos y semilla, regenera el enjambre y deja
+    # la aplicación en IDLE. La tabla de §9.3 NO tiene fila para estos botones
+    # —su fila "Config. módulo" es la de las casillas de Panel 3, que siguen
+    # inertes—, así que no hay nada ahí que los apague en ningún estado.
+    #
+    # NO SE ENLAZA AQUÍ EL TEMA DEL ACTIVO, aunque se sepa cuál es: lo hace
+    # _sincronizar_modulo_activo en el primer fotograma, para que el resaltado
+    # tenga UN SOLO escritor. Enlazarlo también aquí dejaría la caché de aquella
+    # función creyendo que no ha pintado nada, y a partir de ahí las dos vías
+    # podrían discrepar sin que nada avise.
     with dpg.group(horizontal=True, tag="grp_modulos"):
         dpg.add_spacer(width=16)
         for clave, etiqueta in zip(config.MODULOS_DISPONIBLES,
                                    config.ETIQUETAS_MODULO):
             tag = f"btn_modulo_{clave}"
             dpg.add_button(tag=tag, label=etiqueta, width=110, height=22,
-                           enabled=False)
-            if clave == activo:
-                dpg.bind_item_theme(tag, tema_modulo_activo)
+                           callback=_cb_boton_modulo, user_data=clave)
             dpg.add_spacer(width=4)
 
 
@@ -1058,14 +1153,42 @@ def _cb_clic_enjambre(sender, app_data, user_data):
 
 
 def _destruir_rejilla():
-    """Borra la lista de dibujo y las texturas de la rejilla anterior."""
+    """Borra los HIJOS de la lista de dibujo y el registro de texturas de la
+    rejilla anterior.
+
+    D124 — LA LISTA DE DIBUJO Y EL REGISTRO DE MANEJADORES NO SE TOCAN. Se crean
+    una vez y sobreviven a todos los cambios de firma, porque ninguno de los dos
+    depende de ella: el tamaño de la lista lo fija el bloque de geometría en
+    cada redibujado, y el manejador es UNO para toda la lista, no uno por celda.
+    Destruirlos y rehacerlos en la misma pasada costaba dos cosas, y las dos
+    dejaban de ser teóricas en cuanto los botones de módulo se conectaron:
+
+    1. LA REJILLA SE IRÍA DEBAJO DE LA GALERÍA (D109). La lista se creaba con
+       `before=config.TAG_CONTENEDOR_DESLIZADOR`, y la zona de la galería se
+       monta con ESE MISMO `before`. Recreada con la galería ya montada, la
+       rejilla nueva aterrizaba detrás de ella. Mientras la firma solo cambiaba
+       una vez por sesión no había galería todavía y no se notaba.
+    2. EL ALIAS QUE NO SE LIBERA (I26). Las texturas `tex_celda_{id}` y el
+       propio registro se recrean con el MISMO tag en la MISMA pasada, que es
+       exactamente lo que revienta con "Alias already exists".
+
+    De ahí que la liberación de alias vaya DESPUÉS del borrado y nunca antes:
+    `delete_item` no suelta el alias en el acto, así que pedirlo antes no
+    liberaría nada y el tag seguiría ocupado al recrearlo.
+    """
     global _rejilla_actual
     if dpg.does_item_exist(TAG_DRAWLIST_ENJAMBRE):
-        dpg.delete_item(TAG_DRAWLIST_ENJAMBRE)
+        # children_only: la lista sobrevive, sus primitivas no.
+        dpg.delete_item(TAG_DRAWLIST_ENJAMBRE, children_only=True)
+
+    # Los tags a liberar se anotan ANTES de borrar nada, porque después
+    # _texturas_celda queda vacío y ya no habría de dónde sacarlos. El registro
+    # entra en la lista por derecho propio: también se recrea con su mismo tag.
+    tags_alias = list(_texturas_celda.values()) + [TAG_REGISTRO_CELDAS]
     if dpg.does_item_exist(TAG_REGISTRO_CELDAS):
         dpg.delete_item(TAG_REGISTRO_CELDAS)
-    if dpg.does_item_exist(TAG_HANDLERS_ENJAMBRE):
-        dpg.delete_item(TAG_HANDLERS_ENJAMBRE)
+    _liberar_alias(tags_alias)
+
     _texturas_celda.clear()
     _claves_pintadas.clear()
     _rejilla_actual = None
@@ -1313,8 +1436,11 @@ def _sincronizar_rejilla():
     Idempotente: si nada ha cambiado, no toca dpg. Los tres motivos por los que
     sí hace algo están separados a propósito, porque cuestan cosas distintas:
 
-    - cambia la FIRMA del enjambre → reconstrucción completa, texturas
-      incluidas. Es lo caro, y solo pasa al cambiar de módulo o de dataset.
+    - cambia la FIRMA del enjambre → se rehacen las texturas y las primitivas
+      de la lista de dibujo. Es lo caro, y pasa al cambiar de módulo o de
+      dataset. NO es una reconstrucción completa desde D124: la lista de dibujo
+      y su registro de manejadores se crean una vez y sobreviven — ver
+      _destruir_rejilla, que explica qué costaba rehacerlas.
     - la GEOMETRÍA está sucia → se recalculan rectángulos y se redibuja, pero
       las texturas NO se tocan: son de resolución nativa y el escalado lo hace
       el widget, así que redimensionar la ventana no obliga a recrear ninguna.
@@ -1368,18 +1494,25 @@ def _sincronizar_rejilla():
                                         tag=tag)
                 _texturas_celda[modelo_dict["id"]] = tag
 
-        dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
-                         parent=config.TAG_PANEL1,
-                         before=config.TAG_CONTENEDOR_DESLIZADOR)
+        # D124 — LA LISTA DE DIBUJO Y SU MANEJADOR, UNA SOLA VEZ EN TODA LA
+        # SESIÓN. El `before` de aquí es lo que las ordena dentro de Panel 1, y
+        # es el mismo que usa la galería: recrear la lista con la galería ya
+        # montada dejaría la rejilla DEBAJO (D109). Creándola una vez, el orden
+        # se fija cuando todavía no hay galería y ya no vuelve a decidirse.
+        # Ver _destruir_rejilla, que es quien conserva las dos.
+        if not dpg.does_item_exist(TAG_DRAWLIST_ENJAMBRE):
+            dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_ENJAMBRE,
+                             parent=config.TAG_PANEL1,
+                             before=config.TAG_CONTENEDOR_DESLIZADOR)
 
-        # El clic va sobre la LISTA DE DIBUJO entera, no sobre cada celda: las
-        # celdas son primitivas de dibujo, no widgets, y no tienen manejadores
-        # propios. Es lo que D71 pedía de todas formas — una sola lista, y la
-        # geometría resuelta por celda_en_punto.
-        with dpg.item_handler_registry(tag=TAG_HANDLERS_ENJAMBRE):
-            dpg.add_item_clicked_handler(callback=_cb_clic_enjambre)
-        dpg.bind_item_handler_registry(TAG_DRAWLIST_ENJAMBRE,
-                                       TAG_HANDLERS_ENJAMBRE)
+            # El clic va sobre la LISTA DE DIBUJO entera, no sobre cada celda:
+            # las celdas son primitivas de dibujo, no widgets, y no tienen
+            # manejadores propios. Es lo que D71 pedía de todas formas — una
+            # sola lista, y la geometría resuelta por celda_en_punto.
+            with dpg.item_handler_registry(tag=TAG_HANDLERS_ENJAMBRE):
+                dpg.add_item_clicked_handler(callback=_cb_clic_enjambre)
+            dpg.bind_item_handler_registry(TAG_DRAWLIST_ENJAMBRE,
+                                           TAG_HANDLERS_ENJAMBRE)
 
         _firma_montada = firma
         _geometria_sucia = True
@@ -1753,12 +1886,17 @@ def _liberar_alias(tags):
     un SystemError desde el binario de Dear PyGui, en medio del bucle de
     dibujo.
 
-    Está MEDIDO, no supuesto, y se descubrió aquí. La rejilla del enjambre hace
-    exactamente lo mismo en _destruir_rejilla y nunca lo pisó, porque su firma
-    solo cambia al cambiar de módulo o de dataset —una vez por sesión, cuando
-    las texturas todavía no existían—. La galería, en cambio, rehace sus
-    texturas cada vez que se redimensiona la ventana o se selecciona un modelo
-    con otro número de filtros, así que da con ello a la segunda.
+    Está MEDIDO, no supuesto, y se descubrió aquí, en la galería, que rehace
+    sus texturas cada vez que se redimensiona la ventana o se selecciona un
+    modelo con otro número de filtros y por tanto da con ello a la segunda.
+
+    ⚠️ LA REJILLA DEL ENJAMBRE YA NO ESTÁ A SALVO, y este docstring decía que lo
+    estaba. Decía que hacía lo mismo en _destruir_rejilla "y nunca lo pisó,
+    porque su firma solo cambia una vez por sesión". Eso valía mientras los
+    cinco botones de módulo eran inertes; desde D122 se puede cambiar de módulo
+    cuantas veces se quiera, así que la rejilla rehace sus texturas con el mismo
+    tag tantas veces como clics haya. Por eso _destruir_rejilla llama aquí desde
+    D124.
     """
     for tag in tags:
         if dpg.does_alias_exist(tag):
