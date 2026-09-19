@@ -99,6 +99,15 @@ Para SVHN: μ=(0.4377, 0.4438, 0.4728), σ=(0.1980, 0.2010, 0.1970) por canal RG
 
 Activo solo cuando el toggle correspondiente está encendido en el módulo Variantes. Implementado como `torchvision.transforms` en el DataLoader de entrenamiento. El conjunto de test nunca se augmenta.
 
+> ⚠️ **Añadido — D121.** El cargador aumentado lo construye
+> `datos.crear_loader_aumentado`, en **dos momentos posibles**: al cargar el
+> conjunto de datos, si el módulo de arranque es Variantes, y al entrar en
+> Variantes con la aplicación ya en marcha, desde `app.cambiar_modulo`. Se
+> construye una vez por sesión y se conserva. Si un modelo con `usar_aug` llega
+> a entrenar sin él, `enjambre.avanzar_enjambre` lanza `RuntimeError`: antes caía
+> en silencio al cargador sin aumento, con la etiqueta del modelo diciendo lo
+> contrario (I32, cerrada).
+
 Transformaciones aplicadas en tiempo real durante el entrenamiento:
 - Rotación aleatoria: ±15°
 - Traslación aleatoria: hasta 10% en cada eje (height_shift, width_shift)
@@ -183,14 +192,21 @@ Al cambiar de pestaña con entrenamiento activo: detener entrenamiento, mantener
 > error del binario. Un `tab_bar` no puede a la vez **verse deshabilitado** y
 > **no hacer nada al pulsarlo**; un botón deshabilitado cumple las dos.
 >
-> **El aspecto en pantalla es el de una fila de pestañas** y la conducta descrita
-> arriba es la que tendrán cuando se conecten. Lo que cambia es el widget, y con
-> él el precio: conectarlas **no será añadir un `callback`**, habrá que decidir
-> si se quedan como botones o se migran, y esa migración toca el reparto
-> vertical de la ventana.
+> **El aspecto en pantalla es el de una fila de pestañas.**
 >
-> ⚠️ **Hoy el resaltado del módulo activo NO SE VE en pantalla** (**I29**),
-> aunque el tema esté enlazado solo a ese botón. Causa sin establecer.
+> ⚠️ **Actualizado — D122 a D124: LOS CINCO BOTONES FUNCIONAN**, y se quedaron
+> como botones. Están habilitados en los cuatro estados y llaman a
+> `app.cambiar_modulo`, que hace exactamente lo descrito arriba: detiene el
+> entrenamiento si lo hay, conserva conjunto de datos y semilla, regenera el
+> enjambre y pasa a IDLE. Si el cambio tira épocas ya entrenadas —en RUNNING,
+> PAUSED o CONVERGED—, notifica `MSG_MODULO_CAMBIADO`. El resaltado del módulo
+> activo y el juego de casillas de Panel 3 los mueve la interfaz cada fotograma
+> desde el módulo activo del motor.
+>
+> ⚠️ **El resaltado del módulo activo SE VE** desde `6589574`. La incidencia
+> que decía lo contrario (**I29**) está cerrada **por síntoma y no por causa**:
+> cambiaron a la vez que los botones estén habilitados y el estado para el que
+> se declara el tema, y no se probó uno sin el otro.
 
 ### 3.3 Cuatro paneles principales
 
@@ -1706,6 +1722,34 @@ siguiente petición; `sincronizar_peticion_visual()` va la **última** para que 
 clave sea la más fresca del frame. Cambiar este orden no rompe nada
 visiblemente: solo desfasa un frame lo que se aplica o lo que se publica.
 
+> ⚠️ **Corregido — D118 y D119.** El bucle real tiene **una llamada antes** y
+> **una después**, y el bloque de arriba omitía además `ui.sincronizar_celdas()`:
+>
+> ```python
+> dpg.configure_app(manual_callback_management=True)   # tras create_context()
+> ...
+> while dpg.is_dearpygui_running():
+>     dpg.run_callbacks(dpg.get_callback_queue())       # D118, la primera
+>     estados.actualizar_notificacion()
+>     app.procesar_eventos()
+>     app.procesar_paquetes()
+>     app.sincronizar_peticion_visual()
+>     ui.sincronizar_controles()
+>     ui.sincronizar_notificacion()
+>     ui.sincronizar_celdas()
+>     dpg.render_dearpygui_frame()
+> app.cerrar()                                          # D119
+> dpg.destroy_context()
+> ```
+>
+> **D118**: sin la gestión manual, Dear PyGui ejecuta los callbacks en un hilo
+> propio —medido: `Dummy-1` frente a `MainThread`—, en carrera con el bucle sobre
+> el motor. Con ella, los callbacks se encolan y los ejecuta el bucle, en su
+> hilo, **al principio** del fotograma para que ese mismo fotograma pinte su
+> efecto. **Precio**: un callback lento congela el dibujo mientras corre; el
+> caso real es Detener, que espera hasta `TIMEOUT_JOIN_HILO_S`. **D119**: el
+> cierre se llama después del bucle, ver §13.6.
+
 > **Omisión deliberada en `app.detener()`.** Es el único punto del programa
 > donde este orden no se cumple, y está documentado en el propio código para que
 > no parezca un descuido. `detener()` llama a `procesar_eventos()` **por la
@@ -1736,8 +1780,18 @@ visiblemente: solo desfasa un frame lo que se aplica o lo que se publica.
 
 ### 13.6 Cierre ordenado de los dos hilos
 
-`app.cerrar()`, llamada desde el exit callback de `main.py`, para los **dos**
-hilos. Las dos señales se emiten **primero** y los dos joins van **después**:
+`app.cerrar()`, llamada desde `main.py` **después del bucle de dibujo** y antes
+de `dpg.destroy_context()`, para los **dos** hilos. Las dos señales se emiten
+**primero** y los dos joins van **después**:
+
+> ⚠️ **Corregido — D119.** Antes de `9fac003` se registraba con
+> `dpg.set_exit_callback()`. Con la gestión manual de callbacks (D118) el de
+> salida se encola como cualquier otro, y la cola solo se vacía dentro del
+> bucle, que al cerrar la ventana ya se ha roto: con D118 puesto y el registro
+> antiguo, `app.cerrar()` no corría —medido antes de commitear, las líneas
+> `[cierre]` no salían—, y no se notaba porque los dos hilos son daemon. D118 y
+> D119 entraron juntos en `9fac003`, así que **ningún commit tuvo ese fallo**.
+> Llamarla después del bucle no depende de que Dear PyGui ejecute nada.
 
 1. `motor.evento_parada.set()` — no espera a nadie, así que el hilo de
    entrenamiento ya está saliendo del batch mientras ocurre el paso 2.

@@ -132,6 +132,12 @@ Dear PyGui difiere de p5.js en cuatro puntos que hay que internalizar antes de c
 > conjunto de datos **sigue mostrando un solo elemento** (**I28**) y el botón
 > del módulo activo **sigue sin distinguirse** de los otros cuatro (**I29**).
 > Los dos se dieron por resueltos en el informe de `0755fd6` y **no lo están**.
+>
+> ⚠️ **Actualizado: LA FILA DE MÓDULOS ESTÁ CONECTADA** (`6589574`, D122–D124),
+> y se quedó como cinco botones. El resto del armazón —la barra global y las
+> casillas de Panel 3— sigue inerte. **I29 está cerrada por síntoma y no por
+> causa**: el resaltado se ve, pero cambiaron a la vez dos cosas y no se probó
+> una sin la otra. **I28 sigue viva.**
 
 ### 1.2 Máquina de estados
 
@@ -651,14 +657,19 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > declarado desde §4.4 como **subtarea propia y no como deuda**, porque el
 > paquete visual no transporta la reconstrucción. Quedan para cuando se conecten
 > los módulos.
+>
+> ⚠️ **Actualizado en `6589574`: el camino existe y LAS DOS SIGUEN SIN MARCAR.**
+> Con los módulos conectados ya se llega a Variantes, pero el sub-panel
+> "Latente" **no está construido**: sigue siendo subtarea propia. Se levantó el
+> bloqueo, no el trabajo.
 
 **Criterios de aceptación**:
 
 - [x] Enjambre de 3 modelos (módulo Kernel) con Grad-CAMs visibles sobre imagen del carrete en época 0
 - [x] Los Grad-CAMs se actualizan cada época sin bloquear la UI (el render loop no se congela)
 - [x] Click en celda del enjambre: nivel inferior muestra feature maps del modelo seleccionado
-- [ ] Sub-panel "Latente" aparece para modelos con AE activo y desaparece para los demás — **sin camino hoy**, ver la nota de arriba
-- [ ] Dimensiones del espacio latente mostradas correctamente: "16×7×7 = 784 dims" para Fashion-MNIST — **sin camino hoy**, ver la nota de arriba
+- [ ] Sub-panel "Latente" aparece para modelos con AE activo y desaparece para los demás — **camino abierto desde `6589574`; el sub-panel no existe todavía**, ver la nota de arriba
+- [ ] Dimensiones del espacio latente mostradas correctamente: "16×7×7 = 784 dims" para Fashion-MNIST — **camino abierto desde `6589574`; sin construir**, ver la nota de arriba
 - [x] Slider temporal: en PAUSED, mover al epoch 2 muestra Grad-CAM distinto al de época actual
 - [x] Cerrar la ventana termina el hilo asíncrono limpiamente (sin bloqueo ni error)
 - [x] Click en carrete: todo el enjambre actualiza Grad-CAMs para la nueva imagen sin reiniciar entrenamiento
@@ -670,6 +681,18 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 ## Etapa 5 — Paneles 2, 3 y 4
 
 **Objetivo**: los tres paneles restantes y todos los controles de módulo. Al terminar esta etapa, la aplicación es completamente funcional con Fashion-MNIST y el módulo Kernel.
+
+> ✅ **PRIMERA SUBTAREA HECHA: los cinco botones de módulo, conectados.** Tres
+> commits de código: `9fac003` (D118, D119: los callbacks corren en el hilo del
+> bucle de dibujo y el cierre se llama después del bucle), `9148f16` (D120,
+> D121: `app.cambiar_modulo` y el cargador aumentado a función propia, que
+> cierra I32) y `6589574` (D122–D124: los botones, el resaltado y la lista de
+> dibujo del enjambre que ya no se destruye, que cierra I26 en la rejilla).
+> Detalle en `PROGRESO.md`. **Lo siguiente es §5.1, Panel 2.**
+>
+> **Queda sin ejercitar** de esa subtarea: el aviso "Módulo cambiado", que no se
+> miró en pantalla, y la guarda de `cambiar_modulo` para cuando `detener()` no
+> consigue parar el hilo.
 
 ### 5.1 Panel 2 — curvas de pérdida y accuracy
 
@@ -705,6 +728,10 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - **Profundidad**: checkboxes A0–A5 con notación compacta; mínimo 2 activos
 - **Pooling**: checkboxes informativos no editables (siempre 3 modelos)
 - **Variantes**: tres toggles grandes AE / BN / Aug; display "N modelos activos (de 8 posibles)"; nota en CPU si cap < 8
+
+> ⚠️ **Estado**: los cinco juegos están construidos (D101, D102) y **el visible
+> sigue al módulo activo** desde `6589574` (D123). Las casillas **siguen
+> inertes**: ni se pueden marcar ni se aplica el mínimo de dos modelos activos.
 
 ### 5.5 Panel 4 — tarjetas de métricas base
 

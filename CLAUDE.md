@@ -192,13 +192,18 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**LA ETAPA 4 ESTÁ CERRADA, Milestone 4 incluido.** Siete criterios aceptados:
-seis por observación de pantalla de Miguel y el de D20 por consola, con su arnés
-en `5defb1a` —2491 cálculos visuales completados y diferencia máxima cero, frente
-a 1.026e-01 con el control negativo sobre la instancia viva—. **Dos casillas se
-quedan sin marcar y no es un fallo**: el sub-panel del autoencoder y las
-dimensiones del espacio latente necesitan el módulo Variantes, al que no se
-llega con los botones inertes. **Lo siguiente es la Etapa 5**, Paneles 2, 3 y 4.
+**ESTAMOS EN LA ETAPA 5, y lo siguiente es Panel 2** (§5.1 del plan). La primera
+subtarea de la etapa está cerrada: **los cinco botones de módulo funcionan**, en
+tres commits de código —`9fac003` (D118, D119), `9148f16` (D120, D121) y
+`6589574` (D122–D124)—. Desde D118 **los callbacks corren en el hilo del bucle
+de dibujo**, así que pueden llamar al motor directamente; desde D119
+`app.cerrar()` se llama después del bucle y no desde el callback de salida.
+Queda sin mirar el aviso "Módulo cambiado".
+
+La Etapa 4 y su Milestone están cerrados. **Dos casillas del Milestone 4 siguen
+sin marcar**, el sub-panel del autoencoder y las dimensiones del espacio
+latente: con los módulos conectados ya se llega a Variantes, pero el sub-panel
+no existe.
 
 Panel 1 tiene, de arriba
 abajo: la rejilla del enjambre (§4.3), la galería del modelo seleccionado
@@ -207,32 +212,24 @@ clases (§4.6, `4906d28` y `f897221`, D108–D112). El deslizador rebobina el
 enjambre entero en PAUSED y CONVERGED y sigue a la época actual en RUNNING; el
 carrete recalcula el enjambre para otra imagen en cualquier estado.
 
-**El armazón de controles está completo, e inerte**: la barra global y la fila
-de módulos (D94–D100), los controles por módulo de Panel 3 (D101, D102), el
-aviso del recorte por hardware (D103–D105, I31) y la casilla de curvas de test
-(`35b4ce9`, D107). Las miniaturas de modelo de Panel 3 están **aplazadas** hasta
-que la accuracy llegue a la interfaz (D106).
+**El armazón de controles está completo.** La fila de módulos **funciona**
+(D122–D124); el resto sigue **inerte**: la barra global (D94–D100), las casillas
+por módulo de Panel 3 (D101, D102) —aunque el juego visible ya sigue al módulo
+activo—, el aviso del recorte por hardware (D103–D105, I31) y la casilla de
+curvas de test (`35b4ce9`, D107). Las miniaturas de modelo de Panel 3 están
+**aplazadas** hasta que la accuracy llegue a la interfaz (D106).
 
-⚠️ **CUATRO COSAS SE PAGAN EL DÍA QUE SE CONECTEN LOS MÓDULOS** —o el selector
-de conjunto de datos—, y ninguna avisa antes:
+⚠️ **UNA COSA SE PAGA EL DÍA QUE SE CONECTE EL SELECTOR DE CONJUNTO DE DATOS**,
+y no avisa antes: el carrete de veintiséis clases de EMNIST-Letters, que **no se
+ha visto nunca** (D110). Las otras tres que este aviso enumeraba se pagaron al
+conectar los módulos y están resueltas: el alias que no se libera en la rejilla
+(I26) y la rejilla debajo de la galería (D109), las dos por D124, y el cargador
+aumentado (I32), por D121.
 
-- la incidencia del alias que no se libera (I26), resuelta en la galería y
-  **viva en la rejilla del enjambre**;
-- la incidencia del cargador de datos aumentado (I32), que solo existe si el
-  arranque fue en Variantes: entrar a Variantes después entrenaría los modelos
-  "con aumento" sin aumento, sin aviso y con sus etiquetas diciendo lo contrario;
-- el carrete de veintiséis clases de EMNIST-Letters, que **no se ha visto
-  nunca** (D110);
-- la lista de dibujo del enjambre, que el argumento `before` dejaría **debajo**
-  de la galería si se recreara con ella montada (D109).
-
-Y conectar los módulos **no será añadir un `callback`**: son botones y no una
-barra de pestañas, porque Dear PyGui no deja deshabilitar una pestaña (I30).
-
-⚠️ **DOS INCIDENCIAS VIVAS de la primera tanda del armazón, con la causa sin
+⚠️ **UNA INCIDENCIA VIVA de la primera tanda del armazón, con la causa sin
 establecer**: el desplegable de conjunto de datos **sigue mostrando un solo
-elemento** (I28) y el botón del módulo activo **sigue sin distinguirse** de los
-otros cuatro (I29). En los dos el cableado está comprobado.
+elemento** (I28), con el cableado comprobado. La del botón del módulo activo que
+no se distinguía (I29) está **cerrada por síntoma y no por causa**.
 
 **Arneses desfasados por §4.5**: `verificar_42c2.py` tiene cuatro casos caídos
 por la época inspeccionada y uno que ya caía, y sale con código cero aunque
