@@ -4474,6 +4474,43 @@ J/Acc funciona y los dos botones quedan a la misma altura. Claude Code:
 de que la etiqueta más ancha de cada modo cabe en el margen izquierdo: 7
 caracteres, 52 px de 54.
 
+### Etapa 5, §5.2 — hover cruzado entre Panel 1 y Panel 2, y clic sobre curva (D146–D148) ✅ CERRADA
+
+Un commit de código: `438af61`.
+
+#### D146 — el hover, una vez por fotograma
+
+Se consulta una vez por fotograma, antes de sincronizar los dos paneles
+(`ui.sincronizar_hover`, llamada desde `main.py`). La celda sale de
+`visual.celda_en_punto` sobre la rejilla dibujada (D71); la curva, de D147. El
+motor solo se escribe cuando el valor cambia, con `app.fijar_modelo_hover`. En
+Panel 1, el modelo bajo el cursor lleva el borde a 5 px, como el seleccionado;
+la rejilla compara el hover contra `_hover_pintado`, como ya hacía con la
+selección. Cada panel solo se consulta si lo dibujado es del enjambre vigente:
+en el fotograma del cambio de módulo, un índice viejo haría saltar la guarda.
+**Grosor provisional.**
+
+#### D147 — la geometría de las curvas, guardada al dibujarlas
+
+`_dibujar_panel2` guarda las polilíneas en píxeles que dibuja, con el id de su
+modelo; las de test, enteras y no por guiones, para que el hueco entre dos
+guiones siga contando. `visual.curva_en_punto` devuelve el modelo de la más
+cercana, por distancia de punto a segmento, dentro de
+`TOLERANCIA_HOVER_PANEL2` = 5 px. Dibujo y búsqueda leen la misma geometría,
+como en D71.
+
+#### D148 — clic sobre una curva de Panel 2
+
+Selecciona su modelo, con la misma búsqueda, igual que el clic en una celda. Un
+clic lejos de toda curva no hace nada. El manejador se crea una vez en
+`construir_panel2` (D124).
+
+#### Lo observado
+
+Miguel, en pantalla: el hover funciona en los dos sentidos, de celda a curva y
+de curva a celda. **El clic sobre curva (D148) no se ha observado.** Claude
+Code: `py_compile` de los cinco archivos y grep de cada pieza en disco.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)

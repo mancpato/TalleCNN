@@ -703,8 +703,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > (D140–D142).
 >
 > ✅ **§5.1 (d) HECHA**: conmutadores pérdida/accuracy y lin/log, en `67a51c2`
-> (D143–D145). **§5.1 CERRADA.** Lo siguiente en el plan es §5.2, hover
-> cruzado, salvo que Miguel elija otra.
+> (D143–D145). **§5.1 CERRADA.**
+>
+> ✅ **§5.2 HECHA**: hover cruzado entre Panel 1 y Panel 2, y clic sobre curva,
+> en `438af61` (D146–D148). **§5.2 CERRADA.** Lo siguiente en el plan es §5.3,
+> salvo que Miguel elija otra.
 >
 > **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
 > hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
@@ -748,11 +751,17 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > log(K) a la milésima (`255923a`), pero dibujar un valor teórico como si fuera
 > dato choca con D96. Se decide en su momento.
 
-### 5.2 Hover cruzado entre paneles
+### 5.2 Hover cruzado entre paneles ✅ CERRADA
 
 - Hover sobre curva en Panel 2 → resaltar celda Grad-CAM correspondiente en Panel 1
 - Hover sobre celda Grad-CAM en Panel 1 → resaltar curva correspondiente en Panel 2
 - `modelo_hover` como variable global; ambos paneles la consultan en el render loop
+
+> ✅ **HECHA** en `438af61` (D146–D148): hover en los dos sentidos y clic sobre
+> curva que selecciona el modelo.
+>
+> **Queda sin ejercitar**: el clic sobre una curva (D148), no observado en
+> pantalla.
 
 ### 5.3 Panel 3 — controles comunes
 

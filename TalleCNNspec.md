@@ -1146,6 +1146,12 @@ No se re-escala durante el entrenamiento. Si alguna curva sale del rango (modelo
 - Hover sobre curva → resaltar en Panel 2 y celda Grad-CAM correspondiente en Panel 1.
 - Click sobre curva → seleccionar ese modelo (actualiza nivel inferior de Panel 1).
 
+> ⚠️ **Actualizado — D146, D147, D148: hover y clic implementados** en
+> `438af61`. El modelo bajo el cursor lleva en Panel 1 el borde de 5 px del
+> seleccionado (D146). La curva bajo el cursor se busca a 5 px como mucho, por
+> distancia al segmento más cercano (D147), y el clic usa la misma búsqueda
+> (D148).
+
 ### 8.4 Reinicio
 
 Al transicionar a IDLE: limpiar completamente el gráfico.
