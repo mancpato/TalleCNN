@@ -192,12 +192,13 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**ESTAMOS EN LA ETAPA 5, y lo siguiente es Panel 2, subtarea (d)** de §5.1 del
-plan. La subtarea (a) de Panel 2 está cerrada en `83ccc2b` y `5d86ffd`
-(D125–D134): marco, ejes y una curva de J_train por modelo, con el eje vertical
-siguiendo a las curvas. La (b), curvas de test y su casilla, está cerrada en
-`e8ca99d` (D137–D139), y la (c), la línea de la época inspeccionada y J*, en
-`0ab5c63` (D140–D142). **El módulo Kernel a cuatro
+**ESTAMOS EN LA ETAPA 5. §5.1, Panel 2, está cerrada en `67a51c2`**; lo
+siguiente en el plan es §5.2, hover cruzado, salvo que Miguel elija otra. Las
+cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
+`5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
+(D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
+(D140–D142); y (d) los conmutadores pérdida/accuracy y lin/log, en `67a51c2`
+(D143–D145). **El módulo Kernel a cuatro
 modelos (D136) está decidido y sin implementar** (§5.8 del plan). Los arneses de
 medición que respaldan D135 y D136 están en `255923a`.
 

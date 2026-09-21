@@ -4436,6 +4436,44 @@ las dos líneas. Claude Code: `py_compile` de los tres archivos, grep de cada
 cambio en disco, e import de `config` que confirma una sola `COLOR_J_ESTRELLA`,
 con valor (110, 110, 110, 255).
 
+### Etapa 5, §5.1 (d) — Panel 2: conmutadores pérdida/accuracy y lin/log (D143–D145) ✅ CERRADA
+
+Un commit de código: `67a51c2`. **Cierra §5.1.**
+
+#### D143 — el modo accuracy
+
+Una curva de accuracy_test por modelo, continua, con el aspecto de las de train.
+Solo test porque §8.1 lo fija. El historial guarda también accuracy_train, pero
+sale del último lote de la época, de 16 imágenes con 10000 muestras y lotes de
+64, y se mueve a saltos de 6.25 puntos: no se dibuja. En este modo la casilla de
+curvas de test no tiene efecto y J* no se dibuja; la línea de la época
+inspeccionada, sí. El eje sigue a las curvas (D131), con techo 1.0 y etiquetas
+en porcentaje.
+
+#### D144 — el modo logarítmico, solo en pérdida
+
+Todos los valores, incluida J*, pasan a log10(max(v, 1e-8)) antes de calcular el
+rango, recortar y dibujar; solo las etiquetas vuelven a la escala original. En
+modo accuracy el botón de escala se oculta, porque deshabilitar no bloquea el
+clic en Dear PyGui (I27).
+
+#### D145 — los dos botones en la banda reservada
+
+Llenan la banda reservada (D130), alineados a la derecha como en TalleRNA, con
+la etiqueta del modo actual: "Lin"/"Log" y "J"/"Acc". La banda sigue midiendo
+19 px. Al ocultarse el botón de escala, el espaciador de alineación se ensancha
+para que "Acc" no se mueva. El estado vive en `orq.motor`
+(`modo_accuracy_panel2` y `escala_log_panel2`) y la clave de repintado lo lleva
+en los campos décimo y undécimo.
+
+#### Lo observado
+
+Miguel, en pantalla: el paso a escala logarítmica cambia el eje, el conmutador
+J/Acc funciona y los dos botones quedan a la misma altura. Claude Code:
+`py_compile` de los cuatro archivos, grep de cada cambio en disco, y la cuenta
+de que la etiqueta más ancha de cada modo cabe en el margen izquierdo: 7
+caracteres, 52 px de 54.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)

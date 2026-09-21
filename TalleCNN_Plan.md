@@ -700,14 +700,18 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > ✅ **§5.1 (b) HECHA**: curvas de test y su casilla, en `e8ca99d` (D137–D139).
 >
 > ✅ **§5.1 (c) HECHA**: línea de la época inspeccionada y J*, en `0ab5c63`
-> (D140–D142). **Lo siguiente es §5.1 (d).**
+> (D140–D142).
+>
+> ✅ **§5.1 (d) HECHA**: conmutadores pérdida/accuracy y lin/log, en `67a51c2`
+> (D143–D145). **§5.1 CERRADA.** Lo siguiente en el plan es §5.2, hover
+> cruzado, salvo que Miguel elija otra.
 >
 > **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
 > hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
 > de §11, y esa leyenda solo existiría en las miniaturas de Panel 3, aplazadas
 > (D106). Observado por Miguel.
 
-### 5.1 Panel 2 — curvas de pérdida y accuracy
+### 5.1 Panel 2 — curvas de pérdida y accuracy ✅ CERRADA
 
 - Una curva de train por modelo (color de §11, grosor 1.5px), extendida cada época
 - Toggle "Mostrar test": curvas de test (opacidad 40%, grosor 1px)
@@ -729,9 +733,16 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > la casilla de Panel 3, habilitada y nacida marcada.
 >
 > ✅ **Subtarea (c) HECHA** en `0ab5c63` (D140–D142): línea vertical de la época
-> inspeccionada y J*, en gris y no en rojo (D142). Queda:
+> inspeccionada y J*, en gris y no en rojo (D142).
 >
-> - **(d)** conmutadores pérdida/accuracy y lineal/log.
+> ✅ **Subtarea (d) HECHA** en `67a51c2` (D143–D145): conmutadores
+> pérdida/accuracy y lineal/log. **§5.1 CERRADA.**
+>
+> **Queda sin ejercitar** de (d), descrito en el código y no observado en
+> pantalla:
+>
+> - que "Acc" no se mueva al ocultarse el botón de escala (D145);
+> - que J* desaparezca en modo accuracy y vuelva en modo pérdida (D143).
 >
 > **Pendiente, sin decidir: el punto de la época cero.** La red sin entrenar da
 > log(K) a la milésima (`255923a`), pero dibujar un valor teórico como si fuera
@@ -777,6 +788,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - Tarjeta "tiempo/época": lista compacta modelo → media últimas 3 épocas en segundos
 - Tarjeta "tiempo total": lista compacta modelo → tiempo acumulado
 - Tarjeta "gap acc": lista compacta modelo → `acc_train − acc_test` con signo; positivo en rojo, negativo en azul
+
+> ⚠️ **Deuda viva, a resolver antes de la tarjeta "gap acc"**: resta
+> `accuracy_train − accuracy_test`, y `accuracy_train` sale solo del último lote
+> de la época —16 imágenes con la configuración actual, a saltos de 6.25
+> puntos— (`enjambre.paso_modelo`). Ver D143.
 
 ### 5.7 Panel 4 — etiquetas, histograma y tabla
 

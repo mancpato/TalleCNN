@@ -1117,6 +1117,12 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 > (D142): el rojo es el de la divergencia en la barra de estado de Panel 1. Se
 > calcula sobre los modelos **no divergentes** y entra en el rango vertical, para
 > que nunca quede fuera del área (D141).
+>
+> ⚠️ **Corregido — D143, D144, D145: LOS CONMUTADORES.** El **modo accuracy**
+> dibuja una curva de `accuracy_test` por modelo, y el eje sigue a las curvas
+> como el de pérdida (D143). La **escala logarítmica** existe solo en modo
+> pérdida; en modo accuracy su botón se oculta (D144). Los dos botones viven en
+> la banda de Panel 2, encima del gráfico y alineados a la derecha (D145).
 
 ### 8.2 Eje Y — escala inicial
 
