@@ -1131,6 +1131,17 @@ EPOCAS_MAX_MIN  = 10
 EPOCAS_MAX_TOPE = 100
 EPOCAS_MAX_PASO = 5
 
+# D152-D154 — la estimación de tiempo restante de Panel 3 (§5.3 del plan). Se
+# promedian las últimas VENTANA_TIEMPO_RESTANTE épocas de cada modelo, como
+# pide la fórmula de §5.3. El texto dice "<=" porque la estimación es una COTA
+# SUPERIOR (D152): un modelo que converge antes de las épocas máximas se para.
+# ⚠️ LOS DOS TEXTOS SON ASCII: la fuente incrustada no dibuja "≤" ni la raya
+# larga "—" (I17, y el comentario de PALANCAS_VARIANTES), y saldrían como '?'.
+# El guion del texto sin datos es el ASCII por la misma razón.
+VENTANA_TIEMPO_RESTANTE = 3        # épocas
+TEXTO_TIEMPO_RESTANTE = "Restante: <= {}"
+TEXTO_TIEMPO_RESTANTE_SIN_DATOS = "Restante: -"
+
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).

@@ -1369,6 +1369,53 @@ def curva_en_punto(polilineas, x: float, y: float, tolerancia: float):
     return mejor_id
 
 
+# ── §9.1 Panel 3 — tiempo restante (§5.3 del plan, subtarea 2) ─────────────
+
+def estimar_tiempo_restante(series, epocas_restantes: int,
+                            ventana: int) -> float | None:
+    """D152 — Segundos que faltan para llegar a las épocas máximas, o None si
+    no hay con qué estimarlo.
+
+    `series` tiene una entrada por modelo ACTIVO: la lista de sus
+    tiempo_epoca_s. De cada serie no vacía se toma la media de sus últimos
+    `ventana` elementos, o de los que haya; se suman esas medias —los modelos
+    entrenan uno detrás de otro dentro de cada época— y se multiplica por
+    `epocas_restantes`. None si ninguna serie tiene datos; 0.0 si no quedan
+    épocas. RuntimeError con una ventana menor que 1.
+
+    ES UNA COTA SUPERIOR, y el texto de la interfaz lo dice ("<="): supone que
+    todos los modelos activos llegan a las épocas máximas, y uno que converge
+    antes se para y deja de costar tiempo.
+
+    SE HACE POR MODELO Y NO POR ENJAMBRE para que un modelo que termina deje de
+    contar EN SEGUIDA: quien llama solo pasa los activos, así que su tiempo
+    sale de la suma en la época siguiente. Una media del tiempo total del
+    enjambre en las últimas épocas seguiría incluyéndolo durante toda la
+    ventana."""
+    if ventana < 1:
+        raise RuntimeError(
+            f"estimar_tiempo_restante necesita una ventana de al menos 1 "
+            f"época: {ventana}")
+    medias = [sum(s[-ventana:]) / len(s[-ventana:]) for s in series if s]
+    if not medias:
+        return None
+    if epocas_restantes <= 0:
+        return 0.0
+    return sum(medias) * epocas_restantes
+
+
+def formatear_duracion(segundos: float) -> str:
+    """D152 — Una duración en segundos como texto corto, en enteros y sin
+    decimales: "45 s" por debajo del minuto, "4 min 20 s" por debajo de la
+    hora y "1 h 12 min" a partir de ahí."""
+    total = int(round(segundos))
+    if total < 60:
+        return f"{total} s"
+    if total < 3600:
+        return f"{total // 60} min {total % 60} s"
+    return f"{total // 3600} h {total % 3600 // 60} min"
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

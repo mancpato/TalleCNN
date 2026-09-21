@@ -110,6 +110,11 @@ _ultimo_show_reiniciar = None
 # todavía nada, o invalidado por cb_epocas_max_soltar.
 _ultimo_enabled_epocas_max = None
 _ultimo_valor_epocas_max = None
+# D154 — la clave (estado, época, épocas máximas) con la que se calculó por
+# última vez el tiempo restante, y el texto que se escribió. None = todavía
+# nada.
+_clave_tiempo_restante = None
+_texto_tiempo_restante = None
 
 # Ancho de `grp_barra_izquierda` con el que se calculó por última vez el
 # espaciador que empuja el logo a la derecha. None = todavía ninguno.
@@ -308,6 +313,40 @@ def _sincronizar_epocas_max():
         _ultimo_valor_epocas_max = valor
 
 
+def _sincronizar_tiempo_restante():
+    """D154 — Escribe en Panel 3, junto al botón principal, cuánto falta para
+    las épocas máximas. La llama sincronizar_controles una vez por fotograma,
+    con la disciplina de D95: repintado desde el estado, con caché.
+
+    LA CLAVE ES (estado, época, épocas máximas): solo cuando cambia se
+    recalcula, y solo si el texto sale distinto del pintado se escribe. El
+    tiempo de cada época cambia a la vez que la época, así que no hace falta
+    mirarlo por fotograma.
+
+    - IDLE y CONVERGED: texto vacío. No hay nada que esperar.
+    - RUNNING y PAUSED: "Restante: <= ..." con app.tiempo_restante_s()
+      formateado, o "Restante: -" si todavía no hay con qué estimarlo. El "<="
+      es porque es una cota superior (D152); los textos son ASCII por I17."""
+    global _clave_tiempo_restante, _texto_tiempo_restante
+    tag = "txt_tiempo_restante"
+    if not dpg.does_item_exist(tag):
+        return
+    clave = (estados.app.estado, estados.app.epoca, estados.app.epocas_max)
+    if clave == _clave_tiempo_restante:
+        return
+    _clave_tiempo_restante = clave
+    if not estados.app.en_estado(estados.RUNNING, estados.PAUSED):
+        texto = ""
+    else:
+        segundos = orq.tiempo_restante_s()
+        texto = (config.TEXTO_TIEMPO_RESTANTE_SIN_DATOS if segundos is None
+                 else config.TEXTO_TIEMPO_RESTANTE.format(
+                     visual.formatear_duracion(segundos)))
+    if texto != _texto_tiempo_restante:
+        dpg.set_value(tag, texto)
+        _texto_tiempo_restante = texto
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -360,6 +399,8 @@ def sincronizar_controles():
     _sincronizar_modulo_activo()
     # El deslizador de épocas máximas (D150, D151).
     _sincronizar_epocas_max()
+    # El tiempo restante junto al botón principal (D154).
+    _sincronizar_tiempo_restante()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -390,6 +431,10 @@ def construir_panel3_controles():
             dpg.add_button(tag="btn_reiniciar", label="Reiniciar",
                            callback=cb_boton_reiniciar, width=110,
                            show=estados.app.en_estado(estados.PAUSED))
+            # D154 — el tiempo restante, vacío al nacer. Lo escribe
+            # _sincronizar_tiempo_restante.
+            dpg.add_spacer(width=12)
+            dpg.add_text("", tag="txt_tiempo_restante")
         dpg.add_spacer(height=10)
         with dpg.group(horizontal=True):
             dpg.add_spacer(width=16)

@@ -18,6 +18,7 @@ import config
 import datos
 import enjambre
 import estados
+import visual
 import visualizador
 
 
@@ -994,6 +995,32 @@ def maximo_epoca_inspeccionable() -> int:
     return max(m["epoca_final"] if m["epoca_final"] is not None
                else estados.app.epoca
                for m in motor.modelos)
+
+
+def tiempo_restante_s():
+    """D153 — Segundos que faltan hasta las épocas máximas, estimados con
+    visual.estimar_tiempo_restante (D152), o None si no hay con qué estimarlo:
+    antes de la primera época, o sin ningún modelo activo con historial.
+
+    Una serie por modelo en estado "activo", con los tiempo_epoca_s de
+    historial[:epoca], donde epoca es estados.app.epoca.
+
+    SE LEE SOLO HASTA LA ÉPOCA QUE CONOCE EL HILO PRINCIPAL, y no el último
+    elemento del historial. Mientras el hilo de entrenamiento está con la época
+    siguiente, unos modelos ya la tienen anexada y otros todavía no; leer el
+    final de cada historial mezclaría épocas distintas entre modelos. Es el
+    mismo criterio que _imprimir_epoca, que indexa por número de época y no
+    por historial[-1].
+
+    Solo lee: no toca la máquina de estados, ni el token, ni ningún hilo."""
+    epoca = estados.app.epoca
+    if epoca == 0 or not motor.modelos:
+        return None
+    series = [[h["tiempo_epoca_s"] for h in m["historial"][:epoca]]
+              for m in motor.modelos if m["estado"] == "activo"]
+    return visual.estimar_tiempo_restante(
+        series, estados.app.epocas_max - epoca,
+        config.VENTANA_TIEMPO_RESTANTE)
 
 
 def fijar_epoca_inspeccionada(epoca: int):
