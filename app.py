@@ -66,6 +66,13 @@ class EstadoMotor:
         # ni al cambiar de conjunto de datos. Solo la escribe
         # fijar_mostrar_curvas_test.
         self.mostrar_curvas_test = True
+        # D145 — los dos conmutadores de Panel 2: ¿accuracy en vez de pérdida?
+        # y ¿escala logarítmica? Preferencias de visualización como la de
+        # arriba: nacen en False y NO se reinician al regenerar el enjambre ni
+        # al cambiar de conjunto de datos. Solo los escriben
+        # fijar_modo_accuracy_panel2 y fijar_escala_log_panel2.
+        self.modo_accuracy_panel2 = False
+        self.escala_log_panel2 = False
 
         # Hilo de entrenamiento (D19) y su señal de parada cooperativa.
         self.hilo = None
@@ -1041,6 +1048,32 @@ def fijar_mostrar_curvas_test(valor: bool):
             f"fijar_mostrar_curvas_test: se esperaba un bool y llegó "
             f"{valor!r} ({type(valor).__name__}).")
     motor.mostrar_curvas_test = valor
+
+
+def fijar_modo_accuracy_panel2(valor: bool):
+    """D145 — fija si Panel 2 dibuja accuracy de test (D143) en vez de pérdida.
+    La llama ui.py desde el conmutador de magnitud de Panel 2, directamente
+    desde el callback (D118). No toca la máquina de estados, ni el token de
+    vigencia visual, ni ningún hilo: Panel 2 lleva este campo en su clave de
+    repintado. Misma guarda que fijar_mostrar_curvas_test, y por la misma
+    razón."""
+    if not isinstance(valor, bool):
+        raise RuntimeError(
+            f"fijar_modo_accuracy_panel2: se esperaba un bool y llegó "
+            f"{valor!r} ({type(valor).__name__}).")
+    motor.modo_accuracy_panel2 = valor
+
+
+def fijar_escala_log_panel2(valor: bool):
+    """D145 — fija si Panel 2 dibuja la pérdida en escala logarítmica (D144).
+    La llama ui.py desde el conmutador de escala. En modo accuracy el valor se
+    conserva pero no se usa: el botón está oculto y la escala es lineal. Misma
+    guarda y misma frontera que fijar_modo_accuracy_panel2."""
+    if not isinstance(valor, bool):
+        raise RuntimeError(
+            f"fijar_escala_log_panel2: se esperaba un bool y llegó "
+            f"{valor!r} ({type(valor).__name__}).")
+    motor.escala_log_panel2 = valor
 
 
 def _vigilar_hilo_visual():

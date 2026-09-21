@@ -65,6 +65,18 @@ def cb_mostrar_test(sender, app_data):
     orq.fijar_mostrar_curvas_test(app_data)
 
 
+def cb_modo_panel2(sender, app_data):
+    """D145 — el conmutador pérdida/accuracy de Panel 2. Llama al motor
+    directamente (D118). La etiqueta del botón NO se toca aquí: la corrige
+    _sincronizar_conmutadores_panel2 desde el estado del motor."""
+    orq.fijar_modo_accuracy_panel2(not orq.motor.modo_accuracy_panel2)
+
+
+def cb_escala_panel2(sender, app_data):
+    """D145 — el conmutador lineal/log de Panel 2. Como cb_modo_panel2."""
+    orq.fijar_escala_log_panel2(not orq.motor.escala_log_panel2)
+
+
 def cb_epocas_max_soltar(sender, app_data):
     """on_deactivated_after_edit — confirma el valor solo al soltar."""
     if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
@@ -2485,11 +2497,17 @@ def _sincronizar_carrete():
 
 TAG_DRAWLIST_PANEL2 = "drawlist_panel2"
 TAG_GRUPO_CONMUTADORES_PANEL2 = "grupo_conmutadores_panel2"
+TAG_ALINEAR_CONMUTADORES_PANEL2 = "alinear_conmutadores_panel2"
+TAG_BOTON_ESCALA_PANEL2 = "boton_escala_panel2"
+TAG_BOTON_MODO_PANEL2 = "boton_modo_panel2"
 
 _area_panel2 = None             # AreaGrafica vigente, o None si no hay
 _clave_panel2_pintada = None    # _clave_panel2() con la que se pintó
 _medida_panel2_pintada = None   # (ancho, alto) con la que se pintó (I25)
 _geometria_panel2_sucia = True  # ¿hay que redimensionar y redibujar?
+# (etiquetas, visibilidad, ancho del espaciador) que aplicó por última vez
+# _sincronizar_conmutadores_panel2 (D145). None = todavía ninguno.
+_conmutadores_panel2_pintados = None
 
 
 def construir_panel2():
@@ -2497,23 +2515,93 @@ def construir_panel2():
     los conmutadores y la lista de dibujo. Se llama UNA vez, desde
     construir_ventana_raiz, después de los cuatro construir_panel_vacio.
 
-    D130 — EL GRUPO DE LOS CONMUTADORES SE CREA AHORA, VACÍO, con un
-    espaciador de config.RESERVA_CONMUTADORES_PANEL2 px que la subtarea (d)
-    quitará al meter los conmutadores. Dos razones: que la banda ocupe desde el
-    primer día el alto que ocupará siempre, para que ningún juicio visual se
-    haga al tamaño equivocado; y que el orden vertical quede fijado antes de
-    que exista nada más. Es el mecanismo de D109 y D117 con otro destino.
+    D130 — EL GRUPO DE LOS CONMUTADORES SE CREÓ VACÍO en la subtarea (a), con
+    un espaciador de config.RESERVA_CONMUTADORES_PANEL2 px de alto. Dos
+    razones: que la banda ocupe desde el primer día el alto que ocupará
+    siempre, para que ningún juicio visual se haga al tamaño equivocado; y que
+    el orden vertical quede fijado antes de que exista nada más. Es el
+    mecanismo de D109 y D117 con otro destino.
+
+    D145 — DESDE LA SUBTAREA (d) LA BANDA TIENE SUS DOS BOTONES, en un grupo
+    horizontal: un espaciador de alineación, el conmutador de escala y el de
+    magnitud. El espaciador CONSERVA el alto de la reserva y los botones no lo
+    pasan, así que la banda sigue midiendo lo mismo y la lista de dibujo no se
+    mueve. Su ancho, que empuja los botones a la derecha, lo calcula
+    _sincronizar_conmutadores_panel2.
 
     LA LISTA DE DIBUJO SE CREA UNA SOLA VEZ Y NO SE DESTRUYE NUNCA, con 1×1
     que el sincronizador corrige. Es la lección de D124: lo que se destruye y
     se recrea con el mismo tag es lo que revienta con "Alias already exists"
     (I26) y lo que acaba colocado en el sitio equivocado (D109).
     """
+    etiqueta_modo, etiqueta_escala, ver_escala = (
+        _etiquetas_conmutadores_panel2())
     with dpg.group(tag=TAG_GRUPO_CONMUTADORES_PANEL2,
-                   parent=config.TAG_PANEL2):
-        dpg.add_spacer(height=config.RESERVA_CONMUTADORES_PANEL2)
+                   parent=config.TAG_PANEL2, horizontal=True,
+                   horizontal_spacing=config.SEPARACION_CONMUTADORES_PANEL2):
+        dpg.add_spacer(tag=TAG_ALINEAR_CONMUTADORES_PANEL2, width=0,
+                       height=config.RESERVA_CONMUTADORES_PANEL2)
+        dpg.add_button(tag=TAG_BOTON_ESCALA_PANEL2, label=etiqueta_escala,
+                       width=config.ANCHO_BOTON_CONMUTADOR_PANEL2,
+                       height=config.ALTO_BOTON_CONMUTADOR_PANEL2,
+                       show=ver_escala, callback=cb_escala_panel2)
+        dpg.add_button(tag=TAG_BOTON_MODO_PANEL2, label=etiqueta_modo,
+                       width=config.ANCHO_BOTON_CONMUTADOR_PANEL2,
+                       height=config.ALTO_BOTON_CONMUTADOR_PANEL2,
+                       callback=cb_modo_panel2)
     dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_PANEL2,
                      parent=config.TAG_PANEL2)
+
+
+def _etiquetas_conmutadores_panel2():
+    """D145 — (etiqueta del botón de magnitud, etiqueta del de escala, ¿se ve
+    el de escala?), leídos del motor. Cada botón dice el modo ACTUAL. El de
+    escala se oculta en modo accuracy (D144): deshabilitarlo no bastaría,
+    porque en Dear PyGui deshabilitar no bloquea el clic (I27)."""
+    modo_acc = orq.motor.modo_accuracy_panel2
+    etiqueta_modo = (config.ETIQUETA_MODO_ACCURACY if modo_acc
+                     else config.ETIQUETA_MODO_PERDIDA)
+    etiqueta_escala = (config.ETIQUETA_ESCALA_LOG
+                       if orq.motor.escala_log_panel2
+                       else config.ETIQUETA_ESCALA_LINEAL)
+    return etiqueta_modo, etiqueta_escala, not modo_acc
+
+
+def _sincronizar_conmutadores_panel2(medida):
+    """D145 — Corrige las etiquetas y la visibilidad de los dos conmutadores
+    desde el estado del motor, y el ancho del espaciador que los alinea a la
+    derecha. Disciplina de D95: por fotograma, con caché, y sin tocar dpg si
+    nada cambió. Los callbacks solo escriben el motor.
+
+    EL BORDE DERECHO DEL ÚLTIMO BOTÓN CAE EN EL DEL ÁREA DE DIBUJO: el grupo y
+    la lista de dibujo empiezan en la misma x, así que el espaciador mide el
+    ancho de la lista menos MARGEN_DER_PANEL2, menos los botones visibles y
+    menos una separación por cada botón visible —el grupo pone una entre cada
+    par de elementos, y el espaciador es el primero—.
+
+    ⚠️ OCULTAR EL BOTÓN DE ESCALA LIBERA SU SITIO en un grupo horizontal: los
+    elementos que vienen detrás se corren a la izquierda. Por eso el ancho del
+    espaciador depende también de la visibilidad, y el botón de magnitud se
+    queda donde estaba. Sin medida todavía, se reintenta al fotograma
+    siguiente."""
+    global _conmutadores_panel2_pintados
+    if medida is None:
+        return
+    etiqueta_modo, etiqueta_escala, ver_escala = (
+        _etiquetas_conmutadores_panel2())
+    n_visibles = 2 if ver_escala else 1
+    por_boton = (config.ANCHO_BOTON_CONMUTADOR_PANEL2
+                 + config.SEPARACION_CONMUTADORES_PANEL2)
+    ancho_espaciador = max(0, medida[0] - config.MARGEN_DER_PANEL2
+                           - n_visibles * por_boton)
+    estado = (etiqueta_modo, etiqueta_escala, ver_escala, ancho_espaciador)
+    if estado == _conmutadores_panel2_pintados:
+        return
+    dpg.configure_item(TAG_ALINEAR_CONMUTADORES_PANEL2, width=ancho_espaciador)
+    dpg.configure_item(TAG_BOTON_ESCALA_PANEL2, label=etiqueta_escala,
+                       show=ver_escala)
+    dpg.configure_item(TAG_BOTON_MODO_PANEL2, label=etiqueta_modo)
+    _conmutadores_panel2_pintados = estado
 
 
 def _medir_panel2():
@@ -2570,8 +2658,8 @@ def _medir_panel2():
 
 
 def _clave_panel2():
-    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Nueve campos desde
-    D141, y ninguno sobra:
+    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Once campos desde
+    D145, y ninguno sobra:
 
     - estados.app.token_visual: sube al regenerar el enjambre y al volver a
       IDLE (D50), y con él las curvas desaparecen. Es también lo que cumple
@@ -2614,6 +2702,9 @@ def _clave_panel2():
     - D141 — estados.app.estado, que decide si se dibuja J*. El paso a
       CONVERGED lo da el hilo principal y puede no mover ninguna longitud de
       historial.
+    - D145 — motor.modo_accuracy_panel2 y motor.escala_log_panel2, los dos
+      conmutadores de la banda. Como la casilla de test: un clic no mueve
+      ninguno de los otros campos, y sin ellos no se repintaría.
 
     LA LONGITUD SE LEE UNA VEZ Y SE REUSA porque el historial lo escribe el
     hilo de entrenamiento. `len()` y el corte `[:n]` son atómicos y no pueden
@@ -2633,12 +2724,29 @@ def _clave_panel2():
             tuple(m["estado"] for m in modelos),
             orq.motor.mostrar_curvas_test,
             orq.motor.epoca_inspeccionada,
-            estados.app.estado)
+            estados.app.estado,
+            orq.motor.modo_accuracy_panel2,
+            orq.motor.escala_log_panel2)
 
 
 def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
-                    epoca_inspeccionada, estado_app):
+                    epoca_inspeccionada, estado_app, modo_accuracy,
+                    escala_log):
     """Repuebla la lista de dibujo de Panel 2, ya vaciada, dentro de `area`.
+
+    TRES MODOS, que eligen los dos conmutadores de la banda (D145):
+    - PÉRDIDA LINEAL: J_train por modelo, J_test punteada si la casilla está
+      marcada y J* en CONVERGED.
+    - PÉRDIDA LOGARÍTMICA (D144): lo mismo, pero cada valor dibujado, J*
+      incluida, pasa por visual.a_escala_log ANTES de calcular el rango,
+      recortar y pasar a píxeles, y todo lo demás es lineal en ese espacio.
+      Solo las etiquetas vuelven a la escala original. El suelo no se limita
+      a cero.
+    - ACCURACY (D143): una curva por modelo, la de accuracy_test, con el
+      aspecto de las de train; la casilla de test no tiene efecto y J* no se
+      dibuja. El techo del rango no pasa de 1.0. En este modo la escala es
+      siempre lineal, aunque escala_log valga True.
+    La línea vertical de la época inspeccionada se dibuja en los tres.
 
     EL ORDEN DE CREACIÓN ES EL ORDEN EN QUE DEAR PYGUI PINTA, de abajo arriba:
     fondo del área, rejilla, los dos ejes, etiquetas; si hay datos, la línea
@@ -2667,13 +2775,24 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
     #
     # D139 — con la casilla marcada, cada modelo lleva además su serie de
     # J_test, cortada por la MISMA longitud; sin marcar, None.
+    #
+    # D143 — en modo accuracy la serie principal es accuracy_test y no hay
+    # serie de test aparte. D144 — en log, cada valor pasa ya aquí por
+    # a_escala_log, y desde este punto todo trabaja en ese espacio.
+    log = escala_log and not modo_accuracy
+    campo = "accuracy_test" if modo_accuracy else "J_train"
+    con_test = mostrar_test and not modo_accuracy
+
+    def transformar(valor):
+        return visual.a_escala_log(valor) if log else valor
+
     series = []
     for m, n in zip(modelos, longitudes):
         historial = m["historial"][:n]
-        serie_test = ([(h["epoca"], h["J_test"]) for h in historial]
-                      if mostrar_test else None)
-        series.append((m, [(h["epoca"], h["J_train"]) for h in historial],
-                       serie_test))
+        serie_test = ([(h["epoca"], transformar(h["J_test"]))
+                       for h in historial] if con_test else None)
+        series.append((m, [(h["epoca"], transformar(h[campo]))
+                           for h in historial], serie_test))
 
     # D126 — el rango horizontal se deriva de LO QUE SE DIBUJA, la mayor época
     # de estas series, y no de app.maximo_epoca_inspeccionable(). Aquella lee
@@ -2701,17 +2820,39 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
     # longitud de la clave. Entra en el rango como una serie de un punto, no
     # divergente, para que reciba el mismo margen que el resto y nunca quede
     # fuera del área.
+    # D143 — en modo accuracy no hay J*. D144 — en log se calcula sobre los
+    # valores ya transformados; el logaritmo es creciente, así que el menor
+    # sigue siendo el mismo.
     j_est = None
-    if estado_app == estados.CONVERGED:
+    if estado_app == estados.CONVERGED and not modo_accuracy:
         j_est = visual.j_estrella(
-            [([(h["epoca"], h["J_test"]) for h in m["historial"][:n]],
+            [([(h["epoca"], transformar(h["J_test"]))
+               for h in m["historial"][:n]],
               estado == "divergente")
              for m, n, estado in zip(modelos, longitudes, estados_modelos)])
         if j_est is not None:
             marcadas.append(([(0, j_est)], False))
-    suelo, techo = visual.rango_perdida(marcadas,
-                                        visual.techo_perdida(n_clases))
+
+    # El rango y su respaldo según el modo: en accuracy, techo en 1.0 y
+    # respaldo (0, 1); en log, sin suelo mínimo y respaldo de una década bajo
+    # log10 del techo de pérdida; en lineal, como hasta ahora.
+    if modo_accuracy:
+        suelo, techo = visual.rango_perdida(marcadas, 1.0, techo_maximo=1.0)
+    elif log:
+        suelo, techo = visual.rango_perdida(
+            marcadas, visual.a_escala_log(visual.techo_perdida(n_clases)),
+            suelo_minimo=None)
+    else:
+        suelo, techo = visual.rango_perdida(marcadas,
+                                            visual.techo_perdida(n_clases))
     paso_y = (techo - suelo) / config.DIVISIONES_REJILLA_PANEL2
+
+    def etiqueta_y(valor):
+        if modo_accuracy:
+            return visual.etiqueta_eje_y_porcentaje(valor, paso_y)
+        if log:
+            return visual.etiqueta_eje_y_log(valor)
+        return visual.etiqueta_eje_y(valor, paso_y)
 
     tam = config.TAM_TEXTO_ROTULO
     ancho_char = config.ANCHO_CHAR_ROTULO
@@ -2753,7 +2894,7 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
     # peor caso: alinear con el peor caso dejaría las etiquetas cortas
     # despegadas del eje.
     for valor in marcas_y:
-        texto = visual.etiqueta_eje_y(valor, paso_y)
+        texto = etiqueta_y(valor)
         _, y = px(0, valor)
         dpg.draw_text((area.x0 - sep - len(texto) * ancho_char,
                        y - alto_linea / 2),
@@ -2859,7 +3000,12 @@ def _sincronizar_panel2():
     if not (dpg.does_item_exist(config.TAG_PANEL2)
             and dpg.does_item_exist(TAG_DRAWLIST_PANEL2)):
         return
-    # (2) Sin enjambre tampoco: en los primeros fotogramas no lo hay.
+    # (1-bis) D145 — los conmutadores se corrigen antes de mirar el enjambre:
+    # no dependen de él, y así no pasan ningún fotograma con la etiqueta
+    # equivocada.
+    medida = _medir_panel2()
+    _sincronizar_conmutadores_panel2(medida)
+    # (2) Sin enjambre no hay gráfica: en los primeros fotogramas no lo hay.
     if orq.firma_enjambre() is None:
         return
 
@@ -2867,7 +3013,6 @@ def _sincronizar_panel2():
     # bloque (2-ter) de _sincronizar_rejilla y su razón es la misma, I25: el
     # tamaño CONCEDIDO va un fotograma por detrás del pedido, así que comparar
     # contra lo pintado es lo único que funciona con cualquier desfase.
-    medida = _medir_panel2()
     if medida is not None and medida != _medida_panel2_pintada:
         _geometria_panel2_sucia = True
 
@@ -2896,7 +3041,7 @@ def _sincronizar_panel2():
         print(f"[panel2] no se puede dibujar: {e}")
         return
     _dibujar_panel2(_area_panel2, clave[2], clave[5], clave[6], clave[7],
-                    clave[8])
+                    clave[8], clave[9], clave[10])
 
 
 def al_redimensionar(ancho: int, alto: int):

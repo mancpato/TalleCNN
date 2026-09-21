@@ -525,10 +525,19 @@ GROSOR_BORDE_CARRETE = 2
 #     3, 52. Se dejan 54.
 # Las dos suponen UNA sola cifra entera, que es lo que da un eje de pérdida
 # cuyo techo no pasa de log(26)·1.05.
-# ⚠️ LA CUENTA VUELVE A CADUCAR en el modo logarítmico de la subtarea (d): allí
-# el piso de 1e-8 sí trae valores pequeños en magnitud, y la notación
-# exponencial vuelve por el motivo bueno. El síntoma sería mudo: la etiqueta se
-# dibujaría igual, solo que empezando fuera de la lista de dibujo.
+# D143 y D144 — LA CUENTA SE REHIZO PARA LOS TRES MODOS, y los 54 siguen
+# valiendo: caben 7 caracteres (49 px + 3 = 52). La etiqueta más ancha de cada
+# modo tiene 7:
+#   - pérdida lineal: "0.12345", como arriba;
+#   - pérdida logarítmica: "9.99e-3", la exponencial sin ceros de relleno en el
+#     exponente, como TalleRNA. Llegar a un exponente de dos cifras ("e-10")
+#     pediría un margen del rango de más de una década por debajo del piso de
+#     1e-8, es decir un recorrido de más de veinte décadas entre modelos NO
+#     divergentes; por encima de 0.01, tres cifras significativas dan como
+#     mucho "0.0123", 6;
+#   - accuracy: "100.00%", con DECIMALES_MAX_PORCENTAJE = 2.
+# El síntoma de pasarse sería mudo: la etiqueta se dibujaría igual, solo que
+# empezando fuera de la lista de dibujo.
 MARGEN_IZQ_PANEL2 = 54
 MARGEN_DER_PANEL2 = 12
 MARGEN_SUP_PANEL2 = 6
@@ -557,9 +566,39 @@ MARGEN_INTERIOR_PANEL2 = 2
 # ⚠️ EL VALOR ES SUPUESTO. Los 19 px están MEDIDOS para una fila de
 # add_slider_int CON etiqueta (RESERVA_DESLIZADOR, M6 de
 # experimentos/medir_44_espacio.py); una fila de casillas o botones es del
-# mismo orden pero NO se ha medido. Quien monte los conmutadores tiene que
-# volver a mirarlo.
+# mismo orden pero NO se ha medido.
+#
+# D145 — CON LOS CONMUTADORES MONTADOS LA BANDA SIGUE MIDIENDO ESTO: el
+# espaciador de alineación conserva este alto y los botones no lo pasan
+# (ALTO_BOTON_CONMUTADOR_PANEL2). Si cambiara, la gráfica se desplazaría sin
+# ningún aviso.
 RESERVA_CONMUTADORES_PANEL2 = 19
+
+# D145 — los dos conmutadores de Panel 2, alineados a la derecha como en
+# TalleRNA: el de escala a la izquierda y el de magnitud a la derecha, para que
+# ocultar el de escala en modo accuracy (D144) no mueva el otro. Cada botón
+# lleva la etiqueta del modo ACTUAL. El alto no pasa de la reserva de la banda,
+# y el ancho y la separación entran en la cuenta del espaciador que los alinea.
+# El ancho es provisional: da para tres caracteres y el relleno del botón.
+ANCHO_BOTON_CONMUTADOR_PANEL2  = 40
+ALTO_BOTON_CONMUTADOR_PANEL2   = 19
+SEPARACION_CONMUTADORES_PANEL2 = 6
+ETIQUETA_MODO_PERDIDA   = "J"      # D145 — solo ASCII (I17)
+ETIQUETA_MODO_ACCURACY  = "Acc"
+ETIQUETA_ESCALA_LINEAL  = "Lin"
+ETIQUETA_ESCALA_LOG     = "Log"
+
+# D144 — piso del modo logarítmico: se dibuja log10(max(v, piso)), así que un
+# valor cero o menor no revienta el logaritmo. Es el de §8.1 de la
+# especificación y el de TalleRNA.
+PISO_ESCALA_LOG_PANEL2 = 1e-8
+
+# D143 — decimales de las etiquetas del eje en modo accuracy, en porcentaje:
+# los que pida el paso entre marcas, entre un mínimo de 1 —"84.0%"— y un máximo
+# de 2, que acota el ancho de la etiqueta (ver MARGEN_IZQ_PANEL2). Por debajo
+# de un paso de 0.01 puntos las etiquetas pueden repetirse, y se acepta.
+DECIMALES_MIN_PORCENTAJE = 1
+DECIMALES_MAX_PORCENTAJE = 2
 
 # Rejilla, aire y marcas. Las cinco primeras y la separación salen de TalleRNA;
 # el 1.05 lo piden §8.2 de la especificación y §5.1 del plan.

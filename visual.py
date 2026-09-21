@@ -924,7 +924,8 @@ def techo_perdida(n_clases: int) -> float:
     return math.log(n_clases) * config.FACTOR_TECHO_EJE_Y_PANEL2
 
 
-def rango_perdida(series, techo_respaldo: float) -> tuple:
+def rango_perdida(series, techo_respaldo: float, suelo_minimo=0.0,
+                  techo_maximo=None) -> tuple:
     """D131 — El eje vertical SIGUE A LAS CURVAS. Devuelve (suelo, techo).
 
     Portada de _calcularRangoY de TalleRNA (panel2.js). `series` son las mismas
@@ -962,17 +963,47 @@ def rango_perdida(series, techo_respaldo: float) -> tuple:
     calculan sus medias excluyendo divergentes. El que llama decide quién es
     divergente con modelo_dict["estado"] == "divergente"; los otros tres
     estados —"activo", "convergido" y "no_convergido"— sí entran.
+
+    D143 y D144 — LOS DOS LÍMITES SON PARÁMETROS, y con sus valores por defecto
+    esto hace exactamente lo mismo que antes de ellos:
+    - `suelo_minimo`, 0.0 por defecto: el suelo no baja de ahí. En modo
+      logarítmico se pasa None, porque allí los valores son log10 de la
+      pérdida y el suelo puede ser negativo. Sin valores, el suelo de respaldo
+      es `suelo_minimo`, o una década por debajo del techo si es None.
+    - `techo_maximo`, None por defecto: sin límite. En modo accuracy se pasa
+      1.0, porque por encima del 100 % no hay nada que enseñar.
     """
     valores = [valor
                for puntos, es_divergente in series if not es_divergente
                for _, valor in puntos if math.isfinite(valor)]
     if not valores:
-        return 0.0, techo_respaldo
+        suelo = techo_respaldo - 1 if suelo_minimo is None else suelo_minimo
+        return suelo, techo_respaldo
     minimo, maximo = min(valores), max(valores)
     diferencia = maximo - minimo
     margen = (diferencia * config.MARGEN_RANGO_Y_PANEL2 if diferencia > 0
               else config.MARGEN_MINIMO_Y_PANEL2)
-    return max(0.0, minimo - margen), maximo + margen
+    suelo, techo = minimo - margen, maximo + margen
+    if suelo_minimo is not None:
+        suelo = max(suelo_minimo, suelo)
+    if techo_maximo is not None:
+        techo = min(techo_maximo, techo)
+    return suelo, techo
+
+
+def a_escala_log(valor: float) -> float:
+    """D144 — log10(max(valor, PISO_ESCALA_LOG_PANEL2)). En modo logarítmico
+    TODO lo que se dibuja pasa por aquí ANTES de calcular el rango, recortar y
+    pasar a píxeles, y a partir de ahí todo es lineal en ese espacio: así el
+    rango, el recorte y la conversión a píxeles no necesitan saber que existe
+    otra escala. Solo las etiquetas vuelven a la escala original
+    (etiqueta_eje_y_log).
+
+    Un valor no finito se devuelve tal cual, para que recortar_por_banda siga
+    partiendo la curva ante él."""
+    if not math.isfinite(valor):
+        return valor
+    return math.log10(max(valor, config.PISO_ESCALA_LOG_PANEL2))
 
 
 def j_estrella(series):
@@ -1060,6 +1091,44 @@ def etiqueta_eje_y(valor: float, paso: float) -> str:
                     max(config.DECIMALES_ETIQUETA_Y,
                         math.ceil(-math.log10(paso)) + 1))
     return f"{valor:.{decimales}f}"
+
+
+def etiqueta_eje_y_log(m: float) -> str:
+    """D144 — La etiqueta de una marca del eje en modo logarítmico: la marca
+    está en espacio log10, y la etiqueta dice 10**m en la escala original, con
+    tres cifras significativas, como TalleRNA (toPrecision(3)). Por debajo de
+    0.01 pasa a notación exponencial, "1.23e-3", sin ceros de relleno en el
+    exponente, como la de JavaScript: el relleno de Python ("e-03") sumaría un
+    carácter que MARGEN_IZQ_PANEL2 no tiene.
+
+    Aquí la exponencial sí vuelve, y por el motivo bueno que etiqueta_eje_y
+    dejaba anunciado: en log los valores SÍ son pequeños en magnitud."""
+    valor = 10 ** m
+    if valor < 0.01:
+        mantisa, exponente = f"{valor:.2e}".split("e")
+        return f"{mantisa}e{int(exponente)}"
+    return f"{valor:#.3g}".rstrip(".")
+
+
+def etiqueta_eje_y_porcentaje(valor: float, paso: float) -> str:
+    """D143 — La etiqueta de una marca del eje en modo accuracy: el valor, en
+    fracción de uno, como porcentaje sin espacio, "84.0%". Los decimales son
+    los que pida el paso entre marcas, también en porcentaje, entre
+    DECIMALES_MIN_PORCENTAJE y DECIMALES_MAX_PORCENTAJE:
+
+        decimales = ceil(-log10(paso_en_porcentaje))
+
+    Sin el +1 de etiqueta_eje_y: con esa resolución dos marcas separadas un
+    paso ya salen distintas. Lanza RuntimeError con un paso no positivo, como
+    etiqueta_eje_y."""
+    if paso <= 0:
+        raise RuntimeError(
+            f"etiqueta_eje_y_porcentaje necesita un paso positivo: {paso}")
+    paso_pct = paso * 100
+    decimales = min(config.DECIMALES_MAX_PORCENTAJE,
+                    max(config.DECIMALES_MIN_PORCENTAJE,
+                        math.ceil(-math.log10(paso_pct))))
+    return f"{valor * 100:.{decimales}f}%"
 
 
 def _recortar_segmento(p0, p1, suelo: float, techo: float):
