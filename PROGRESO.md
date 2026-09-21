@@ -4586,6 +4586,48 @@ Claude Code: el paso 0 da D151 como máximo en los cuatro sitios; py_compile de
 los cuatro archivos y grep en disco de cada cambio. Miguel, en pantalla: el
 texto funciona y queda a la derecha de los botones en RUNNING y en PAUSED.
 
+### Etapa 5, §5.3 (3): miniaturas de modelo (D155-D157) ✅ CERRADA
+
+Un commit de código: `ca00711`. **Cierra §5.3.**
+
+#### D155 — las miniaturas van en las filas del módulo, no en sección propia
+
+Con Profundidad quedan 29 px libres en la ventana mínima (D106) y una fila
+dejaría unos 10 px de holgura, la fragilidad que D102 descartó. En Kernel,
+Filtros, Profundidad y Pooling cada casilla ya es un modelo, y detrás de su
+etiqueta van un cuadrado del color del modelo y su accuracy de test. En
+Variantes las casillas son palancas, así que lleva debajo del recuento un bloque
+de ocho huecos en dos filas de cuatro, con cuadrado, etiqueta y accuracy. Cierra
+la deuda viva del plan: nada en pantalla relacionaba el color de un modelo con
+su hiperparámetro.
+
+#### D156 — la accuracy es la de la época que rotula Panel 1
+
+La de `grad_cam_epoca`, recortada a `estados.app.epoca` (D153) y a la longitud
+del historial: `app.accuracy_mostrada`. Un decimal, porque las diferencias que
+los módulos enseñan son de 1 a 3 puntos; "-" en la época 0. Se rellena a ancho
+fijo para que la notación de Profundidad no se mueva.
+
+#### D157 — cada fila se empareja con su modelo por el campo id
+
+Nunca por posición. Un modelo sin fila lanza `RuntimeError`; una fila sin modelo
+(Profundidad con el recorte de CPU) oculta cuadrado y accuracy.
+
+El cuadrado se dibuja en un lienzo de 13 px, el alto de una línea, para no
+hacer crecer las filas; lleva un espaciador de 4 px a cada lado y baja 2 px. Las
+constantes nuevas llevan sufijo `_MODELO` donde chocaban o se confundían con las
+de la galería de Panel 1.
+
+#### Lo observado
+
+Claude Code: el paso 0 da D154 como máximo en los cuatro sitios; py_compile de
+los cuatro archivos, grep en disco de cada cambio y ningún nombre duplicado en
+config.py. Miguel, en pantalla y con capturas: en Kernel las tres filas enseñan
+cuadrado y accuracy durante el entrenamiento; en Profundidad y Variantes,
+cuadrado y "-" en IDLE; en Variantes, en PAUSED con el deslizador temporal en la
+época 3 de 6, las ocho miniaturas con su accuracy. Tras separar el cuadrado de
+la etiqueta y de la cifra, "luce bien".
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)

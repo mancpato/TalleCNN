@@ -193,10 +193,10 @@ de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
 **ESTAMOS EN LA ETAPA 5. §5.1, Panel 2, está cerrada en `67a51c2`; §5.2,
-hover cruzado, en `438af61` (D146–D148); y §5.3 (1), el deslizador de épocas
-máximas, en `4135d18` (D149–D151); y §5.3 (2), el tiempo restante, en
-`72d52a1` (D152–D154)**. Lo siguiente es §5.3 (3), las miniaturas, salvo que
-Miguel elija otra. Las
+hover cruzado, en `438af61` (D146–D148); y §5.3, Panel 3, con sus tres
+subtareas: (1) el deslizador de épocas máximas en `4135d18`, (2) el tiempo
+restante en `72d52a1` y (3) las miniaturas de modelo en `ca00711`
+(D149–D157)**. Lo siguiente es §5.4, salvo que Miguel elija otra. Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
@@ -227,9 +227,10 @@ carrete recalcula el enjambre para otra imagen en cualquier estado.
 **El armazón de controles está completo.** La fila de módulos **funciona**
 (D122–D124); el resto sigue **inerte**: la barra global (D94–D100), las casillas
 por módulo de Panel 3 (D101, D102) —aunque el juego visible ya sigue al módulo
-activo—, el aviso del recorte por hardware (D103–D105, I31) y la casilla de
-curvas de test (`35b4ce9`, D107). Las miniaturas de modelo de Panel 3 están
-**aplazadas** hasta que la accuracy llegue a la interfaz (D106).
+activo— y el aviso del recorte por hardware (D103–D105, I31). La casilla de
+curvas de test (`35b4ce9`, D107) funciona y nace marcada desde D137. Las
+miniaturas de modelo de Panel 3,
+aplazadas por D106, **se hicieron** en `ca00711` (D155).
 
 ⚠️ **UNA COSA SE PAGA EL DÍA QUE SE CONECTE EL SELECTOR DE CONJUNTO DE DATOS**,
 y no avisa antes: el carrete de veintiséis clases de EMNIST-Letters, que **no se

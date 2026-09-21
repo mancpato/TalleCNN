@@ -1196,6 +1196,13 @@ Al transicionar a IDLE: limpiar completamente el gráfico.
 > para los cuatro conjuntos**. El comportamiento por estado de §9.3 ya está
 > implementado (D150).
 
+> ⚠️ **Actualizado — D155, D156: LA SECCIÓN «ENJAMBRE» DEL ESQUEMA**, en
+> `ca00711`. Las miniaturas de modelo **no van en sección propia**: van en las
+> filas de los controles del módulo, un cuadrado del color del modelo y su
+> accuracy detrás de cada casilla; en Variantes, cuyas casillas son palancas,
+> en un bloque de ocho huecos bajo el recuento (D155). La accuracy es la de la
+> época que rotula cada celda de Panel 1 (D156).
+
 **Sin selector de velocidad**: TalleCNN corre siempre a máxima velocidad disponible. La velocidad no es controlable — depende del hardware. Se muestra la duración estimada restante calculada con la velocidad media de las últimas 3 épocas.
 
 > ⚠️ **Actualizado — D152, D153, D154: LA DURACIÓN ESTIMADA RESTANTE**, en

@@ -712,12 +712,18 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > (D149–D151).
 >
 > ✅ **§5.3 (2) HECHA**: la estimación de tiempo restante, en `72d52a1`
-> (D152–D154). Queda **(3)**, las miniaturas de modelo.
+> (D152–D154).
 >
-> **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
-> hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
-> de §11, y esa leyenda solo existiría en las miniaturas de Panel 3, aplazadas
-> (D106). Observado por Miguel.
+> ✅ **§5.3 (3) HECHA**: las miniaturas de modelo, en `ca00711` (D155–D157).
+> **§5.3 CERRADA.** El botón principal ya existía (D44) y la zona de
+> notificaciones vive en Panel 4 (D107). Lo siguiente en el plan es §5.4, salvo
+> que Miguel elija otra.
+>
+> ✅ **Deuda CERRADA por D155**: en pantalla nada relacionaba el color de un
+> modelo con su hiperparámetro; la etiqueta se cayó de la celda (D80), que
+> remite a la leyenda de §11, y esa leyenda solo existiría en las miniaturas de
+> Panel 3, aplazadas (D106). Observado por Miguel. Las miniaturas ponen el
+> cuadrado de color detrás de la casilla de cada modelo.
 
 ### 5.1 Panel 2 — curvas de pérdida y accuracy ✅ CERRADA
 
@@ -768,7 +774,7 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > **Queda sin ejercitar**: el clic sobre una curva (D148), no observado en
 > pantalla.
 
-### 5.3 Panel 3 — controles comunes
+### 5.3 Panel 3 — controles comunes ✅ CERRADA
 
 - Botón principal con etiqueta dinámica por estado
 - Slider épocas máximas: 10–100, paso 5, default según dataset
@@ -782,7 +788,12 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > arriba ya no vale: el valor por defecto es 30 para todos los conjuntos.
 >
 > ✅ **Subtarea (2) HECHA** en `72d52a1` (D152–D154): la estimación de tiempo
-> restante. Queda **(3)**, las miniaturas de modelo.
+> restante.
+>
+> ✅ **Subtarea (3) HECHA** en `ca00711` (D155–D157): las miniaturas de modelo,
+> en las filas de cada módulo y, en Variantes, en un bloque bajo el recuento.
+> **§5.3 CERRADA.** El botón principal ya existía (D44) y la zona de
+> notificaciones vive en Panel 4 (D107).
 
 ### 5.4 Panel 3 — controles específicos por módulo
 
