@@ -635,6 +635,12 @@ ALFA_CURVA_RESTO          = 128
 # durante toda la primera época y se leería como que está roto.
 RADIO_PUNTO_CURVA_PANEL2 = 2
 
+# D147 — distancia máxima, en píxeles, entre el ratón y una curva de Panel 2
+# para que cuente como encima de ella: para el resaltado cruzado (D146) y para
+# el clic que selecciona (D148). Se mide al segmento más cercano de la
+# polilínea, no a sus vértices. Provisional: decide la pantalla.
+TOLERANCIA_HOVER_PANEL2 = 5
+
 # D138 — Grosores y opacidades de la curva de TEST, de §8.1 de la
 # especificación, por estado: seleccionada al 100 % y 1.5 px; bajo el ratón,
 # 204, el mismo 80 % que su curva de train; el resto al 20 % y 1 px. La línea

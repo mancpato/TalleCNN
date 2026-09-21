@@ -103,6 +103,7 @@ def main():
         app.sincronizar_peticion_visual()
         ui.sincronizar_controles()
         ui.sincronizar_notificacion()
+        ui.sincronizar_hover()        # D146 — antes de pintar Panel 1 y 2
         ui.sincronizar_celdas()
         ui._sincronizar_panel2()
         dpg.render_dearpygui_frame()

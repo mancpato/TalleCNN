@@ -1050,6 +1050,29 @@ def fijar_mostrar_curvas_test(valor: bool):
     motor.mostrar_curvas_test = valor
 
 
+def fijar_modelo_hover(id_modelo):
+    """D146 — fija el modelo bajo el ratón, o None si no hay ninguno. La llama
+    ui.sincronizar_hover una vez por fotograma, y solo cuando el valor cambia.
+    Es el primer escritor de motor.modelo_hover fuera de su inicialización y
+    del reinicio del enjambre.
+
+    Lo leen los dos paneles: Panel 1 engrosa el borde de la celda y Panel 2
+    sube la opacidad de sus curvas, y los dos lo llevan en su clave de
+    repintado.
+
+    No toca la máquina de estados, ni el token de vigencia visual, ni ningún
+    hilo. Guarda con RuntimeError, en el estilo de seleccionar_modelo: un id
+    que no sea el de un modelo del enjambre vigente resaltaría algo que no
+    existe, y no fallaría aquí sino en ningún sitio."""
+    ids = [m["id"] for m in motor.modelos] if motor.modelos else []
+    if id_modelo is not None and (isinstance(id_modelo, bool)
+                                  or id_modelo not in ids):
+        raise RuntimeError(
+            f"fijar_modelo_hover: {id_modelo!r} no es el id de ningún modelo "
+            f"del enjambre vigente, cuyos ids son {ids}.")
+    motor.modelo_hover = id_modelo
+
+
 def fijar_modo_accuracy_panel2(valor: bool):
     """D145 — fija si Panel 2 dibuja accuracy de test (D143) en vez de pérdida.
     La llama ui.py desde el conmutador de magnitud de Panel 2, directamente

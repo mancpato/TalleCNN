@@ -1240,9 +1240,8 @@ def alfa_curva(es_seleccionado: bool, es_hover: bool) -> int:
     """Opacidad de una curva según §8.1, por este orden de prioridad:
     seleccionada, bajo el ratón, resto.
 
-    ⚠️ LA RAMA DEL RATÓN NO SE EJERCITA en la subtarea (a): motor.modelo_hover
-    existe y hoy no lo escribe nadie; quien lo escribe es §5.2. Se deja dicho en
-    vez de dar la rama por probada."""
+    La rama del ratón la alimenta desde §5.2 ui.sincronizar_hover (D146), que
+    es quien escribe motor.modelo_hover."""
     if es_seleccionado:
         return config.ALFA_CURVA_SELECCIONADA
     if es_hover:
@@ -1259,8 +1258,7 @@ def grosor_curva(es_seleccionado: bool) -> float:
 
 def alfa_curva_test(es_seleccionado: bool, es_hover: bool) -> int:
     """D138 — Opacidad de una curva de TEST según §8.1, con la misma prioridad
-    que alfa_curva: seleccionada, bajo el ratón, resto. La rama del ratón
-    tampoco se ejercita hasta §5.2."""
+    que alfa_curva: seleccionada, bajo el ratón, resto."""
     if es_seleccionado:
         return config.ALFA_TEST_SELECCIONADA
     if es_hover:
@@ -1319,6 +1317,56 @@ def trocear_en_guiones(puntos_px, largo: float, hueco: float) -> list:
             t += paso
             fase = (fase + paso) % periodo
     return guiones
+
+
+def _distancia_a_segmento(x: float, y: float, a, b) -> float:
+    """Distancia del punto (x, y) al segmento a–b, no a la recta que lo
+    contiene: la proyección se recorta a los extremos. Un segmento de longitud
+    cero es un punto."""
+    (ax, ay), (bx, by) = a, b
+    dx, dy = bx - ax, by - ay
+    largo2 = dx * dx + dy * dy
+    if largo2 == 0:
+        return math.hypot(x - ax, y - ay)
+    t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / largo2))
+    return math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+
+
+def curva_en_punto(polilineas, x: float, y: float, tolerancia: float):
+    """D147 — El id del modelo cuya curva pasa más cerca de (x, y), o None si
+    ninguna queda a `tolerancia` píxeles o menos. `polilineas` es una secuencia
+    de pares (id_modelo, puntos), con los puntos EN PÍXELES de la lista de
+    dibujo de Panel 2: exactamente las que _dibujar_panel2 acaba de dibujar.
+    Una polilínea de un solo punto —el tramo de una sola época— cuenta como
+    ese punto.
+
+    ES EL PRINCIPIO DE D71 aplicado a las curvas, como celda_en_punto lo es a
+    las celdas: la búsqueda recorre la MISMA geometría que se dibujó, y no una
+    versión recalculada que pudiera discrepar en silencio.
+
+    DISTANCIA AL SEGMENTO Y NO AL VÉRTICE: entre dos épocas hay decenas de
+    píxeles de curva sin ningún vértice, y medir solo a los vértices dejaría
+    esa curva sin responder al ratón. Con dos curvas a la misma distancia gana
+    la que aparece antes en la secuencia.
+
+    RuntimeError con una tolerancia negativa, que no dejaría acertar nunca y
+    lo haría sin avisar."""
+    if tolerancia < 0:
+        raise RuntimeError(
+            f"curva_en_punto necesita una tolerancia no negativa: "
+            f"{tolerancia}")
+    mejor_id, mejor_d = None, None
+    for id_modelo, puntos in polilineas:
+        if not puntos:
+            continue
+        if len(puntos) == 1:
+            d = math.hypot(x - puntos[0][0], y - puntos[0][1])
+        else:
+            d = min(_distancia_a_segmento(x, y, a, b)
+                    for a, b in zip(puntos, puntos[1:]))
+        if d <= tolerancia and (mejor_d is None or d < mejor_d):
+            mejor_id, mejor_d = id_modelo, d
+    return mejor_id
 
 
 # ── Logo ──────────────────────────────────────────────────────────────────────

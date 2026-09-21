@@ -1095,6 +1095,8 @@ _geometria_sucia = True         # ¿hay que recalcular rectángulos y redibujar?
 
 _seleccion_pintada = None       # modelo_seleccionado con el que se dibujaron
                                 # los bordes; None = todavía ninguno
+_hover_pintado = None           # D146 — modelo_hover con el que se dibujaron
+                                # los bordes; None es también "ninguno"
 _medida_pintada = None          # (ancho_util, alto_franja) con la que se
                                 # construyó la rejilla vigente (I25);
                                 # None = todavía ninguna
@@ -1107,11 +1109,11 @@ TAG_HANDLERS_ENJAMBRE = "handlers_enjambre"
 def marcar_geometria_sucia():
     """Marca que los rectángulos de la rejilla hay que recalcularlos.
 
-    DOS LLAMADORES, y conviene tenerlos contados: `al_redimensionar`, que es el
-    callback de resize, y `_cb_clic_enjambre`, que la reusa para que el borde
-    grueso de la selección se mueva sin esperar a la época siguiente. Durante
-    un tiempo este docstring dijo que la llamaba el redimensionado y NADIE más,
-    y era falso desde que el clic existe.
+    TRES LLAMADORES, y conviene tenerlos contados: `al_redimensionar`, que es
+    el callback de resize, y `_cb_clic_enjambre` y `_cb_clic_panel2` (D148),
+    que la reusan para que el borde grueso de la selección se mueva sin esperar
+    a la época siguiente. Durante un tiempo este docstring dijo que la llamaba
+    el redimensionado y NADIE más, y era falso desde que el clic existe.
 
     No es una errata sin consecuencias: es el modo de fallo de I24 —el
     razonamiento en un sitio y la decisión en otro— y llegó a costar tiempo. Al
@@ -1488,7 +1490,7 @@ def _sincronizar_rejilla():
     ahora, mientras es barata.
     """
     global _rejilla_actual, _firma_montada, _geometria_sucia
-    global _seleccion_pintada, _medida_pintada
+    global _seleccion_pintada, _medida_pintada, _hover_pintado
 
     if not dpg.does_item_exist(config.TAG_PANEL1):
         return
@@ -1551,6 +1553,10 @@ def _sincronizar_rejilla():
     # por su cuenta; esto cubre a todos los demás escritores, presentes y
     # futuros, sin que tengan que acordarse.
     if orq.motor.modelo_seleccionado != _seleccion_pintada:
+        _geometria_sucia = True
+    # D146 — lo mismo para el modelo bajo el ratón, que también engrosa el
+    # borde. Aquí no hay otro camino: el hover no pasa por ningún callback.
+    if orq.motor.modelo_hover != _hover_pintado:
         _geometria_sucia = True
 
     # (2-ter) LA MEDIDA CAMBIÓ SIN QUE NADIE MARCARA — I25. El redimensionado
@@ -1632,6 +1638,7 @@ def _sincronizar_rejilla():
         # no se separen.
         _claves_pintadas.clear()
         seleccionado = orq.motor.modelo_seleccionado
+        hover = orq.motor.modelo_hover
         for celda in _rejilla_actual.celdas:
             modelo_dict = orq.motor.modelos[celda.indice]
             modelo_id = modelo_dict["id"]
@@ -1648,11 +1655,14 @@ def _sincronizar_rejilla():
             # Grosores de §7.2: 3 px, y 5 si es el seleccionado. El borde rojo
             # del divergente NO entra aquí — depende del estado del modelo, no
             # de la selección, y va con el anillo de estado en §4.3.c.
-            grosor = 5 if modelo_id == seleccionado else 3
+            # D146 — el modelo bajo el ratón lleva también los 5 px, en
+            # cualquiera de los dos paneles. Provisional: decide la pantalla.
+            grosor = 5 if modelo_id in (seleccionado, hover) else 3
             dpg.draw_rectangle((celda.x0, celda.y0), (celda.x1, celda.y1),
                                color=modelo_dict["color"], thickness=grosor,
                                parent=TAG_DRAWLIST_ENJAMBRE)
         _seleccion_pintada = seleccionado
+        _hover_pintado = hover
         # La medida CON LA QUE SE CONSTRUYÓ esta rejilla: la que devolvió
         # `_medir_franja` arriba en esta misma pasada, y no una nueva pedida
         # aquí. Es lo que hace que la comparación de (2-ter) signifique "la
@@ -2500,6 +2510,7 @@ TAG_GRUPO_CONMUTADORES_PANEL2 = "grupo_conmutadores_panel2"
 TAG_ALINEAR_CONMUTADORES_PANEL2 = "alinear_conmutadores_panel2"
 TAG_BOTON_ESCALA_PANEL2 = "boton_escala_panel2"
 TAG_BOTON_MODO_PANEL2 = "boton_modo_panel2"
+TAG_HANDLERS_PANEL2 = "handlers_panel2"
 
 _area_panel2 = None             # AreaGrafica vigente, o None si no hay
 _clave_panel2_pintada = None    # _clave_panel2() con la que se pintó
@@ -2508,6 +2519,10 @@ _geometria_panel2_sucia = True  # ¿hay que redimensionar y redibujar?
 # (etiquetas, visibilidad, ancho del espaciador) que aplicó por última vez
 # _sincronizar_conmutadores_panel2 (D145). None = todavía ninguno.
 _conmutadores_panel2_pintados = None
+# D147 — las curvas que _dibujar_panel2 acaba de dibujar, EN PÍXELES, como
+# pares (id_modelo, puntos): la geometría que leen el hover y el clic. Se
+# vacía en cada repintado y la vuelve a llenar el dibujo, entera.
+_polilineas_panel2 = []
 
 
 def construir_panel2():
@@ -2551,6 +2566,87 @@ def construir_panel2():
                        callback=cb_modo_panel2)
     dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_PANEL2,
                      parent=config.TAG_PANEL2)
+    # D148 — el clic va sobre la lista de dibujo entera, como en la rejilla:
+    # las curvas son primitivas de dibujo y no tienen manejadores propios. Se
+    # crea UNA vez, junto con la lista, que no se destruye nunca (D124).
+    with dpg.item_handler_registry(tag=TAG_HANDLERS_PANEL2):
+        dpg.add_item_clicked_handler(callback=_cb_clic_panel2)
+    dpg.bind_item_handler_registry(TAG_DRAWLIST_PANEL2, TAG_HANDLERS_PANEL2)
+
+
+def _polilineas_panel2_vigentes():
+    """Las polilíneas de Panel 2 si se dibujaron para el enjambre VIGENTE, o
+    una lista vacía. Justo después de cambiar de módulo, y hasta el repintado
+    siguiente, las guardadas son del enjambre anterior y sus ids pueden no
+    existir ya; el campo 1 de la clave pintada es la firma del enjambre con el
+    que se dibujaron."""
+    if (_clave_panel2_pintada is None
+            or _clave_panel2_pintada[1] != orq.firma_enjambre()):
+        return []
+    return _polilineas_panel2
+
+
+def _cb_clic_panel2(sender, app_data, user_data):
+    """D148 — Clic sobre la lista de dibujo de Panel 2: selecciona el modelo
+    de la curva más cercana, si alguna queda dentro de la tolerancia. Lo mismo
+    que _cb_clic_enjambre hace con las celdas, y con la misma forma: la
+    geometría es la que se dibujó (D147) y un clic lejos de toda curva no hace
+    nada."""
+    polilineas = _polilineas_panel2_vigentes()
+    if not polilineas:
+        return
+    x, y = dpg.get_drawing_mouse_pos()
+    id_modelo = visual.curva_en_punto(polilineas, x, y,
+                                      config.TOLERANCIA_HOVER_PANEL2)
+    if id_modelo is None:
+        return
+    orq.seleccionar_modelo(id_modelo)
+    # El borde grueso de Panel 1 tiene que moverse ya, como en el clic sobre la
+    # rejilla. Panel 2 no necesita nada: lleva la selección en su clave.
+    marcar_geometria_sucia()
+
+
+def sincronizar_hover():
+    """D146 — Consulta UNA vez por fotograma qué modelo está bajo el ratón, en
+    cualquiera de los dos paneles, y lo escribe en el motor si cambió. La llama
+    main.py ANTES de sincronizar Panel 1 y Panel 2, para que los dos pinten el
+    cambio en el mismo fotograma.
+
+    - Sobre la lista de dibujo del enjambre: la celda sale de
+      visual.celda_en_punto sobre _rejilla_actual, los mismos rectángulos que
+      se dibujaron (D71).
+    - Sobre la de Panel 2: la curva sale de visual.curva_en_punto sobre las
+      polilíneas que se dibujaron (D147).
+    - En otro sitio: None.
+
+    Cada panel solo se consulta si lo que tiene dibujado es del enjambre
+    VIGENTE: en el fotograma en que cambia el módulo, la rejilla y las curvas
+    todavía son del anterior, y un índice o un id viejo haría saltar la guarda
+    de app.fijar_modelo_hover.
+
+    El punto sale de dpg.get_drawing_mouse_pos(), como en los dos clics, y solo
+    se lee con el ratón encima de la lista: así el punto es de ESA lista."""
+    nuevo = None
+    modelos = orq.motor.modelos
+    firma = orq.firma_enjambre()
+    if modelos and firma is not None:
+        if (dpg.does_item_exist(TAG_DRAWLIST_ENJAMBRE)
+                and dpg.is_item_hovered(TAG_DRAWLIST_ENJAMBRE)
+                and _rejilla_actual is not None
+                and _firma_montada == firma):
+            x, y = dpg.get_drawing_mouse_pos()
+            indice = visual.celda_en_punto(_rejilla_actual, int(x), int(y))
+            if indice is not None and indice < len(modelos):
+                nuevo = modelos[indice]["id"]
+        elif (dpg.does_item_exist(TAG_DRAWLIST_PANEL2)
+                and dpg.is_item_hovered(TAG_DRAWLIST_PANEL2)):
+            polilineas = _polilineas_panel2_vigentes()
+            if polilineas:
+                x, y = dpg.get_drawing_mouse_pos()
+                nuevo = visual.curva_en_punto(polilineas, x, y,
+                                              config.TOLERANCIA_HOVER_PANEL2)
+    if nuevo != orq.motor.modelo_hover:
+        orq.fijar_modelo_hover(nuevo)
 
 
 def _etiquetas_conmutadores_panel2():
@@ -2676,8 +2772,9 @@ def _clave_panel2():
       una época que ya no existe. _dibujar_panel2 corta cada historial por ESTA
       MISMA longitud, así que la clave describe exactamente lo que se dibujó.
     - motor.modelo_seleccionado: cambia el grosor de una curva.
-    - motor.modelo_hover: cambia la opacidad. Hoy vale siempre None; entra
-      ahora para que §5.2 no tenga que acordarse.
+    - motor.modelo_hover: cambia la opacidad. Lo escribe desde §5.2
+      sincronizar_hover (D146), con el ratón sobre una celda de Panel 1 o
+      sobre una curva de Panel 2.
     - D134 — la tupla de ESTADOS de los modelos. El rango vertical depende de
       qué modelos son divergentes (D132), y NO SE DEDUCE DE LOS OTROS CINCO
       porque hay un camino que cambia el estado SIN mover ninguna longitud: la
@@ -2763,6 +2860,7 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
     medidos. A cualquier otro, centrar y alinear las etiquetas dejaría de tener
     fundamento, y el error sería mudo.
     """
+    global _polilineas_panel2
     modelos = orq.motor.modelos
     n_clases = config.ARQUITECTURA_BASE_POR_DATASET[
         estados.app.dataset]["n_clases"]
@@ -2938,6 +3036,12 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
     # entrada, un punto, porque una polilínea de un punto no dibuja nada; con
     # dos o más, una polilínea por tramo de los que devuelva el recorte.
     # Dentro de cada modelo, la de test primero y la de train encima (D138).
+    #
+    # D147 — cada tramo que se dibuja se guarda también EN PÍXELES, con el id
+    # de su modelo: esa lista es la que leen el hover y el clic. La de test se
+    # guarda como la polilínea entera del tramo, no como sus guiones: el ratón
+    # entre dos guiones sigue estando sobre la curva.
+    polilineas = []
     seleccionado = orq.motor.modelo_seleccionado
     hover = orq.motor.modelo_hover
     orden = ([x for x in series if x[0]["id"] != seleccionado]
@@ -2956,28 +3060,33 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
             color_test = (r, g, b, visual.alfa_curva_test(es_sel, es_hover))
             grosor_test = visual.grosor_curva_test(es_sel)
             for tramo in visual.recortar_por_banda(serie_test, suelo, techo):
+                puntos_px = [px(e, v) for e, v in tramo]
+                polilineas.append((m["id"], puntos_px))
                 if len(tramo) == 1:
-                    dpg.draw_circle(px(*tramo[0]),
+                    dpg.draw_circle(puntos_px[0],
                                     config.RADIO_PUNTO_CURVA_PANEL2,
                                     color=color_test, fill=color_test,
                                     parent=dl)
                     continue
                 for ini, fin in visual.trocear_en_guiones(
-                        [px(e, v) for e, v in tramo],
+                        puntos_px,
                         config.LARGO_GUION_TEST, config.HUECO_GUION_TEST):
                     dpg.draw_line(ini, fin, color=color_test,
                                   thickness=grosor_test, parent=dl)
 
         color = (r, g, b, visual.alfa_curva(es_sel, es_hover))
         for tramo in visual.recortar_por_banda(serie, suelo, techo):
+            puntos_px = [px(e, v) for e, v in tramo]
+            polilineas.append((m["id"], puntos_px))
             if len(tramo) == 1:
-                dpg.draw_circle(px(*tramo[0]),
+                dpg.draw_circle(puntos_px[0],
                                 config.RADIO_PUNTO_CURVA_PANEL2,
                                 color=color, fill=color, parent=dl)
             else:
-                dpg.draw_polyline([px(e, v) for e, v in tramo], color=color,
+                dpg.draw_polyline(puntos_px, color=color,
                                   thickness=visual.grosor_curva(es_sel),
                                   parent=dl)
+    _polilineas_panel2 = polilineas
 
 
 def _sincronizar_panel2():
@@ -2994,7 +3103,7 @@ def _sincronizar_panel2():
     vigilar que los ejes y las curvas no se separen.
     """
     global _area_panel2, _clave_panel2_pintada, _medida_panel2_pintada
-    global _geometria_panel2_sucia
+    global _geometria_panel2_sucia, _polilineas_panel2
 
     # (1) Sin el panel o sin la lista no hay nada que hacer.
     if not (dpg.does_item_exist(config.TAG_PANEL2)
@@ -3026,6 +3135,9 @@ def _sincronizar_panel2():
     ancho, alto = medida
     dpg.configure_item(TAG_DRAWLIST_PANEL2, width=ancho, height=alto)
     dpg.delete_item(TAG_DRAWLIST_PANEL2, children_only=True)
+    # D147 — lo dibujado acaba de borrarse, y con ello su geometría. La vuelve
+    # a llenar _dibujar_panel2; si no llega a dibujar, se queda vacía.
+    _polilineas_panel2 = []
     _medida_panel2_pintada = medida
     _clave_panel2_pintada = clave
     _geometria_panel2_sucia = False
