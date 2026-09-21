@@ -706,8 +706,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > (D143–D145). **§5.1 CERRADA.**
 >
 > ✅ **§5.2 HECHA**: hover cruzado entre Panel 1 y Panel 2, y clic sobre curva,
-> en `438af61` (D146–D148). **§5.2 CERRADA.** Lo siguiente en el plan es §5.3,
-> salvo que Miguel elija otra.
+> en `438af61` (D146–D148). **§5.2 CERRADA.**
+>
+> ✅ **§5.3 (1) HECHA**: el deslizador de épocas máximas, en `4135d18`
+> (D149–D151). Quedan dos subtareas de §5.3: **(2)** la estimación de tiempo
+> restante y **(3)** las miniaturas de modelo.
 >
 > **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
 > hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
@@ -771,6 +774,12 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - Miniaturas de modelo: nombre de hiperparámetro + accuracy_test actual; borde de color del modelo
 - Estimación de tiempo restante: `(max_epocas − epoca_actual) × tiempo_medio_últimas_3_épocas`
 - Zona de notificaciones en la parte inferior
+
+> ✅ **Subtarea (1) HECHA** en `4135d18` (D149–D151): el deslizador de épocas
+> máximas, de 10 a 100 con paso 5. ⚠️ La línea "default según dataset" de
+> arriba ya no vale: el valor por defecto es 30 para todos los conjuntos.
+> Quedan dos subtareas: **(2)** la estimación de tiempo restante y **(3)** las
+> miniaturas de modelo.
 
 ### 5.4 Panel 3 — controles específicos por módulo
 

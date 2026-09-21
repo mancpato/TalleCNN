@@ -1190,6 +1190,12 @@ Al transicionar a IDLE: limpiar completamente el gráfico.
 > de Etapa 4 — no hay evidencia de que se hayan descartado, solo de que
 > nunca se implementaron.
 
+> ⚠️ **Actualizado — D149, D150: EL DESLIZADOR DE ÉPOCAS MÁXIMAS**, en
+> `4135d18`. Va de **10 a 100 con paso 5**, aplicado al soltar: el valor se
+> redondea al múltiplo de 5 más cercano (D149). El valor por defecto es **30
+> para los cuatro conjuntos**. El comportamiento por estado de §9.3 ya está
+> implementado (D150).
+
 **Sin selector de velocidad**: TalleCNN corre siempre a máxima velocidad disponible. La velocidad no es controlable — depende del hardware. Se muestra la duración estimada restante calculada con la velocidad media de las últimas 3 épocas.
 
 ### 9.2 Controles específicos por módulo

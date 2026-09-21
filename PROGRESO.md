@@ -4511,6 +4511,47 @@ Miguel, en pantalla: el hover funciona en los dos sentidos, de celda a curva y
 de curva a celda. **El clic sobre curva (D148) no se ha observado.** Claude
 Code: `py_compile` de los cinco archivos y grep de cada pieza en disco.
 
+### Etapa 5, §5.3 (1): el deslizador de épocas máximas (D149-D151) ✅ CERRADA
+
+Un commit de código: `4135d18`.
+
+#### D149 — rango de 10 a 100 con paso 5
+
+El rango anterior, de 10 a 1000, nunca se decidió y daba unas 4.5 épocas por
+píxel en 220 px. Dear PyGui no admite paso en `add_slider_int`, así que
+`app.fijar_epocas_max` redondea al múltiplo de 5 más cercano al soltar. Las
+constantes están en `config.py`. El valor por defecto sigue en 30 para los
+cuatro conjuntos.
+
+#### D150 — el comportamiento por estado de §9.3, y la barrera por I27
+
+Deshabilitado en RUNNING y PAUSED; en CONVERGED, un cambio pasa a IDLE y
+regenera el enjambre con `app.reiniciar_enjambre`. Deshabilitar no bloquea la
+interacción (I27), así que la barrera real es otra: `cb_epocas_max_soltar` no
+llama al motor en esos estados, y `_sincronizar_epocas_max` reescribe el widget
+si difiere del estado, como el deslizador temporal (D113). La guarda
+`RuntimeError` de `fijar_epocas_max` queda para otros llamadores; un gesto del
+alumno no llega a ella.
+
+#### D151 — el deslizador se repinta desde el estado
+
+Se repinta por fotograma desde el estado (D95) y deja de ser la excepción
+documentada. El callback invalida la caché del valor: si el redondeo devuelve el
+valor que ya había, el estado no cambia y, sin invalidarla, el deslizador
+seguiría mostrando lo arrastrado.
+
+De paso, el comentario de `ETIQUETA_MOSTRAR_TEST` en `config.py` dejó de decir
+que la casilla está inerte (D137).
+
+#### Lo observado
+
+Claude Code: el paso 0 da D148 como máximo en los cuatro sitios; py_compile de
+los tres archivos y grep en disco de cada cambio. Miguel, en pantalla: el
+deslizador va de 10 a 100 y al soltarlo en 31 salta a 30; en RUNNING y PAUSED
+sale atenuado y, si se arrastra, vuelve solo a su valor sin error; en CONVERGED,
+soltarlo en otro valor pasa a IDLE y regenera el enjambre, y soltarlo sin
+cambiarlo no hace nada.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
