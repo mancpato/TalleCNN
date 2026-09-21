@@ -696,7 +696,14 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 >
 > ✅ **§5.1 (a) HECHA**: marco, ejes, una curva de J_train por modelo y eje
 > vertical que sigue a las curvas, en `83ccc2b` y `5d86ffd` (D125–D134).
-> **Lo siguiente es §5.1 (b).**
+>
+> ✅ **§5.1 (b) HECHA**: curvas de test y su casilla, en `e8ca99d` (D137–D139).
+> **Lo siguiente es §5.1 (c).**
+>
+> **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
+> hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
+> de §11, y esa leyenda solo existiría en las miniaturas de Panel 3, aplazadas
+> (D106). Observado por Miguel.
 
 ### 5.1 Panel 2 — curvas de pérdida y accuracy
 
@@ -714,9 +721,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > una curva de J_train por modelo con grosores de seleccionado y resto, y eje
 > vertical que **sigue a las curvas** (D131, D132). La línea "Eje Y fijado al
 > inicio" de arriba ya no vale: la regla de la época cero no es calculable (D125)
-> y el eje fijo se abandonó por D131. Quedan:
+> y el eje fijo se abandonó por D131.
 >
-> - **(b)** curvas de test y su casilla;
+> ✅ **Subtarea (b) HECHA** en `e8ca99d` (D137–D139): curvas de test punteadas y
+> la casilla de Panel 3, habilitada y nacida marcada. Quedan:
+>
 > - **(c)** línea vertical de la época inspeccionada y J*;
 > - **(d)** conmutadores pérdida/accuracy y lineal/log.
 >

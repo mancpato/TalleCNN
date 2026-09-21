@@ -4332,8 +4332,9 @@ módulo Kernel": se refería a esos dos, y D136 lo sustituye en parte.
 
 Evidencia: `medir_kernels.py`, tres semillas (42, 43, 44), quince épocas, media
 de las épocas 11 a 15. El 1×1 se corrió con el mismo script y la lista reducida
-a `[(1,1)]`, desde una copia temporal fuera del repositorio; su CSV no se
-versiona.
+a `[(1,1)]`, desde una copia temporal fuera del repositorio. ⚠️ **Corregido**:
+aquí decía que su CSV no se versionaba. Miguel versionó los tres CSV de
+`experimentos/` a propósito en `6ed466d`, para conservar los datos.
 
 | kernel | accuracy test (42, 43, 44) | brecha J_test − J_train |
 |---|---|---|
@@ -4352,6 +4353,48 @@ aplana después. J_test medio forma una U: 0.430, 0.371, 0.368, 0.381, 0.378,
 equilibrio entre sesgo y varianza en un solo módulo. Cuatro modelos caben en el
 tope de CPU (4). El 1×1 no mira píxeles vecinos: es el dato crudo mezclado por
 canal, y la información espacial solo entra por el pooling y la cabeza FC.
+
+### Etapa 5, §5.1 (b) — Panel 2: curvas de test y su casilla (D137–D139) ✅ CERRADA
+
+Un commit de código: `e8ca99d`.
+
+#### D137 — la casilla "Mostrar curvas de test", en Panel 3 y nacida marcada
+
+Se queda en Panel 3, en la fila del deslizador (D107), porque §9.1 fija ese
+sitio. Nace marcada, como la dibuja §9.1; el motivo de D96 para nacer
+desmarcada, que Panel 2 no dibujaba curvas, ya no vale. El estado vive en
+`orq.motor.mostrar_curvas_test` y lo escribe `app.fijar_mostrar_curvas_test`
+desde el callback.
+
+#### D138 — el aspecto de la curva de test
+
+Según §8.1, por estado: seleccionado, opacidad 255 y 1.5 px; bajo el cursor,
+204; resto, 51 y 1 px. Punteada con guiones y huecos de 3 px, como TalleRNA,
+dibujada por segmentos (`visual.trocear_en_guiones`) porque Dear PyGui 2.3.1 no
+tiene líneas punteadas. **Provisional**: al 20 %, las curvas de test del resto
+apenas se ven.
+
+#### D139 — el rango vertical incluye J_test
+
+Con la casilla marcada, el rango vertical incluye J_test de los modelos no
+divergentes. La clave de repintado lleva el conmutador como séptimo campo.
+
+#### Lo observado
+
+Miguel, en pantalla, con Fashion-MNIST, semilla 42, módulo Kernel y GPU: la
+casilla nace marcada y habilitada; al pulsarla, las curvas de test aparecen y
+desaparecen; al hacer clic en otra celda cambian a la vez el grosor del borde
+en Panel 1 y el de las curvas en Panel 2. Claude Code: `py_compile` de los
+cuatro archivos y grep de cada cambio en disco. Claude, en la conversación de
+diseño, leyendo en píxeles dos capturas de Miguel: brecha media entre J_test y
+J_train en las épocas 11 a 15 de unas 0.12 en el 3×3 y 0.14 en el 5×7.
+
+El criterio de pantalla se cumple en el sentido y no en la magnitud. La brecha
+del 5×7 sale mayor que la del 3×3, como en `255923a`, pero la diferencia son
+unos 10 px y Miguel ve los dos pares de curvas parecidos. El arnés daba 0.129 y
+0.162 para la semilla 42, con cinco modelos por semilla y otro orden de lotes,
+así que no es la misma corrida. El dibujo no altera la brecha: pone cada valor
+en su altura.
 
 ---
 

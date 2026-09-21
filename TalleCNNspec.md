@@ -1103,6 +1103,13 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 - **Toggle lineal/log**: en modo log, piso en 1e-8.
 - **Línea punteada horizontal J***: menor J_test observado al finalizar. Color `#cc0000`. Aparece en CONVERGED.
 
+> ⚠️ **Corregido — D137, D138, D139: LA CURVA DE TEST.** Se dibuja **punteada**,
+> con guiones y huecos de 3 px (D138). Sus valores por estado son los de las
+> líneas del seleccionado (opacidad 100 %, 1.5 px), del hover (80 %) y del resto
+> (20 %, 1 px); la línea genérica "opacidad 40 %" no la usa ningún estado. La
+> casilla "Mostrar curvas de test" vive en Panel 3 y **nace marcada** (D137).
+> Con ella marcada, el eje vertical incluye J_test (D139).
+
 ### 8.2 Eje Y — escala inicial
 
 El eje Y se fija al inicio del entrenamiento con el valor de la época 0:
