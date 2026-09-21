@@ -1416,6 +1416,15 @@ def formatear_duracion(segundos: float) -> str:
     return f"{total // 3600} h {total % 3600 // 60} min"
 
 
+def formatear_accuracy(valor) -> str:
+    """D156 — La accuracy de una miniatura de Panel 3, en porcentaje con un
+    decimal y sin espacio: "84.3%". None —todavía no hay época que enseñar—
+    da TEXTO_ACCURACY_SIN_DATOS."""
+    if valor is None:
+        return config.TEXTO_ACCURACY_SIN_DATOS
+    return f"{valor * 100:.1f}%"
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

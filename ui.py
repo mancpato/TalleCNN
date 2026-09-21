@@ -401,6 +401,8 @@ def sincronizar_controles():
     _sincronizar_epocas_max()
     # El tiempo restante junto al botón principal (D154).
     _sincronizar_tiempo_restante()
+    # Las miniaturas de modelo de los controles de módulo (D155-D157).
+    _sincronizar_miniaturas()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -473,13 +475,15 @@ def construir_panel3_controles():
         # puesto, y Panel 3 no tiene barra de desplazamiento. No devolverlo
         # sin volver a medir en 1100×720.
         #
-        # D106 — LAS MINIATURAS DE MODELO DE §9.1 SE APLAZAN hasta que la
-        # métrica llegue a la interfaz. Sin accuracy solo enseñarían una
-        # etiqueta y un color, y la rejilla del enjambre de Panel 1 ya da las
-        # dos cosas por modelo: hoy duplicarían información. Entran junto con
-        # la accuracy y con la estimación de tiempo restante que §5.3 también
-        # le debe a Panel 3, y entonces habrá que decidir qué cabe en la
-        # ventana mínima.
+        # D106 — LAS MINIATURAS DE MODELO DE §9.1 SE APLAZARON hasta que la
+        # métrica llegara a la interfaz: sin accuracy solo habrían enseñado una
+        # etiqueta y un color, que la rejilla de Panel 1 ya da.
+        #
+        # D155 — EL APLAZAMIENTO TERMINÓ, y no en sección propia: con los 29 px
+        # de abajo, una fila de miniaturas dejaría unos 10 px de holgura, la
+        # fragilidad que D102 descartó. Van dentro de los controles de módulo,
+        # detrás de cada casilla, y en Variantes en un bloque de ocho huecos
+        # debajo del recuento. Ver construir_controles_modulo.
         #
         # LA MEDIDA QUE LO MOTIVÓ: en 1100×720 con Profundidad activo quedan
         # 29 px libres al pie de Panel 3. Es una MEDIDA, no una estimación:
@@ -586,6 +590,42 @@ def _filas_modulo(clave: str, base: dict, cap: int) -> tuple:
         f"juego de controles y Panel 3 lo dejaría vacío sin avisar.")
 
 
+# D155 — cuántos huecos de miniatura tiene cada módulo: una por fila en los
+# cuatro primeros, ocho en Variantes. Lo escribe construir_controles_modulo y
+# lo lee _sincronizar_miniaturas para saber qué ids tienen sitio.
+_huecos_miniaturas = {}
+# D95 — lo último escrito en cada miniatura, por (tag, atributo). Los juegos
+# ocultos conservan lo que tenían, así que la caché sigue siendo verdad al
+# volver a un módulo.
+_miniaturas_pintadas = {}
+
+
+def _construir_miniatura(tag_base: str, desplazamiento_y: int = 0):
+    """D155 — El cuadrado de una miniatura: una lista de dibujo pequeña con un
+    rectángulo relleno, centrado en el alto de una línea de texto y bajado
+    `desplazamiento_y` px. Nace oculto y con un color provisional; lo enciende
+    y lo colorea _sincronizar_miniaturas.
+
+    El desplazamiento lo pasan las filas de los cuatro módulos, donde el
+    cuadrado salía más alto que el texto (DESPLAZAMIENTO_Y_MINIATURA); los
+    huecos de Variantes no lo pasan. Si el cuadrado bajado se sale del lienzo,
+    se recorta sin aviso, así que no puede pasar de alto − lado − centrado."""
+    lado, alto = config.LADO_MINIATURA_MODELO, config.ALTO_LIENZO_MINIATURA
+    y0 = (alto - lado) // 2 + desplazamiento_y
+    if not 0 <= y0 <= alto - lado:
+        raise RuntimeError(
+            f"_construir_miniatura: con un desplazamiento de "
+            f"{desplazamiento_y} px el cuadrado de {lado} px empieza en "
+            f"y={y0} y no cabe en un lienzo de {alto} px de alto; se "
+            f"dibujaría recortado.")
+    with dpg.drawlist(width=lado, height=alto, tag=f"mini_{tag_base}",
+                      show=False):
+        dpg.draw_rectangle((0, y0), (lado, y0 + lado),
+                           color=config.COLOR_ATENUADO,
+                           fill=config.COLOR_ATENUADO,
+                           tag=f"mini_rect_{tag_base}")
+
+
 def construir_controles_modulo():
     """Los controles específicos de cada módulo (§9.2), en Panel 3, debajo del
     deslizador de épocas. TODOS INERTES: casillas deshabilitadas y sin
@@ -631,6 +671,18 @@ def construir_controles_modulo():
     El mínimo de modelos activos que §9.2 exige —dos en Kernel, Filtros y
     Profundidad— no se aplica todavía: con las casillas deshabilitadas no hay
     forma de bajar de ahí. Es trabajo del día que se conecten.
+
+    D155 — LAS MINIATURAS DE MODELO VAN AQUÍ, y se construyen una vez con todo
+    lo demás (D101). En Kernel, Filtros, Profundidad y Pooling cada casilla ya
+    ES un modelo, así que detrás de ella van su cuadrado de color y su
+    accuracy; es lo que por fin relaciona en pantalla el color de un modelo con
+    su hiperparámetro. En Variantes las casillas son palancas y no modelos, y
+    los ocho modelos van en un bloque propio debajo del recuento, en dos filas
+    de cuatro, con cuadrado, etiqueta y accuracy. Las columnas se alinean
+    rellenando con espacios hasta la etiqueta más larga de cada columna, lo
+    que supone una fuente de ancho fijo: es la misma suposición de un ancho por
+    carácter que ya usan las etiquetas de Panel 2 (ANCHO_CHAR_ROTULO, D127), y
+    no está comprobada en pantalla para estos textos.
     """
     base = config.ARQUITECTURA_BASE_POR_DATASET[estados.app.dataset]
     activo = orq.motor.modulo_activo
@@ -646,6 +698,16 @@ def construir_controles_modulo():
                     dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
                                      default_value=(i < marcadas),
                                      enabled=False)
+                    if clave != "variantes":
+                        # D155 — la miniatura del modelo de esta fila, con un
+                        # espaciador a cada lado del cuadrado.
+                        sep = config.SEPARACION_MINIATURA_MODELO
+                        dpg.add_spacer(width=sep)
+                        _construir_miniatura(
+                            f"{clave}_{i}", config.DESPLAZAMIENTO_Y_MINIATURA)
+                        dpg.add_spacer(width=sep)
+                        dpg.add_text(" " * config.ANCHO_TEXTO_ACCURACY,
+                                     tag=f"txt_acc_{clave}_{i}")
                     if derecha is not None:
                         dpg.add_spacer(width=8)
                         dpg.add_text(derecha, color=config.COLOR_ATENUADO)
@@ -658,6 +720,109 @@ def construir_controles_modulo():
                     dpg.add_spacer(width=16)
                     dpg.add_text(recuento, tag=f"txt_recuento_{clave}",
                                  color=config.COLOR_ATENUADO)
+            if clave == "variantes":
+                _construir_huecos_variantes()
+                _huecos_miniaturas[clave] = len(config.ETIQUETAS_VARIANTES)
+            else:
+                _huecos_miniaturas[clave] = len(filas)
+
+
+def _anchos_columnas_variantes() -> list:
+    """D155 — El ancho en caracteres de cada columna de huecos de Variantes: la
+    etiqueta más larga de esa columna. Sale de ETIQUETAS_VARIANTES, no de
+    números escritos a mano."""
+    etiquetas = config.ETIQUETAS_VARIANTES
+    cols = config.COLUMNAS_MINIATURAS_VARIANTES
+    return [max(len(e) for e in etiquetas[c::cols]) for c in range(cols)]
+
+
+def _construir_huecos_variantes():
+    """D155 — Los ocho huecos de miniatura de Variantes, en filas de
+    COLUMNAS_MINIATURAS_VARIANTES, debajo del recuento. Cada hueco: cuadrado y
+    un texto con la etiqueta del modelo y su accuracy. Los grupos van con
+    separación horizontal CERO y espaciadores explícitos, para que el ancho de
+    la fila dependa solo de lo que se pone en ella: la separación por defecto
+    se suma entre cada par de elementos, y con doce por fila la ESTIMACIÓN es
+    que la fila se saldría del ancho de Panel 3 en la ventana mínima. No está
+    medido."""
+    cols = config.COLUMNAS_MINIATURAS_VARIANTES
+    n = len(config.ETIQUETAS_VARIANTES)
+    for inicio in range(0, n, cols):
+        with dpg.group(horizontal=True, horizontal_spacing=0):
+            dpg.add_spacer(width=16)
+            for j in range(inicio, min(inicio + cols, n)):
+                if j > inicio:
+                    dpg.add_spacer(width=config.SEPARACION_HUECOS_VARIANTES)
+                _construir_miniatura(f"variantes_{j}")
+                dpg.add_spacer(width=4)
+                dpg.add_text("", tag=f"txt_acc_variantes_{j}")
+
+
+def _pintar_miniatura(tag: str, atributo: str, valor):
+    """D95 — Escribe un atributo de un elemento de miniatura solo si difiere
+    de lo último escrito."""
+    if _miniaturas_pintadas.get((tag, atributo)) == valor:
+        return
+    if atributo == "valor":
+        dpg.set_value(tag, valor)
+    else:
+        dpg.configure_item(tag, **{atributo: valor})
+    _miniaturas_pintadas[(tag, atributo)] = valor
+
+
+def _sincronizar_miniaturas():
+    """D155-D157 — Colores y textos de las miniaturas del módulo ACTIVO, desde
+    orq.motor.modelos. La llama sincronizar_controles una vez por fotograma, y
+    solo escribe lo que difiere de lo último pintado (D95). Los juegos ocultos
+    no se tocan.
+
+    D157 — CADA HUECO SE EMPAREJA CON SU MODELO POR EL CAMPO "id", NUNCA POR
+    POSICIÓN EN LA LISTA DE MODELOS. El id es el índice de la variante en la
+    tabla de enjambre.py, y las filas de _filas_modulo van en ese mismo orden
+    (A0 → id 0 … A5 → id 5; en Variantes, V0 → id 0 …). Con el recorte de CPU,
+    Profundidad tiene cuatro modelos y seis filas: por posición, los huecos
+    seguirían cuadrando por casualidad hoy y dejarían de hacerlo el día que se
+    elijan variantes salteadas.
+    - Un modelo sin hueco lanza RuntimeError: sería un modelo sin sitio en
+      Panel 3, y la tabla copiada de enjambre.py habría dejado de coincidir.
+    - Un hueco sin modelo oculta su cuadrado y deja el texto vacío.
+
+    D156 — la accuracy es app.accuracy_mostrada, la de la época que enseña la
+    celda del modelo en Panel 1."""
+    clave = orq.motor.modulo_activo
+    modelos = orq.motor.modelos
+    if not modelos or clave not in _huecos_miniaturas:
+        return
+    n_huecos = _huecos_miniaturas[clave]
+    por_id = {}
+    for m in modelos:
+        if not 0 <= m["id"] < n_huecos:
+            raise RuntimeError(
+                f"_sincronizar_miniaturas: el modelo id={m['id']} "
+                f"({m['etiqueta']!r}) no tiene hueco en el módulo {clave!r}, "
+                f"que tiene {n_huecos}. La tabla de Panel 3 ha dejado de "
+                f"coincidir con la de enjambre.py (D157).")
+        por_id[m["id"]] = m
+    anchos = (_anchos_columnas_variantes() if clave == "variantes" else None)
+    for i in range(n_huecos):
+        base = f"{clave}_{i}"
+        m = por_id.get(i)
+        if m is None:
+            _pintar_miniatura(f"mini_{base}", "show", False)
+            _pintar_miniatura(f"txt_acc_{base}", "valor", "")
+            continue
+        color = tuple(m["color"])
+        _pintar_miniatura(f"mini_rect_{base}", "color", color)
+        _pintar_miniatura(f"mini_rect_{base}", "fill", color)
+        _pintar_miniatura(f"mini_{base}", "show", True)
+        acc = visual.formatear_accuracy(orq.accuracy_mostrada(m)).ljust(
+            config.ANCHO_TEXTO_ACCURACY)
+        if anchos is not None:
+            ancho = anchos[i % config.COLUMNAS_MINIATURAS_VARIANTES]
+            texto = f"{m['etiqueta'].ljust(ancho)} {acc}"
+        else:
+            texto = acc
+        _pintar_miniatura(f"txt_acc_{base}", "valor", texto)
 
 
 _ancho_logo_actual = {"valor": 0}

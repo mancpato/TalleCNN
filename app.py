@@ -997,6 +997,29 @@ def maximo_epoca_inspeccionable() -> int:
                for m in motor.modelos)
 
 
+def accuracy_mostrada(modelo_dict):
+    """D156 — La accuracy de test que enseña la miniatura de un modelo en
+    Panel 3, o None si todavía no hay época que enseñar.
+
+    ES LA DE LA ÉPOCA QUE ENSEÑA SU CELDA DE PANEL 1, y la regla no se copia:
+    se lee de modelo_dict["grad_cam_epoca"], que _aplicar_paquete escribe con
+    la época EFECTIVA de ese modelo —la de su mayor snapshot sin pasar de la
+    época inspeccionada, D48 y D51— y que es lo que rotula la celda. Así la
+    miniatura y la celda dicen siempre la misma época, también al rebobinar.
+
+    Se recorta además a estados.app.epoca y a la longitud del historial, por
+    la misma razón que D153: el hilo de entrenamiento puede ir por delante del
+    principal, y nunca se lee una época que este todavía no conoce.
+
+    Un modelo divergente se muestra igual: su estado ya lo dice la barra de su
+    celda. Solo lee: no toca la máquina de estados ni ningún hilo."""
+    epoca = min(modelo_dict["grad_cam_epoca"], estados.app.epoca,
+                len(modelo_dict["historial"]))
+    if epoca < 1:
+        return None
+    return modelo_dict["historial"][epoca - 1]["accuracy_test"]
+
+
 def tiempo_restante_s():
     """D153 — Segundos que faltan hasta las épocas máximas, estimados con
     visual.estimar_tiempo_restante (D152), o None si no hay con qué estimarlo:

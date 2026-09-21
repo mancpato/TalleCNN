@@ -1142,6 +1142,31 @@ VENTANA_TIEMPO_RESTANTE = 3        # épocas
 TEXTO_TIEMPO_RESTANTE = "Restante: <= {}"
 TEXTO_TIEMPO_RESTANTE_SIN_DATOS = "Restante: -"
 
+# D155-D157 — las miniaturas de modelo de §9.1, dentro de los controles de
+# módulo de Panel 3: un cuadrado del color del modelo y su accuracy de test.
+# El cuadrado es un rectángulo relleno en una lista de dibujo, no un carácter
+# (I17). El lienzo mide lo que una línea de texto, para que el cuadrado quede
+# centrado en ella sin hacer crecer la fila: Profundidad solo tiene 29 px de
+# holgura en la ventana mínima (D106). Tamaños provisionales.
+LADO_MINIATURA_MODELO = 10         # px del cuadrado
+ALTO_LIENZO_MINIATURA = 13         # px, el alto de una línea de texto
+# En las filas de Kernel, Filtros, Profundidad y Pooling el cuadrado salía más
+# alto que el texto de su fila; se baja este número de px sobre el centrado en
+# el lienzo. Provisional: decide la pantalla. Variantes no lo usa.
+DESPLAZAMIENTO_Y_MINIATURA = 2     # px hacia abajo
+# Espaciador entre la etiqueta de la casilla y el cuadrado, y entre el cuadrado
+# y la accuracy, en esas mismas filas. Se suma a la separación por defecto que
+# el grupo horizontal ya pone entre cada par de elementos.
+SEPARACION_MINIATURA_MODELO = 4    # px
+# La accuracy ocupa siempre este número de caracteres, rellenada con espacios,
+# para que la notación de Profundidad no se mueva cuando "-" pasa a "84.3%".
+# "100.0%" son 6. Supone una fuente de ancho fijo, como ANCHO_CHAR_ROTULO.
+ANCHO_TEXTO_ACCURACY = 6           # caracteres
+TEXTO_ACCURACY_SIN_DATOS = "-"     # D156 — época 0; ASCII por I17
+# D155 — Variantes: ocho huecos en dos filas de cuatro, debajo del recuento.
+COLUMNAS_MINIATURAS_VARIANTES = 4
+SEPARACION_HUECOS_VARIANTES = 16   # px entre dos huecos de la misma fila
+
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).
