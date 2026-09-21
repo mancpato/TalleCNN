@@ -1030,6 +1030,48 @@ def fijar_epoca_inspeccionada(epoca: int):
     motor.epoca_inspeccionada = epoca
 
 
+def fijar_epocas_max(n: int):
+    """D149 y D150 — fija las épocas máximas del entrenamiento. La llama ui.py
+    al soltar el deslizador de Panel 3.
+
+    D149 — REDONDEA AL PASO Y RECORTA AL RANGO: n va al múltiplo de
+    EPOCAS_MAX_PASO más cercano, con las mitades hacia arriba, y después a
+    [EPOCAS_MAX_MIN, EPOCAS_MAX_TOPE]. Dear PyGui no admite paso en el
+    deslizador, así que es aquí donde el paso existe.
+
+    D150 — QUÉ HACE SEGÚN EL ESTADO, como pide §9.3 de la especificación:
+    - en IDLE, solo escribe el valor, que el entrenamiento siguiente usará;
+    - en CONVERGED, escribe el valor y llama a reiniciar_enjambre(): un cambio
+      ahí pasa a IDLE y regenera el enjambre;
+    - en RUNNING y PAUSED lanza RuntimeError. El deslizador está deshabilitado
+      en esos dos estados, y como deshabilitar no bloquea la interacción en
+      Dear PyGui (I27), el callback de ui.py filtra antes de llamar. Llegar
+      aquí es un fallo de programa, no un gesto del alumno.
+    Si el valor redondeado es el que ya había, no hace nada más: soltar el
+    deslizador sin moverlo no debe regenerar un enjambre convergido.
+
+    Guarda de tipo con RuntimeError, en el estilo de seleccionar_modelo."""
+    if not isinstance(n, int) or isinstance(n, bool):
+        raise RuntimeError(
+            f"fijar_epocas_max: se esperaba un entero y llegó {n!r} "
+            f"({type(n).__name__}).")
+    if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
+        raise RuntimeError(
+            f"fijar_epocas_max: llamada en {estados.app.estado}, donde el "
+            f"deslizador está deshabilitado y el callback filtra (D150). "
+            f"Llegar aquí es un fallo de programa.")
+    paso = config.EPOCAS_MAX_PASO
+    # Múltiplo más cercano con las mitades hacia arriba, en aritmética entera:
+    # (2n + paso) // (2·paso) es floor(n/paso + 1/2).
+    redondeado = (2 * n + paso) // (2 * paso) * paso
+    valor = min(max(redondeado, config.EPOCAS_MAX_MIN), config.EPOCAS_MAX_TOPE)
+    if valor == estados.app.epocas_max:
+        return
+    estados.app.epocas_max = valor
+    if estados.app.en_estado(estados.CONVERGED):
+        reiniciar_enjambre()
+
+
 def fijar_mostrar_curvas_test(valor: bool):
     """D137 — fija si Panel 2 dibuja las curvas de test. La llama ui.py desde la
     casilla "Mostrar curvas de test" de Panel 3, directamente desde el

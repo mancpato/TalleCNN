@@ -899,10 +899,10 @@ TIPOS_DESHABILITABLES = ("mvButton", "mvCombo", "mvSliderInt", "mvText",
                          "mvCheckbox")
 
 # ── §9.1 Panel 3 — casilla de curvas de test ────────────────────────────────
-# Etiqueta de la casilla que conmutará las curvas de test de Panel 2. Aquí y no
-# incrustada en ui.py porque es texto que se ve. La casilla está inerte (D94) y
-# nace DESMARCADA aunque §9.1 la dibuje marcada: Panel 2 todavía no dibuja
-# ninguna curva, y marcada afirmaría algo que la pantalla desmiente (D96).
+# Etiqueta de la casilla que conmuta las curvas de test de Panel 2. Aquí y no
+# incrustada en ui.py porque es texto que se ve. Desde D137 la casilla funciona
+# y nace MARCADA, como la dibuja §9.1; hasta entonces estuvo inerte (D94) y
+# desmarcada (D96), porque Panel 2 no dibujaba ninguna curva.
 ETIQUETA_MOSTRAR_TEST = "Mostrar curvas de test"
 
 # ── §9.2 Controles por módulo, segunda tanda del armazón ────────────────────
@@ -1121,6 +1121,15 @@ SNAPSHOT_CADA_N    = 1      # guardar state_dict cada N épocas (rango §3.6: 1�
 # workers y n_train=10000). Contra la base de proyección del benchmark de
 # §3.5 (50 épocas): Fashion-MNIST 23.6→14.2 min, EMNIST 47.7→28.6 min.
 MAX_EPOCAS_DEFECTO = 30
+
+# D149 — el rango y el paso del deslizador de épocas máximas de Panel 3 (§5.3
+# del plan: de 10 a 100, de 5 en 5). El rango anterior, de 10 a 1000, nunca se
+# decidió: con el deslizador de 220 px daba unas 4.5 épocas por píxel, y no se
+# podía acertar un valor redondo. Dear PyGui no admite paso en add_slider_int,
+# así que el paso se aplica REDONDEANDO AL SOLTAR, en app.fijar_epocas_max.
+EPOCAS_MAX_MIN  = 10
+EPOCAS_MAX_TOPE = 100
+EPOCAS_MAX_PASO = 5
 
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.

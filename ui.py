@@ -78,14 +78,26 @@ def cb_escala_panel2(sender, app_data):
 
 
 def cb_epocas_max_soltar(sender, app_data):
-    """on_deactivated_after_edit — confirma el valor solo al soltar."""
+    """on_deactivated_after_edit — confirma el valor SOLO AL SOLTAR, no durante
+    el arrastre: en CONVERGED cada confirmación regenera el enjambre (D150), y
+    confirmar por fotograma lo regeneraría decenas de veces.
+
+    D150 — EN RUNNING Y PAUSED VUELVE SIN LLAMAR AL MOTOR. El deslizador está
+    deshabilitado ahí, pero deshabilitar no bloquea la interacción (I27) y no
+    consta que silencie este manejador, que no es el callback del widget. Es
+    la barrera de _cb_deslizador_epoca: un gesto del alumno no puede tumbar la
+    aplicación, y app.fijar_epocas_max lanzaría. El valor arrastrado lo
+    deshace _sincronizar_epocas_max.
+
+    DESPUÉS DE LLAMAR AL MOTOR SE INVALIDA LA CACHÉ DEL VALOR PINTADO. Si el
+    alumno suelta en 31 estando en 30, el redondeo da 30, el estado no cambia y
+    la caché diría que no hay nada que escribir: el deslizador se quedaría
+    mostrando 31. Invalidada, el fotograma siguiente escribe el 30."""
+    global _ultimo_valor_epocas_max
     if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
-        # Cambiar épocas máx. a medio entrenamiento no tiene efecto
-        # inmediato; se respeta hasta el próximo reinicio del enjambre.
-        estados.notificar(estados.MSG_CAMBIO_IGNORADO)
-        dpg.set_value("slider_epocas_max", estados.app.epocas_max)
         return
-    estados.app.epocas_max = dpg.get_value("slider_epocas_max")
+    orq.fijar_epocas_max(dpg.get_value("slider_epocas_max"))
+    _ultimo_valor_epocas_max = None
 
 
 # Último valor aplicado a cada widget de control (D44). sincronizar_controles
@@ -93,6 +105,11 @@ def cb_epocas_max_soltar(sender, app_data):
 # por frame para reescribir lo que ya estaba puesto.
 _ultima_etiqueta_btn = None
 _ultimo_show_reiniciar = None
+# D150 — lo último aplicado al deslizador de épocas máximas: si está
+# habilitado, y el valor de estados.app.epocas_max que se escribió. None =
+# todavía nada, o invalidado por cb_epocas_max_soltar.
+_ultimo_enabled_epocas_max = None
+_ultimo_valor_epocas_max = None
 
 # Ancho de `grp_barra_izquierda` con el que se calculó por última vez el
 # espaciador que empuja el logo a la derecha. None = todavía ninguno.
@@ -253,6 +270,44 @@ def _sincronizar_modulo_activo():
     _modulo_pintado = activo
 
 
+def _sincronizar_epocas_max():
+    """D150 y D151 — Refleja en el deslizador de épocas máximas si está
+    habilitado y su valor, desde el estado. La llama sincronizar_controles una
+    vez por fotograma.
+
+    SE DESHABILITA EN RUNNING Y PAUSED, Y ESO NO ES LA BARRERA. El atenuado
+    comunica que ahí no se puede cambiar, pero deshabilitar no bloquea la
+    interacción en Dear PyGui (I27): el deslizador se arrastra igual. La
+    barrera real son dos cosas, las mismas que usa el deslizador temporal:
+    el filtro de cb_epocas_max_soltar, que vuelve sin llamar al motor, y el
+    repintado contra el widget de aquí abajo. El precedente es
+    _cb_deslizador_epoca con _sincronizar_deslizador (D113).
+
+    - DESHABILITADO, SE COMPARA CONTRA EL VALOR LEÍDO DEL WIDGET, como D113: si
+      el alumno lo arrastra, el widget cambia y la caché no se enteraría; así
+      se reescribe en el fotograma siguiente.
+    - HABILITADO, en IDLE y CONVERGED, CACHÉ SOBRE estados.app.epocas_max: ahí
+      manda el alumno, y comparar contra el widget pelearía con su mano
+      mientras arrastra. cb_epocas_max_soltar la invalida al soltar (el caso de
+      31 → 30)."""
+    global _ultimo_enabled_epocas_max, _ultimo_valor_epocas_max
+    tag = "slider_epocas_max"
+    if not dpg.does_item_exist(tag):
+        return
+    habilitado = estados.app.en_estado(estados.IDLE, estados.CONVERGED)
+    if habilitado != _ultimo_enabled_epocas_max:
+        dpg.configure_item(tag, enabled=habilitado)
+        _ultimo_enabled_epocas_max = habilitado
+    valor = estados.app.epocas_max
+    if not habilitado:
+        if dpg.get_value(tag) != valor:
+            dpg.set_value(tag, valor)
+        _ultimo_valor_epocas_max = valor
+    elif valor != _ultimo_valor_epocas_max:
+        dpg.set_value(tag, valor)
+        _ultimo_valor_epocas_max = valor
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -269,8 +324,8 @@ def sincronizar_controles():
     estado, con caché de idempotencia** (D44). Todo control que se conecte se
     escribe así.
 
-    **Alternativa rechazada: el callback que se autocorrige**, que es como
-    funciona hoy `slider_epocas_max` con `cb_epocas_max_soltar`. Se rechaza por
+    **Alternativa rechazada: el callback que se autocorrige**, como funcionaba
+    `slider_epocas_max` con `cb_epocas_max_soltar` hasta D151. Se rechaza por
     dos motivos y el primero es dirimente: **un control inerte no tiene
     callback donde agarrarse**. Los cuatro controles de la barra global y los
     cinco botones de módulo nacen sin `callback=`, así que si la sincronización
@@ -278,9 +333,10 @@ def sincronizar_controles():
     la única fuente de verdad —D31 y D44 lo fijaron para la máquina de
     estados— y un control que se corrige a sí mismo tiene una segunda.
 
-    `slider_epocas_max` **queda como la excepción documentada**, no como la
-    mitad de un empate: funciona, y reescribirlo no entraba en esta tanda.
-    Esto cierra la nota diferida de §4.3 que decía que quien añadiera el cuarto
+    `slider_epocas_max` **fue la excepción documentada, y D151 la cerró**:
+    desde §5.3 el deslizador se repinta por fotograma desde el estado, en
+    _sincronizar_epocas_max, y su callback ya no se corrige a sí mismo. Esto
+    cierra la nota diferida de §4.3 que decía que quien añadiera el cuarto
     widget de Panel 3 no tendría una regla que seguir. Ya la tiene, y es ésta.
 
     LOS CINCO BOTONES DE MÓDULO YA ESTÁN AQUÍ, por _sincronizar_modulo_activo
@@ -302,6 +358,8 @@ def sincronizar_controles():
     _sincronizar_deslizador()
     # El resaltado del módulo activo y el juego de casillas de Panel 3 (D123).
     _sincronizar_modulo_activo()
+    # El deslizador de épocas máximas (D150, D151).
+    _sincronizar_epocas_max()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -338,7 +396,8 @@ def construir_panel3_controles():
             dpg.add_slider_int(tag="slider_epocas_max",
                                label="Épocas máx.",
                                default_value=estados.app.epocas_max,
-                               min_value=10, max_value=1000, width=220)
+                               min_value=config.EPOCAS_MAX_MIN,
+                               max_value=config.EPOCAS_MAX_TOPE, width=220)
             # D107 — LA CASILLA DE CURVAS DE TEST VA EN LA FILA DEL DESLIZADOR,
             # a su derecha, y no debajo como dibuja §9.1. Es una desviación
             # deliberada del esquema: una fila propia gastaría unos 19 px de
