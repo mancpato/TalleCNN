@@ -49,6 +49,8 @@ Ninguna UI de visualización todavía: `gradcam.py` corre por consola.
   §11.1 Kernel (3 colores), §11.2 Filtros (4), §11.3 Profundidad (6),
   §11.4 Pooling (3), §11.5 Variantes (8)
 - Colores de estado: `COLOR_DIVERGENTE` #E24B4A, `COLOR_J_ESTRELLA` #cc0000
+  ⚠️ **Desde D142, `COLOR_J_ESTRELLA` es gris, (110, 110, 110, 255)**, y vive
+  con los colores de Panel 2: el rojo era el de la divergencia.
 - Zona de notificación §9.4 prototipada: fondo amarillo suave
   `(255,248,225,230)`, texto `#555555`; `bind_item_theme` aplicado
   correctamente sobre `child_window` (no sobre group interior)
@@ -4395,6 +4397,44 @@ unos 10 px y Miguel ve los dos pares de curvas parecidos. El arnés daba 0.129 y
 0.162 para la semilla 42, con cinco modelos por semilla y otro orden de lotes,
 así que no es la misma corrida. El dibujo no altera la brecha: pone cada valor
 en su altura.
+
+### Etapa 5, §5.1 (c) — Panel 2: época inspeccionada y J* (D140–D142) ✅ CERRADA
+
+Un commit de código: `0ab5c63`.
+
+#### D140 — la línea vertical de la época inspeccionada
+
+En `motor.epoca_inspeccionada` (§4.5 de la especificación), 1 px, gris más
+oscuro que la rejilla, encima de la rejilla y debajo de las curvas. La clave de
+repintado lleva la época inspeccionada como octavo campo. **Aspecto
+provisional**: ni la especificación ni TalleRNA lo fijan.
+
+#### D141 — la línea horizontal J*
+
+Solo en CONVERGED: el menor J_test finito de los modelos no divergentes, sobre
+todas sus épocas (`visual.j_estrella`). Se dibuja con o sin la casilla de curvas
+de test, entra en el rango vertical y va punteada, con guiones y huecos de 4 px
+y el rótulo "J*" encima, como en TalleRNA. La clave lleva el estado de la
+aplicación como noveno campo, porque el paso a CONVERGED puede no mover ninguna
+longitud de historial.
+
+#### D142 — J* va en gris, no en el #cc0000 de §8.1
+
+El rojo es el color de la divergencia en la barra de estado de Panel 1, y un
+color en dos papeles enseña algo falso (D85). Decidido por Miguel. Había una
+`COLOR_J_ESTRELLA` roja en el bloque del vocabulario de estado de `config.py`;
+se quita, para que la constante quede definida una sola vez.
+
+#### Lo observado
+
+Miguel, en pantalla, con Fashion-MNIST, semilla 42, módulo Kernel y GPU: en
+RUNNING la línea vertical avanza con cada época; en PAUSED, con el deslizador en
+la época 3 de 9, la línea está en la época 3 (captura); al llegar a CONVERGED,
+sin tocar nada, aparece J* con su rótulo; con la casilla de test marcada, J*
+toca el punto más bajo de una curva punteada; al pulsar Reiniciar desaparecen
+las dos líneas. Claude Code: `py_compile` de los tres archivos, grep de cada
+cambio en disco, e import de `config` que confirma una sola `COLOR_J_ESTRELLA`,
+con valor (110, 110, 110, 255).
 
 ---
 

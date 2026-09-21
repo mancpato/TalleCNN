@@ -698,7 +698,9 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > vertical que sigue a las curvas, en `83ccc2b` y `5d86ffd` (D125–D134).
 >
 > ✅ **§5.1 (b) HECHA**: curvas de test y su casilla, en `e8ca99d` (D137–D139).
-> **Lo siguiente es §5.1 (c).**
+>
+> ✅ **§5.1 (c) HECHA**: línea de la época inspeccionada y J*, en `0ab5c63`
+> (D140–D142). **Lo siguiente es §5.1 (d).**
 >
 > **Deuda viva**: en pantalla nada relaciona el color de un modelo con su
 > hiperparámetro; la etiqueta se cayó de la celda (D80), que remite a la leyenda
@@ -724,9 +726,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > y el eje fijo se abandonó por D131.
 >
 > ✅ **Subtarea (b) HECHA** en `e8ca99d` (D137–D139): curvas de test punteadas y
-> la casilla de Panel 3, habilitada y nacida marcada. Quedan:
+> la casilla de Panel 3, habilitada y nacida marcada.
 >
-> - **(c)** línea vertical de la época inspeccionada y J*;
+> ✅ **Subtarea (c) HECHA** en `0ab5c63` (D140–D142): línea vertical de la época
+> inspeccionada y J*, en gris y no en rojo (D142). Queda:
+>
 > - **(d)** conmutadores pérdida/accuracy y lineal/log.
 >
 > **Pendiente, sin decidir: el punto de la época cero.** La red sin entrenar da

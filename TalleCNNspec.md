@@ -1085,6 +1085,9 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 > `app._seguir_epoca_actual` la iguala a la actual (D115). Al lado del slider hay
 > un rótulo "época e / máx". **La línea vertical en Panel 2 no existe** hasta la
 > Etapa 5.
+>
+> ⚠️ **Actualizado: la línea vertical en Panel 2 existe desde `0ab5c63`** (D140),
+> en `motor.epoca_inspeccionada`.
 
 ---
 
@@ -1109,6 +1112,11 @@ Franja horizontal entre el nivel inferior y el carrete de clases. Permite al alu
 > (20 %, 1 px); la línea genérica "opacidad 40 %" no la usa ningún estado. La
 > casilla "Mostrar curvas de test" vive en Panel 3 y **nace marcada** (D137).
 > Con ella marcada, el eje vertical incluye J_test (D139).
+>
+> ⚠️ **Corregido — D141, D142: LA LÍNEA J*.** Va en **gris** y no en `#cc0000`
+> (D142): el rojo es el de la divergencia en la barra de estado de Panel 1. Se
+> calcula sobre los modelos **no divergentes** y entra en el rango vertical, para
+> que nunca quede fuera del área (D141).
 
 ### 8.2 Eje Y — escala inicial
 
