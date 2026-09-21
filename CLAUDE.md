@@ -192,10 +192,16 @@ experimentos/     arneses y andamios, desechables
 de citar cualquier cosa de aquí. Es la única parte del archivo que hay que
 actualizar al cerrar cada subtarea.
 
-**ESTAMOS EN LA ETAPA 5, y lo siguiente es Panel 2** (§5.1 del plan). La primera
-subtarea de la etapa está cerrada: **los cinco botones de módulo funcionan**, en
-tres commits de código —`9fac003` (D118, D119), `9148f16` (D120, D121) y
-`6589574` (D122–D124)—. Desde D118 **los callbacks corren en el hilo del bucle
+**ESTAMOS EN LA ETAPA 5, y lo siguiente es Panel 2, subtarea (b)**: las curvas
+de test y su casilla (§5.1 del plan). La subtarea (a) de Panel 2 está cerrada en
+`83ccc2b` y `5d86ffd` (D125–D134): marco, ejes y una curva de J_train por
+modelo, con el eje vertical siguiendo a las curvas. **El módulo Kernel a cuatro
+modelos (D136) está decidido y sin implementar** (§5.8 del plan). Los arneses de
+medición que respaldan D135 y D136 están en `255923a`.
+
+Antes se cerró la primera subtarea de la etapa: **los cinco botones de módulo
+funcionan**, en tres commits de código —`9fac003` (D118, D119), `9148f16` (D120,
+D121) y `6589574` (D122–D124)—. Desde D118 **los callbacks corren en el hilo del bucle
 de dibujo**, así que pueden llamar al motor directamente; desde D119
 `app.cerrar()` se llama después del bucle y no desde el callback de salida.
 Queda sin mirar el aviso "Módulo cambiado".
@@ -230,11 +236,6 @@ aumentado (I32), por D121.
 establecer**: el desplegable de conjunto de datos **sigue mostrando un solo
 elemento** (I28), con el cableado comprobado. La del botón del módulo activo que
 no se distinguía (I29) está **cerrada por síntoma y no por causa**.
-
-**Arneses desfasados por §4.5**: `verificar_42c2.py` tiene cuatro casos caídos
-por la época inspeccionada y uno que ya caía, y sale con código cero aunque
-falle; sobre `verificar_carrera_snapshots.py` queda una sospecha de cobertura
-sin comprobar. Detalle en las notas diferidas de `PROGRESO.md`.
 
 Lo que quedó **fuera de §4.4 y es subtarea propia, no deuda**: el sub-panel del
 autoencoder, porque el paquete visual no transporta la reconstrucción, y el

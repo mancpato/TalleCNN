@@ -4204,6 +4204,155 @@ el hilo; y la liberación de alias en la rejilla no tiene control negativo propi
 —que el alias revienta sin liberarse está medido en la galería, no en la
 rejilla—.
 
+### Etapa 5, §5.1 (a) — Panel 2: marco, ejes y curva de J_train (D125–D134) ✅ CERRADA
+
+Dos commits de código: `83ccc2b` (D125–D130) y `5d86ffd` (D131–D134). Panel 2
+dibuja el marco, la rejilla, los dos ejes con sus etiquetas y una polilínea de
+J_train por modelo con el color de identidad del módulo. Faltan las curvas de
+test, la línea de la época inspeccionada, J* y los conmutadores: son (b), (c) y
+(d) de §5.1 del plan.
+
+#### D125 — el eje vertical, fijo de 0 a log(K)·1.05 — ⚠️ REVISADA POR D131
+
+K es el número de clases del conjunto cargado; log(K) es la pérdida de una red
+que reparte la probabilidad por igual, más un 5 % de aire. Se prefirió a
+autoescalar porque así dos capturas de momentos distintos son comparables y un
+modelo divergente no aplasta a los demás. La regla que escribían la
+especificación y el plan —el mayor J_train de la época cero— no es calculable:
+el historial arranca en la época 1.
+
+**Revisada por D131** tras verla en pantalla: con el módulo Kernel, las tres
+curvas quedaban separadas por el 0.74 % del alto del eje y no se distinguían.
+
+#### D126 — el eje horizontal crece
+
+Máximo de épocas por 1.08, con un suelo de 10 que permite dibujar el marco desde
+IDLE. El máximo sale de las series que se dibujan y no de
+`app.maximo_epoca_inspeccionable()`, que lee `estados.app.epoca`: esa época no
+está en la clave de repintado y se mueve un fotograma después de que el
+historial crezca.
+
+#### D127 — el texto de los ejes va a tamaño 13
+
+Para alinear las etiquetas hay que saber cuánto mide el texto, y el ancho por
+carácter (`ANCHO_CHAR_ROTULO`) solo está medido a tamaño 13. A otro tamaño la
+alineación saldría mal sin ningún aviso.
+
+#### D128 — el recorte de las curvas, en espacio de valores — ⚠️ AMPLIADA POR D133
+
+Las curvas se recortan antes de convertir a píxeles, y la curva se parte ante un
+valor no finito: `paso_modelo` anexa las métricas antes de que
+`verificar_divergencia` mire la época, así que un J_train NaN queda en el
+historial. Recortaba solo contra el techo, apoyado en dos suposiciones: que el
+eje horizontal contiene todas las épocas, y que nada se sale por abajo porque las
+magnitudes son no negativas. La segunda cayó con D131.
+
+#### D129 — la clave de repintado de Panel 2
+
+Cinco campos: el token de vigencia visual, la firma del enjambre, la tupla de
+longitudes de historial, el modelo seleccionado y el modelo bajo el ratón. Las
+longitudes detectan que una curva creció y también que menguó, al revertir una
+época abortada (D30). El token cubre el cambio de conjunto de datos. El campo
+del ratón no lo escribe nadie todavía: lo escribirá §5.2. D134 añade un sexto.
+
+#### D130 — la banda de los conmutadores se reserva ya
+
+Un grupo vacío con un espaciador de 19 px, creado antes que la lista de dibujo,
+para que las curvas no encojan el día que lleguen los conmutadores de (d) y los
+juicios visuales hechos entre medias no queden hechos al tamaño equivocado. Los
+19 px están medidos para una fila de deslizador y supuestos para una de
+casillas.
+
+#### D131 — el eje vertical sigue a las curvas (revisa D125)
+
+Del mínimo al máximo de los valores finitos de las series dibujadas, con un
+margen del 5 % de la amplitud, de 0.01 si la amplitud es cero, y sin bajar de
+cero. Es la regla de TalleRNA. `visual.techo_perdida` no desaparece: pasa a ser
+el respaldo cuando no hay ningún valor finito, y con él el marco se dibuja desde
+IDLE. Las dos objeciones de D125 se aceptan como coste —las capturas dejan de
+ser comparables y el panel se mueve cada época— frente a un panel que no
+distingue lo que existe para distinguir. Las etiquetas del eje eligen de 3 a 5
+decimales según el paso entre marcas; por debajo de unas cinco diezmilésimas de
+amplitud vuelven a repetirse, y se acepta. `MARGEN_IZQ_PANEL2` pasa de 42 a 54.
+
+#### D132 — los divergentes se dibujan pero no entran en el rango
+
+Una pérdida que explota arrastraría el techo y aplastaría a los demás. Se
+excluyen del cálculo, no del dibujo: su curva se ve recortada en el borde, como
+pide §8.2. Es la regla que §10.1 aplica a las tarjetas de Panel 4.
+
+#### D133 — el recorte es contra una banda (amplía D128)
+
+Con el suelo flotando, un modelo excluido del rango puede caer por debajo, así
+que se recorta por arriba y por abajo, y la función pasa de `recortar_por_techo`
+a `recortar_por_banda` para que el nombre no mienta. De las dos suposiciones de
+D128 sobrevive la del eje horizontal.
+
+#### D134 — la clave de repintado gana la tupla de estados
+
+El rango depende de qué modelos son divergentes, y eso no se deduce de los otros
+cinco campos: la muerte por falta de memoria marca 'divergente' sin anexar la
+época, porque `paso_modelo` aborta antes del append. En los otros caminos a un
+estado terminal el campo es redundante, y por eso parece de sobra al leerlo.
+
+#### Lo observado
+
+Las observaciones de pantalla son de Miguel. En `83ccc2b`, Kernel sobre
+Fashion-MNIST con nueve épocas: marco, ejes, tres curvas, redimensionado y
+resaltado al cambiar de modelo; y el límite de D125, con los J_train de la época
+9 en 0.3020, 0.2866 y 0.2840. En `5d86ffd`, con once épocas: las tres curvas
+separadas, la del seleccionado más gruesa y encima, el eje vertical entre 0.218 y
+0.950 con seis marcas a tres decimales y el horizontal hasta 12; en IDLE, el
+marco con "Sin datos". Claude Code ejercitó las funciones puras de `visual.py`
+desde consola, sin archivo: divergente que no mueve el rango, respaldo sin
+valores, banda de 0.02 con valores iguales, decimales de 3 a 5 y el recorte
+contra el suelo y ante un NaN.
+
+### Mediciones de `255923a` — dos decisiones sobre qué dibujar (D135, D136)
+
+Dos arneses en `experimentos/`: `medir_perdida_por_lote.py` y
+`medir_kernels.py`. Los promedios de las épocas 11 a 15, la brecha semilla a
+semilla y la comparación de separación contra ruido los calculó Claude en la
+conversación de diseño a partir de los CSV; no están en la salida de los
+scripts.
+
+#### D135 — el historial sigue siendo por época
+
+No se registran métricas por lote. Entre el 84 y el 88 % del descenso de cinco
+épocas ocurre dentro de la primera, pero dentro de una época la separación entre
+modelos (0.070–0.085) es menor que el ruido de un lote al siguiente
+(0.097–0.124), con un cociente estable de 0.7. Muestrear por lote enseñaría
+ruido y no diferencias entre modelos. El invariante época = longitud del
+historial no se toca.
+
+#### D136 — el módulo Kernel pasa a cuatro modelos: 1×1, 3×3, 5×5 y 5×7 — DECIDIDA Y NO IMPLEMENTADA
+
+Descartado añadir 7×7 y 9×9. El mensaje de `255923a` dice "no se amplía el
+módulo Kernel": se refería a esos dos, y D136 lo sustituye en parte.
+
+Evidencia: `medir_kernels.py`, tres semillas (42, 43, 44), quince épocas, media
+de las épocas 11 a 15. El 1×1 se corrió con el mismo script y la lista reducida
+a `[(1,1)]`, desde una copia temporal fuera del repositorio; su CSV no se
+versiona.
+
+| kernel | accuracy test (42, 43, 44) | brecha J_test − J_train |
+|---|---|---|
+| 1×1 | 84.85 · 84.32 · 84.09 | 0.060 · 0.054 · 0.047 |
+| 3×3 | 86.82 · 87.10 · 86.93 | 0.129 · 0.101 · 0.110 |
+| 5×5 | 87.42 · 87.30 · 87.21 | 0.141 · 0.143 · 0.139 |
+| 5×7 | 87.05 · 87.23 · 87.06 | 0.162 · 0.169 · 0.151 |
+| 7×7 | 87.59 · 87.04 · 86.77 | 0.174 · 0.161 · 0.163 |
+| 9×9 | 87.26 · 87.03 · 86.74 | 0.164 · 0.164 · 0.179 |
+
+De 1×1 a 3×3 se ganan 2.5 pp de accuracy, y la peor semilla del 3×3 supera a la
+mejor del 1×1; de 3×3 a 9×9 la accuracy no se mueve (0.36 pp, dentro del ruido
+de semilla). La brecha crece en tres escalones sin solape —3×3, 5×5, 5×7— y se
+aplana después. J_test medio forma una U: 0.430, 0.371, 0.368, 0.381, 0.378,
+0.387, con el fondo en 3×3–5×5. El 1×1 subajusta y los grandes memorizan: el
+equilibrio entre sesgo y varianza en un solo módulo. Cuatro modelos caben en el
+tope de CPU (4). El 1×1 no mira píxeles vecinos: es el dato crudo mezclado por
+canal, y la información espacial solo entra por el pooling y la cabeza FC.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)

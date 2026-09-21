@@ -370,6 +370,9 @@ Fenómenos observables: campo receptivo creciente con kernel grande (el modelo "
 
 El kernel 5×7 es asimétrico (ancho × alto en convención PyTorch: height×width = 5×7). Pedagógicamente ilustra que los kernels no necesitan ser cuadrados.
 
+> ⚠️ **Cambio decidido a cuatro modelos, pendiente de implementar: D136**
+> (añade el 1×1). Esta sección describe el módulo tal como funciona hoy.
+
 ### 6.2 Módulo — Filtros
 
 | Parámetro | Valor |
@@ -1108,6 +1111,14 @@ y_max = max(J_train_epoch0 entre todos los modelos) × 1.05
 y_min = 0
 ```
 No se re-escala durante el entrenamiento. Si alguna curva sale del rango (modelo divergente), se corta en el borde visible.
+
+> ⚠️ **Corregido — D131, D132: EL EJE Y YA NO SE FIJA, SIGUE A LAS CURVAS.** La
+> regla de arriba no es calculable: el historial empieza en la época 1 y de la
+> época 0 solo hay snapshot de pesos. El eje va del mínimo al máximo de los
+> valores finitos de los modelos no divergentes, con un 5 % de margen, y se
+> recalcula cada vez que las curvas cambian. Si no hay ningún valor, el respaldo
+> es `[0, log(K) × 1.05]`, con K el número de clases. Los modelos divergentes se
+> siguen dibujando, recortados en el borde (D133).
 
 ### 8.3 Interacción
 

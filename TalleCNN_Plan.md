@@ -693,6 +693,10 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > **Queda sin ejercitar** de esa subtarea: el aviso "Módulo cambiado", que no se
 > miró en pantalla, y la guarda de `cambiar_modulo` para cuando `detener()` no
 > consigue parar el hilo.
+>
+> ✅ **§5.1 (a) HECHA**: marco, ejes, una curva de J_train por modelo y eje
+> vertical que sigue a las curvas, en `83ccc2b` y `5d86ffd` (D125–D134).
+> **Lo siguiente es §5.1 (b).**
 
 ### 5.1 Panel 2 — curvas de pérdida y accuracy
 
@@ -705,6 +709,20 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - Modelo en hover: opacidad 80%
 - Línea vertical de epoch inspeccionado (sincronizada con slider de Panel 1)
 - Línea punteada horizontal J*: aparece en CONVERGED
+
+> ⚠️ **Subtarea (a) HECHA** en `83ccc2b` y `5d86ffd` (D125–D134): marco, ejes,
+> una curva de J_train por modelo con grosores de seleccionado y resto, y eje
+> vertical que **sigue a las curvas** (D131, D132). La línea "Eje Y fijado al
+> inicio" de arriba ya no vale: la regla de la época cero no es calculable (D125)
+> y el eje fijo se abandonó por D131. Quedan:
+>
+> - **(b)** curvas de test y su casilla;
+> - **(c)** línea vertical de la época inspeccionada y J*;
+> - **(d)** conmutadores pérdida/accuracy y lineal/log.
+>
+> **Pendiente, sin decidir: el punto de la época cero.** La red sin entrenar da
+> log(K) a la milésima (`255923a`), pero dibujar un valor teórico como si fuera
+> dato choca con D96. Se decide en su momento.
 
 ### 5.2 Hover cruzado entre paneles
 
@@ -752,6 +770,16 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - Tres etiquetas "mejor modelo": mayor accuracy_test, convergió antes, más estable (σ últimas 5 épocas)
 - Histograma de barras: una por modelo, ordenadas por accuracy_test descendente, barras rojas para divergentes
 - Tabla de ranking: solo en CONVERGED, columnas según §10.4
+
+### 5.8 Módulo Kernel a cuatro modelos (D136)
+
+Decidida y sin implementar: el módulo Kernel pasa a 1×1, 3×3, 5×5 y 5×7.
+Evidencia en `PROGRESO.md` (D136) y en `experimentos/medir_kernels.py`
+(`255923a`). Fuera de §5.1.
+
+- Lista de kernels de `enjambre._enjambre_kernel`
+- Color y etiqueta del 1×1 en `config.py`, respetando la exclusividad de los colores de estado (D85)
+- Reescribir §6.1 de la especificación
 
 ---
 
