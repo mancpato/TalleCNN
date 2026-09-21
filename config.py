@@ -596,6 +596,22 @@ ALFA_CURVA_RESTO          = 128
 # durante toda la primera época y se leería como que está roto.
 RADIO_PUNTO_CURVA_PANEL2 = 2
 
+# D138 — Grosores y opacidades de la curva de TEST, de §8.1 de la
+# especificación, por estado: seleccionada al 100 % y 1.5 px; bajo el ratón,
+# 204, el mismo 80 % que su curva de train; el resto al 20 % y 1 px. La línea
+# genérica "opacidad 40 %" de §8.1 no la usa ningún estado. PROVISIONAL hasta
+# verla en pantalla.
+ALFA_TEST_SELECCIONADA   = 255
+ALFA_TEST_HOVER          = 204
+ALFA_TEST_RESTO          = 51
+GROSOR_TEST              = 1.0
+GROSOR_TEST_SELECCIONADA = 1.5
+# D138 — la curva de test va PUNTEADA, como en TalleRNA: guiones de 3 px y
+# huecos de 3 px. Dear PyGui 2.3.1 no tiene líneas punteadas, así que la
+# trocea visual.trocear_en_guiones y cada guion es un draw_line.
+LARGO_GUION_TEST = 3
+HUECO_GUION_TEST = 3
+
 # Colores. Los ejes y el texto REUSAN el tema y no llevan constante nueva: ejes
 # con COLOR_BORDE y etiquetas con COLOR_ATENUADO. Los dos nuevos conservan la
 # relación que establece TalleRNA —rejilla más clara que los ejes, área de

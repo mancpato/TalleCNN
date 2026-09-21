@@ -60,6 +60,12 @@ class EstadoMotor:
         self.modelos = None
         self.modelo_seleccionado = 0
         self.modelo_hover = None
+        # D137 — ¿dibuja Panel 2 las curvas de test? Preferencia de
+        # visualización, como la época inspeccionada: nace en True porque §9.1
+        # dibuja la casilla marcada, y NO se reinicia al regenerar el enjambre
+        # ni al cambiar de conjunto de datos. Solo la escribe
+        # fijar_mostrar_curvas_test.
+        self.mostrar_curvas_test = True
 
         # Hilo de entrenamiento (D19) y su señal de parada cooperativa.
         self.hilo = None
@@ -1015,6 +1021,26 @@ def fijar_epoca_inspeccionada(epoca: int):
             f"cada modelo a su último snapshot y el rótulo diría una época "
             f"que el enjambre no ha alcanzado.")
     motor.epoca_inspeccionada = epoca
+
+
+def fijar_mostrar_curvas_test(valor: bool):
+    """D137 — fija si Panel 2 dibuja las curvas de test. La llama ui.py desde la
+    casilla "Mostrar curvas de test" de Panel 3, directamente desde el
+    callback: desde D118 los callbacks corren en el hilo del bucle de dibujo.
+
+    No toca la máquina de estados, ni el token de vigencia visual, ni ningún
+    hilo: cambia qué dibuja Panel 2, que lleva este campo en su clave de
+    repintado (D139). Funciona en cualquier estado.
+
+    Guarda con RuntimeError y no assert, en el estilo de seleccionar_modelo. Un
+    valor que no sea bool —un 0, un None, el `sender` pasado por error— se
+    leería como verdadero o falso sin que nada lo denunciara.
+    """
+    if not isinstance(valor, bool):
+        raise RuntimeError(
+            f"fijar_mostrar_curvas_test: se esperaba un bool y llegó "
+            f"{valor!r} ({type(valor).__name__}).")
+    motor.mostrar_curvas_test = valor
 
 
 def _vigilar_hilo_visual():

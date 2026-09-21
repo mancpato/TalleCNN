@@ -1172,6 +1172,70 @@ def grosor_curva(es_seleccionado: bool) -> float:
     return config.GROSOR_CURVA_PANEL2
 
 
+def alfa_curva_test(es_seleccionado: bool, es_hover: bool) -> int:
+    """D138 — Opacidad de una curva de TEST según §8.1, con la misma prioridad
+    que alfa_curva: seleccionada, bajo el ratón, resto. La rama del ratón
+    tampoco se ejercita hasta §5.2."""
+    if es_seleccionado:
+        return config.ALFA_TEST_SELECCIONADA
+    if es_hover:
+        return config.ALFA_TEST_HOVER
+    return config.ALFA_TEST_RESTO
+
+
+def grosor_curva_test(es_seleccionado: bool) -> float:
+    """D138 — Grosor de una curva de test según §8.1."""
+    if es_seleccionado:
+        return config.GROSOR_TEST_SELECCIONADA
+    return config.GROSOR_TEST
+
+
+def trocear_en_guiones(puntos_px, largo: float, hueco: float) -> list:
+    """D138 — Parte una polilínea en los guiones de una línea punteada, porque
+    Dear PyGui 2.3.1 no dibuja líneas punteadas. `puntos_px` son los vértices
+    en PÍXELES, ya convertidos; devuelve una lista de segmentos ((x0, y0),
+    (x1, y1)), uno por cada trozo de guion, para dibujar cada uno con un
+    draw_line. El patrón es `largo` px de trazo y `hueco` px sin trazo,
+    empezando por el trazo.
+
+    LA FASE DEL PATRÓN ES CONTINUA ENTRE VÉRTICES: la distancia recorrida se
+    acumula a lo largo de toda la polilínea y no se reinicia en cada vértice.
+    Reiniciarla haría que cada segmento empezara con un guion, y con muchas
+    épocas los segmentos miden pocos píxeles: la curva de test se vería
+    continua, igual que la de train. Por eso un guion puede doblar una esquina,
+    y entonces sale como DOS segmentos. Un segmento de longitud cero —dos
+    vértices en el mismo píxel— se salta sin mover la fase.
+
+    RuntimeError si `largo` o `hueco` no son positivos: con un largo nulo no
+    habría guiones, y con un hueco nulo la línea saldría continua sin que nada
+    lo dijera.
+    """
+    if not (largo > 0 and hueco > 0):
+        raise RuntimeError(
+            f"trocear_en_guiones necesita largo y hueco positivos: "
+            f"largo={largo!r}, hueco={hueco!r}")
+    periodo = largo + hueco
+    guiones = []
+    fase = 0.0          # distancia recorrida dentro del periodo en curso
+    for (x0, y0), (x1, y1) in zip(puntos_px, puntos_px[1:]):
+        dx, dy = x1 - x0, y1 - y0
+        longitud = math.hypot(dx, dy)
+        if longitud == 0:
+            continue
+        t = 0.0         # distancia recorrida dentro de este segmento
+        while t < longitud:
+            if fase < largo:
+                paso = min(largo - fase, longitud - t)
+                a, b = t / longitud, (t + paso) / longitud
+                guiones.append(((x0 + dx * a, y0 + dy * a),
+                                (x0 + dx * b, y0 + dy * b)))
+            else:
+                paso = min(periodo - fase, longitud - t)
+            t += paso
+            fase = (fase + paso) % periodo
+    return guiones
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

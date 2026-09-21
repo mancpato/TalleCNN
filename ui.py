@@ -58,6 +58,13 @@ def cb_boton_reiniciar(sender, app_data):
     orq.reiniciar_enjambre()
 
 
+def cb_mostrar_test(sender, app_data):
+    """D137 — la casilla "Mostrar curvas de test" de Panel 3. Llama al motor
+    directamente: desde D118 los callbacks corren en el hilo del bucle de
+    dibujo. Panel 2 recoge el cambio por su clave de repintado (D139)."""
+    orq.fijar_mostrar_curvas_test(app_data)
+
+
 def cb_epocas_max_soltar(sender, app_data):
     """on_deactivated_after_edit — confirma el valor solo al soltar."""
     if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
@@ -327,9 +334,10 @@ def construir_panel3_controles():
             # Aquí no añade ninguna fila. Hay precedente: la zona de
             # notificaciones que §9.1 pone en Panel 3 vive hoy en Panel 4.
             #
-            # Inerte como los controles de la primera tanda (D94): deshabilitada
-            # y sin `callback=`, porque Panel 2 no existe y no hay nada que
-            # conmutar.
+            # D137 — HABILITADA, CON CALLBACK Y NACIDA MARCADA. Marcada porque
+            # §9.1 la dibuja marcada; el motivo de D96 para nacer desmarcada
+            # —que Panel 2 no dibujaba curvas— ya no vale. El estado vive en
+            # orq.motor.mostrar_curvas_test, que también nace en True.
             #
             # ⚠️ VA DENTRO DEL GRUPO HORIZONTAL y no entre el deslizador y su
             # registro de manejadores de abajo, que tiene que seguir enlazado a
@@ -337,7 +345,8 @@ def construir_panel3_controles():
             dpg.add_spacer(width=24)
             dpg.add_checkbox(tag="chk_mostrar_test",
                              label=config.ETIQUETA_MOSTRAR_TEST,
-                             default_value=False, enabled=False)
+                             default_value=True, enabled=True,
+                             callback=cb_mostrar_test)
         with dpg.item_handler_registry() as hr:
             dpg.add_item_deactivated_after_edit_handler(
                 callback=cb_epocas_max_soltar)
@@ -2561,8 +2570,8 @@ def _medir_panel2():
 
 
 def _clave_panel2():
-    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Seis campos desde
-    D134, y ninguno sobra:
+    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Siete campos desde
+    D139, y ninguno sobra:
 
     - estados.app.token_visual: sube al regenerar el enjambre y al volver a
       IDLE (D50), y con él las curvas desaparecen. Es también lo que cumple
@@ -2595,13 +2604,19 @@ def _clave_panel2():
       campo es redundante. Se dice para que nadie lo quite: un campo que solo
       hace falta en uno de los cuatro caminos parece de sobra al leerlo, y quien
       lo quite no verá romperse nada hasta que alguien se quede sin memoria.
+    - D139 — motor.mostrar_curvas_test, el conmutador de la casilla de Panel 3
+      (D137). Marcar o desmarcar la casilla no mueve ninguno de los otros seis
+      campos: sin éste, el clic no repintaría hasta la época siguiente. Además
+      cambia el rango vertical, que con la casilla marcada incluye J_test.
 
     LA LONGITUD SE LEE UNA VEZ Y SE REUSA porque el historial lo escribe el
     hilo de entrenamiento. `len()` y el corte `[:n]` son atómicos y no pueden
     ver un append a medias; leer la longitud dos veces sí podría dar dos
     números distintos. Es la disciplina de la copia del índice de snapshots de
     D58, aplicada a una lista. LO MISMO VALE PARA LOS ESTADOS: los escribe el
-    mismo hilo, y _dibujar_panel2 usa los de la clave, no los relee.
+    mismo hilo, y _dibujar_panel2 usa los de la clave, no los relee. El
+    conmutador no lo escribe ese hilo, pero también se toma de la clave: así lo
+    dibujado es exactamente lo que la clave describe.
     """
     modelos = orq.motor.modelos or []
     return (estados.app.token_visual,
@@ -2609,15 +2624,17 @@ def _clave_panel2():
             tuple(len(m["historial"]) for m in modelos),
             orq.motor.modelo_seleccionado,
             orq.motor.modelo_hover,
-            tuple(m["estado"] for m in modelos))
+            tuple(m["estado"] for m in modelos),
+            orq.motor.mostrar_curvas_test)
 
 
-def _dibujar_panel2(area, longitudes, estados_modelos):
+def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test):
     """Repuebla la lista de dibujo de Panel 2, ya vaciada, dentro de `area`.
 
     EL ORDEN DE CREACIÓN ES EL ORDEN EN QUE DEAR PYGUI PINTA, de abajo arriba:
     fondo del área, rejilla, los dos ejes, etiquetas, curvas del resto de
-    modelos y, la última, la del seleccionado, para que quede encima. Es la
+    modelos y, la última, la del seleccionado, para que quede encima; dentro de
+    cada modelo, la de test primero y la de train encima (D138). Es la
     misma razón por la que en la rejilla el rótulo y la barra se crean después
     de la imagen.
 
@@ -2635,10 +2652,16 @@ def _dibujar_panel2(area, longitudes, estados_modelos):
     # posición: en TalleCNN historial[0] es la época 1, y usar la posición
     # desplazaría todas las curvas una época a la izquierda sin que nada
     # fallara.
+    #
+    # D139 — con la casilla marcada, cada modelo lleva además su serie de
+    # J_test, cortada por la MISMA longitud; sin marcar, None.
     series = []
     for m, n in zip(modelos, longitudes):
-        series.append((m, [(h["epoca"], h["J_train"])
-                           for h in m["historial"][:n]]))
+        historial = m["historial"][:n]
+        serie_test = ([(h["epoca"], h["J_test"]) for h in historial]
+                      if mostrar_test else None)
+        series.append((m, [(h["epoca"], h["J_train"]) for h in historial],
+                       serie_test))
 
     # D126 — el rango horizontal se deriva de LO QUE SE DIBUJA, la mayor época
     # de estas series, y no de app.maximo_epoca_inspeccionable(). Aquella lee
@@ -2648,16 +2671,21 @@ def _dibujar_panel2(area, longitudes, estados_modelos):
     # las series, el rango depende solo de la clave, y además contiene por
     # construcción todos los puntos dibujados, que es la primera suposición de
     # visual.recortar_por_banda. En reposo las dos fuentes dan el mismo número.
-    max_epoca = max((s[-1][0] for _, s in series if s), default=0)
+    max_epoca = max((s[-1][0] for _, s, _ in series if s), default=0)
     rango = visual.rango_epocas(max_epoca)
 
     # D131 y D132 — la banda vertical sigue a las curvas de los modelos NO
     # divergentes, con el techo de log(K) como respaldo cuando no hay ningún
     # valor que mirar. El estado sale de la clave, igual que la longitud.
-    suelo, techo = visual.rango_perdida(
-        [(s, estado == "divergente")
-         for (_, s), estado in zip(series, estados_modelos)],
-        visual.techo_perdida(n_clases))
+    # D139 — con la casilla marcada, las series de test entran también, con la
+    # misma marca de divergente que su serie de train, como en TalleRNA.
+    marcadas = []
+    for (_, s, s_test), estado in zip(series, estados_modelos):
+        marcadas.append((s, estado == "divergente"))
+        if s_test is not None:
+            marcadas.append((s_test, estado == "divergente"))
+    suelo, techo = visual.rango_perdida(marcadas,
+                                        visual.techo_perdida(n_clases))
     paso_y = (techo - suelo) / config.DIVISIONES_REJILLA_PANEL2
 
     tam = config.TAM_TEXTO_ROTULO
@@ -2712,7 +2740,7 @@ def _dibujar_panel2(area, longitudes, estados_modelos):
                       texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
 
     # Sin ninguna curva que dibujar, el marco se queda y se dice por qué.
-    if not any(s for _, s in series):
+    if not any(s for _, s, _ in series):
         texto = config.TEXTO_PANEL2_SIN_DATOS
         dpg.draw_text(((area.x0 + area.x1) / 2 - len(texto) * ancho_char / 2,
                        (area.y0 + area.y1) / 2 - alto_linea / 2),
@@ -2723,16 +2751,38 @@ def _dibujar_panel2(area, longitudes, estados_modelos):
     # encima. Un modelo con historial vacío no dibuja nada; con una sola
     # entrada, un punto, porque una polilínea de un punto no dibuja nada; con
     # dos o más, una polilínea por tramo de los que devuelva el recorte.
+    # Dentro de cada modelo, la de test primero y la de train encima (D138).
     seleccionado = orq.motor.modelo_seleccionado
     hover = orq.motor.modelo_hover
     orden = ([x for x in series if x[0]["id"] != seleccionado]
              + [x for x in series if x[0]["id"] == seleccionado])
-    for m, serie in orden:
+    for m, serie, serie_test in orden:
         if not serie:
             continue
         es_sel = m["id"] == seleccionado
+        es_hover = m["id"] == hover
         r, g, b = m["color"][:3]
-        color = (r, g, b, visual.alfa_curva(es_sel, m["id"] == hover))
+
+        # D138 — la de test, punteada y recortada contra la misma banda. Cada
+        # tramo de dos o más puntos pasa a píxeles y se trocea en guiones; uno
+        # de un solo punto se dibuja como en train, con un círculo.
+        if serie_test:
+            color_test = (r, g, b, visual.alfa_curva_test(es_sel, es_hover))
+            grosor_test = visual.grosor_curva_test(es_sel)
+            for tramo in visual.recortar_por_banda(serie_test, suelo, techo):
+                if len(tramo) == 1:
+                    dpg.draw_circle(px(*tramo[0]),
+                                    config.RADIO_PUNTO_CURVA_PANEL2,
+                                    color=color_test, fill=color_test,
+                                    parent=dl)
+                    continue
+                for ini, fin in visual.trocear_en_guiones(
+                        [px(e, v) for e, v in tramo],
+                        config.LARGO_GUION_TEST, config.HUECO_GUION_TEST):
+                    dpg.draw_line(ini, fin, color=color_test,
+                                  thickness=grosor_test, parent=dl)
+
+        color = (r, g, b, visual.alfa_curva(es_sel, es_hover))
         for tramo in visual.recortar_por_banda(serie, suelo, techo):
             if len(tramo) == 1:
                 dpg.draw_circle(px(*tramo[0]),
@@ -2752,9 +2802,10 @@ def _sincronizar_panel2():
     Lo llama main.py una vez por fotograma, en el segundo tiempo del bucle, el
     de pintar: lee el estado del motor y no lo escribe.
 
-    REDIBUJA LA LISTA ENTERA cuando algo cambia, y no por partes: son ocho
-    polilíneas como mucho, y es lo que evita tener que vigilar que los ejes y
-    las curvas no se separen.
+    REDIBUJA LA LISTA ENTERA cuando algo cambia, y no por partes: ocho
+    polilíneas como mucho y, con las curvas de test, unos cientos de guiones,
+    y solo cuando cambia la clave o la medida. Es lo que evita tener que
+    vigilar que los ejes y las curvas no se separen.
     """
     global _area_panel2, _clave_panel2_pintada, _medida_panel2_pintada
     global _geometria_panel2_sucia
@@ -2799,7 +2850,7 @@ def _sincronizar_panel2():
         _area_panel2 = None
         print(f"[panel2] no se puede dibujar: {e}")
         return
-    _dibujar_panel2(_area_panel2, clave[2], clave[5])
+    _dibujar_panel2(_area_panel2, clave[2], clave[5], clave[6])
 
 
 def al_redimensionar(ancho: int, alto: int):
