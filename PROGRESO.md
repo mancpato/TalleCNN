@@ -4552,6 +4552,40 @@ sale atenuado y, si se arrastra, vuelve solo a su valor sin error; en CONVERGED,
 soltarlo en otro valor pasa a IDLE y regenera el enjambre, y soltarlo sin
 cambiarlo no hace nada.
 
+### Etapa 5, §5.3 (2): estimación de tiempo restante (D152-D154) ✅ CERRADA
+
+Un commit de código: `72d52a1`.
+
+#### D152 — la estimación es por modelo, y es una cota superior
+
+Para cada modelo activo, la media de sus últimos `VENTANA_TIEMPO_RESTANTE` (3)
+tiempos de época; se suman y se multiplican por las épocas que faltan hasta
+`epocas_max`. Por modelo y no por enjambre, para que un modelo que termina deje
+de contar en seguida. Es una cota superior: un modelo que converge antes se
+para. Las funciones son puras y viven en `visual.py`
+(`estimar_tiempo_restante`, `formatear_duracion`).
+
+#### D153 — se lee hasta la época que conoce el hilo principal
+
+`app.tiempo_restante_s` lee cada historial solo hasta `estados.app.epoca`.
+Mientras el hilo entrena la época siguiente, unos modelos ya la tienen y otros
+no; leer el último elemento mezclaría épocas. Mismo criterio que
+`_imprimir_epoca`.
+
+#### D154 — dónde y cuándo se ve el texto
+
+En la fila del botón principal, detrás de Reiniciar cuando está visible. En
+RUNNING y PAUSED dice "Restante: <= ..." o "Restante: -" antes de la primera
+época; en IDLE y CONVERGED queda vacío. Repintado por fotograma con caché (D95),
+clave (estado, epoca, epocas_max). Los textos van en ASCII porque la fuente no
+dibuja el menor-o-igual ni la raya (I17).
+
+#### Lo observado
+
+Claude Code: el paso 0 da D151 como máximo en los cuatro sitios; py_compile de
+los cuatro archivos y grep en disco de cada cambio. Miguel, en pantalla: el
+texto funciona y queda a la derecha de los botones en RUNNING y en PAUSED.
+
 ---
 
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)

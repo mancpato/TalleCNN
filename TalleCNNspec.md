@@ -1198,6 +1198,15 @@ Al transicionar a IDLE: limpiar completamente el gráfico.
 
 **Sin selector de velocidad**: TalleCNN corre siempre a máxima velocidad disponible. La velocidad no es controlable — depende del hardware. Se muestra la duración estimada restante calculada con la velocidad media de las últimas 3 épocas.
 
+> ⚠️ **Actualizado — D152, D153, D154: LA DURACIÓN ESTIMADA RESTANTE**, en
+> `72d52a1`. La estimación es **por modelo activo**: la media de sus últimas 3
+> épocas, sumada entre modelos y multiplicada por las épocas que faltan. Es una
+> **cota superior**, porque un modelo que converge antes se para (D152). Cada
+> historial se lee solo hasta la época que conoce el hilo principal (D153). El
+> texto va en la fila del botón principal, **solo en RUNNING y PAUSED**, y en
+> ASCII —"Restante: <= ..." y "Restante: -"— porque la fuente no dibuja "≤" ni
+> la raya larga (I17, D154).
+
 ### 9.2 Controles específicos por módulo
 
 **Kernel**:

@@ -194,8 +194,9 @@ actualizar al cerrar cada subtarea.
 
 **ESTAMOS EN LA ETAPA 5. §5.1, Panel 2, está cerrada en `67a51c2`; §5.2,
 hover cruzado, en `438af61` (D146–D148); y §5.3 (1), el deslizador de épocas
-máximas, en `4135d18` (D149–D151)**. Lo siguiente es §5.3 (2), el tiempo
-restante, salvo que Miguel elija otra. Las
+máximas, en `4135d18` (D149–D151); y §5.3 (2), el tiempo restante, en
+`72d52a1` (D152–D154)**. Lo siguiente es §5.3 (3), las miniaturas, salvo que
+Miguel elija otra. Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
