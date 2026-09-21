@@ -82,8 +82,9 @@ DURACION_NOTIF_S   = 4.0   # segundos visibles antes de desaparecer
 # (COLOR_ESTADO_NEUTRO). Los colores de las paletas de §11 son de IDENTIDAD y
 # no significan nada más que "este es el modelo del kernel 5×5".
 #
-# COLOR_J_ESTRELLA no es vocabulario de estado: es la línea J* de Panel 2, vive
-# aquí desde antes y no entra en la regla que viene a continuación.
+# COLOR_J_ESTRELLA vivió en este bloque, en rojo #cc0000, hasta D142: el rojo
+# es el de la divergencia y un color en dos papeles enseña algo falso (D85).
+# Ahora es gris y vive con los demás colores de Panel 2.
 #
 # ⚠️ D85 — EXCLUSIVIDAD DEL VOCABULARIO. Ninguna paleta de módulo puede repetir
 # un color del vocabulario de estado. Existe porque el mismo hexadecimal en los
@@ -144,7 +145,6 @@ DURACION_NOTIF_S   = 4.0   # segundos visibles antes de desaparecer
 # reportar. Y por qué no reutiliza COLOR_ATENUADO ni ningún color del tema:
 # retocar el tema no debe cambiar el vocabulario de estado.
 COLOR_DIVERGENTE    = (226, 75,  74,  255)  # #E24B4A — divergió
-COLOR_J_ESTRELLA    = (204, 0,   0,   255)  # #cc0000
 COLOR_CONVERGIDO    = (29,  158, 117, 255)  # #1D9E75 — verde, barra de estado
 COLOR_NO_CONVERGIDO = (255, 179, 0,   255)  # #FFB300 — ámbar, agotó las épocas
 COLOR_ESTADO_NEUTRO = (163, 174, 185, 255)  # #A3AEB9 — gris, nada que reportar
@@ -625,8 +625,25 @@ HUECO_GUION_TEST = 3
 COLOR_REJILLA_PANEL2 = (225, 230, 235, 255)
 COLOR_FONDO_GRAFICA  = (250, 252, 254, 255)
 
+# D140 — la línea vertical de la época inspeccionada (§4.5 de la
+# especificación), 1 px. Más oscura que la rejilla para que no se confunda con
+# ella, y aun así cromo de la interfaz. PROVISIONAL: la especificación no fija
+# su aspecto y TalleRNA no tiene esta línea.
+COLOR_LINEA_EPOCA_PANEL2 = (160, 165, 170, 255)
+
+# D142 — J* NO ES ROJA, contra el #cc0000 de §8.1. El rojo es el color de la
+# divergencia en la barra de estado de Panel 1, y un color en dos papeles
+# enseña algo falso (D85). Va en gris, como en TalleRNA; su rótulo usa
+# COLOR_ATENUADO. Decidido por Miguel.
+COLOR_J_ESTRELLA = (110, 110, 110, 255)
+# D141 — J* va punteada como en TalleRNA, con guiones y huecos de 4 px, y la
+# trocea visual.trocear_en_guiones como a las curvas de test (D138).
+LARGO_GUION_J_ESTRELLA = 4
+HUECO_GUION_J_ESTRELLA = 4
+
 # Texto que se ve, y por eso vive aquí. Solo ASCII (I17).
 TEXTO_PANEL2_SIN_DATOS = "Sin datos"
+TEXTO_J_ESTRELLA = "J*"           # D141 — rótulo de la línea J*
 
 
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────

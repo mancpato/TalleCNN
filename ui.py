@@ -2570,8 +2570,8 @@ def _medir_panel2():
 
 
 def _clave_panel2():
-    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Siete campos desde
-    D139, y ninguno sobra:
+    """D129 — Lo que, si cambia, obliga a repintar Panel 2. Nueve campos desde
+    D141, y ninguno sobra:
 
     - estados.app.token_visual: sube al regenerar el enjambre y al volver a
       IDLE (D50), y con él las curvas desaparecen. Es también lo que cumple
@@ -2608,6 +2608,12 @@ def _clave_panel2():
       (D137). Marcar o desmarcar la casilla no mueve ninguno de los otros seis
       campos: sin éste, el clic no repintaría hasta la época siguiente. Además
       cambia el rango vertical, que con la casilla marcada incluye J_test.
+    - D140 — motor.epoca_inspeccionada, donde va la línea vertical. En PAUSED y
+      CONVERGED la mueve el deslizador temporal sin tocar ningún historial, así
+      que ninguno de los otros campos la detectaría.
+    - D141 — estados.app.estado, que decide si se dibuja J*. El paso a
+      CONVERGED lo da el hilo principal y puede no mover ninguna longitud de
+      historial.
 
     LA LONGITUD SE LEE UNA VEZ Y SE REUSA porque el historial lo escribe el
     hilo de entrenamiento. `len()` y el corte `[:n]` son atómicos y no pueden
@@ -2625,16 +2631,22 @@ def _clave_panel2():
             orq.motor.modelo_seleccionado,
             orq.motor.modelo_hover,
             tuple(m["estado"] for m in modelos),
-            orq.motor.mostrar_curvas_test)
+            orq.motor.mostrar_curvas_test,
+            orq.motor.epoca_inspeccionada,
+            estados.app.estado)
 
 
-def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test):
+def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test,
+                    epoca_inspeccionada, estado_app):
     """Repuebla la lista de dibujo de Panel 2, ya vaciada, dentro de `area`.
 
     EL ORDEN DE CREACIÓN ES EL ORDEN EN QUE DEAR PYGUI PINTA, de abajo arriba:
-    fondo del área, rejilla, los dos ejes, etiquetas, curvas del resto de
-    modelos y, la última, la del seleccionado, para que quede encima; dentro de
-    cada modelo, la de test primero y la de train encima (D138). Es la
+    fondo del área, rejilla, los dos ejes, etiquetas; si hay datos, la línea
+    vertical de la época inspeccionada (D140), la línea J* con su rótulo en
+    CONVERGED (D141), y las curvas del resto de modelos y, la última, la del
+    seleccionado, para que quede encima; dentro de cada modelo, la de test
+    primero y la de train encima (D138). Las dos líneas quedan así encima de la
+    rejilla y debajo de las curvas. Es la
     misma razón por la que en la rejilla el rótulo y la barra se crean después
     de la imagen.
 
@@ -2684,6 +2696,19 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test):
         marcadas.append((s, estado == "divergente"))
         if s_test is not None:
             marcadas.append((s_test, estado == "divergente"))
+    # D141 — J* solo en CONVERGED, calculado sobre series de J_test que se
+    # construyen AQUÍ y siempre, marcada o no la casilla, cortadas por la misma
+    # longitud de la clave. Entra en el rango como una serie de un punto, no
+    # divergente, para que reciba el mismo margen que el resto y nunca quede
+    # fuera del área.
+    j_est = None
+    if estado_app == estados.CONVERGED:
+        j_est = visual.j_estrella(
+            [([(h["epoca"], h["J_test"]) for h in m["historial"][:n]],
+              estado == "divergente")
+             for m, n, estado in zip(modelos, longitudes, estados_modelos)])
+        if j_est is not None:
+            marcadas.append(([(0, j_est)], False))
     suelo, techo = visual.rango_perdida(marcadas,
                                         visual.techo_perdida(n_clases))
     paso_y = (techo - suelo) / config.DIVISIONES_REJILLA_PANEL2
@@ -2746,6 +2771,26 @@ def _dibujar_panel2(area, longitudes, estados_modelos, mostrar_test):
                        (area.y0 + area.y1) / 2 - alto_linea / 2),
                       texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
         return
+
+    # D140 — la línea vertical de la época inspeccionada, de arriba abajo del
+    # área. No se dibuja si la época cae fuera del rango horizontal.
+    if 0 <= epoca_inspeccionada <= rango:
+        x, _ = px(epoca_inspeccionada, suelo)
+        dpg.draw_line((x, area.y0), (x, area.y1),
+                      color=config.COLOR_LINEA_EPOCA_PANEL2, thickness=1,
+                      parent=dl)
+
+    # D141 y D142 — J*, punteada y en gris, a lo ancho del área, con su rótulo
+    # a la izquierda y justo encima de la línea.
+    if j_est is not None:
+        _, y = px(0, j_est)
+        for ini, fin in visual.trocear_en_guiones(
+                [(area.x0, y), (area.x1, y)],
+                config.LARGO_GUION_J_ESTRELLA, config.HUECO_GUION_J_ESTRELLA):
+            dpg.draw_line(ini, fin, color=config.COLOR_J_ESTRELLA, parent=dl)
+        dpg.draw_text((area.x0 + sep, y - alto_linea),
+                      config.TEXTO_J_ESTRELLA, color=config.COLOR_ATENUADO,
+                      size=tam, parent=dl)
 
     # Las curvas: primero el resto, después el seleccionado, para que quede
     # encima. Un modelo con historial vacío no dibuja nada; con una sola
@@ -2850,7 +2895,8 @@ def _sincronizar_panel2():
         _area_panel2 = None
         print(f"[panel2] no se puede dibujar: {e}")
         return
-    _dibujar_panel2(_area_panel2, clave[2], clave[5], clave[6])
+    _dibujar_panel2(_area_panel2, clave[2], clave[5], clave[6], clave[7],
+                    clave[8])
 
 
 def al_redimensionar(ancho: int, alto: int):

@@ -975,6 +975,22 @@ def rango_perdida(series, techo_respaldo: float) -> tuple:
     return max(0.0, minimo - margen), maximo + margen
 
 
+def j_estrella(series):
+    """D141 — J*, el menor J_test observado: el menor valor FINITO de las series
+    de los modelos NO divergentes, sobre todas sus épocas. `series` es una
+    secuencia de pares (puntos, es_divergente), con los puntos como pares
+    (epoca, valor), igual que en rango_perdida. Devuelve None si no queda
+    ningún valor, y entonces la línea no se dibuja.
+
+    Los divergentes quedan fuera por la misma razón que en rango_perdida
+    (D132): la época en que un modelo diverge puede dejar en el historial un
+    valor que no describe a ningún modelo sano."""
+    valores = [valor
+               for puntos, es_divergente in series if not es_divergente
+               for _, valor in puntos if math.isfinite(valor)]
+    return min(valores) if valores else None
+
+
 def marcas_eje_x(rango: int) -> tuple:
     """Marcas enteras del eje de épocas, desde 0 hasta el rango inclusive.
 
