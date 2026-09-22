@@ -74,6 +74,14 @@ class EstadoMotor:
         # fijar_modo_accuracy_panel2 y fijar_escala_log_panel2.
         self.modo_accuracy_panel2 = False
         self.escala_log_panel2 = False
+        # D158 — la selección de casillas de Panel 3, una tupla de bool por
+        # módulo (enjambre.seleccion_defecto). Dura TODA LA SESIÓN: no se
+        # reinicia al regenerar el enjambre, ni al cambiar de módulo, ni al
+        # cambiar de conjunto de datos, así que volver a un módulo recupera lo
+        # que el alumno dejó marcado. Solo la escribe fijar_casilla_modulo.
+        self.seleccion_modulo = {
+            clave: enjambre.seleccion_defecto(clave, estados.app.dispositivo)
+            for clave in config.MODULOS_DISPONIBLES}
 
         # Hilo de entrenamiento (D19) y su señal de parada cooperativa.
         self.hilo = None
@@ -201,17 +209,24 @@ def cargar_dataset():
 def regenerar_enjambre():
     """Genera el enjambre para el módulo y dataset activos y deja los campos
     de selección en su estado inicial. No fija semilla aquí: generar_enjambre
-    ya la fija internamente (§4.5)."""
+    ya la fija internamente (§4.5). Construye lo marcado en las casillas de
+    Panel 3 del módulo activo (D158)."""
     nombre = estados.app.dataset
     dispositivo = estados.app.dispositivo
 
     modelos = enjambre.generar_enjambre(
-        motor.modulo_activo, nombre, motor.semilla, dispositivo)
+        motor.modulo_activo, nombre, motor.semilla, dispositivo,
+        seleccion=motor.seleccion_modulo[motor.modulo_activo])
 
+    # D25 — RuntimeError y no assert: es una guarda, y un assert desaparece
+    # con -O. Con selecciones salteadas (D160) sigue valiendo: el id es la
+    # posición, y lo que se saltea es la variante.
     for i, m in enumerate(modelos):
-        assert m["id"] == i, (
-            f"Invariante D25 violada: modelos[{i}]['id'] == {m['id']!r}, "
-            f"se esperaba {i} (id debe ser siempre la posición en modelos[])")
+        if m["id"] != i:
+            raise RuntimeError(
+                f"Invariante D25 violada: modelos[{i}]['id'] == {m['id']!r}, "
+                f"se esperaba {i} (id debe ser siempre la posición en "
+                f"modelos[])")
 
     motor.modelos = modelos
     motor.modelo_seleccionado = 0
@@ -626,7 +641,7 @@ def firma_enjambre():
     que **reconstruirse** —rehacer texturas y rectángulos—, frente a cuándo
     basta con **repintar**, que es lo que decide la clave triple de D73.
 
-    Los cuatro campos, y para qué sirve cada uno:
+    Los cinco campos, y para qué sirve cada uno:
 
     - **módulo activo**. Entra aunque dos módulos puedan tener el mismo número
       de modelos: el color de cada celda sale del esquema de §11, que es POR
@@ -643,6 +658,14 @@ def firma_enjambre():
       texturas dinámicas, cuyas dimensiones **quedan fijas al crearlas**. Sin
       este campo, cambiar de Fashion-MNIST a SVHN dejaría texturas de 28×28
       recibiendo 32×32 valores.
+    - **tupla de variantes** (D160), el índice de cada modelo en la tabla de
+      su módulo. Los ids son siempre 0..n-1, así que no distinguen QUÉ modelos
+      hay, y el color de cada celda sale de la variante. El caso que lo exige:
+      Variantes en CPU, al pasar de AE+BN a las tres palancas, hay cuatro
+      modelos con ids 0..3 antes y después —V0, V1, V2, V4 y luego V0..V3—, y
+      sin este campo la firma no cambiaría y la cuarta celda se quedaría con
+      el color de V4. Va el QUINTO y no antes porque ui.py lee el lado por
+      posición.
 
     El lado se toma de la PRIMERA entrada NO None del carrete, no de la activa:
     la activa puede ser None por D52, y la firma no puede depender de qué
@@ -668,7 +691,8 @@ def firma_enjambre():
     return (motor.modulo_activo,
             len(motor.modelos),
             tuple(m["id"] for m in motor.modelos),
-            lado)
+            lado,
+            tuple(m["variante"] for m in motor.modelos))
 
 
 # ── Petición visual (§4.2.c.2 — D47(d), D48, D51, D52) ──────────────────────
@@ -1120,6 +1144,78 @@ def fijar_epocas_max(n: int):
     estados.app.epocas_max = valor
     if estados.app.en_estado(estados.CONVERGED):
         reiniciar_enjambre()
+
+
+def fijar_casilla_modulo(clave: str, indice: int, valor: bool):
+    """D161 — Marca o desmarca una casilla de Panel 3 del módulo activo y
+    regenera el enjambre con la selección nueva. La llama ui.py desde el
+    callback de la casilla, en el hilo del bucle de dibujo (D118).
+
+    QUÉ HACE SEGÚN EL CASO, en este orden:
+    - RuntimeError si el valor no es bool, si el estado es RUNNING o PAUSED, si
+      la clave no es la del módulo activo, si es "pooling" o si el índice se
+      sale de la selección. Las casillas están deshabilitadas en RUNNING y
+      PAUSED, deshabilitar no bloquea la interacción (I27) y el callback filtra
+      antes de llamar, como en fijar_epocas_max (D150); las de Pooling no
+      tienen callback y las de los módulos ocultos no se ven. Llegar aquí con
+      cualquiera de esas cosas es un fallo de programa.
+    - Si el valor es el que ya había, nada.
+    - Si la selección nueva baja del mínimo o pasa del máximo
+      (enjambre.problema_seleccion, D159), avisa y no cambia nada. La casilla
+      la devuelve a su sitio ui._sincronizar_casillas_modulo, que compara
+      contra el widget (D162).
+    - Si el hilo de entrenamiento sigue vivo, MSG_HILO_OCUPADO y nada, con la
+      misma guarda que reiniciar_enjambre.
+    - Si no, escribe la selección, regenera el enjambre y pasa a IDLE. En
+      CONVERGED eso tira lo entrenado, y no se avisa: igual que el deslizador
+      de épocas máximas, el cambio lo hace el alumno con la mano en el
+      control, y lo que ve cambiar es el enjambre entero."""
+    if not isinstance(valor, bool):
+        raise RuntimeError(
+            f"fijar_casilla_modulo: se esperaba un bool y llegó {valor!r} "
+            f"({type(valor).__name__}).")
+    if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
+        raise RuntimeError(
+            f"fijar_casilla_modulo: llamada en {estados.app.estado}, donde las "
+            f"casillas están deshabilitadas y el callback filtra (D161). "
+            f"Llegar aquí es un fallo de programa.")
+    if clave != motor.modulo_activo:
+        raise RuntimeError(
+            f"fijar_casilla_modulo: la clave {clave!r} no es la del módulo "
+            f"activo, {motor.modulo_activo!r}; sus casillas no se ven.")
+    if clave == "pooling":
+        raise RuntimeError(
+            "fijar_casilla_modulo: las casillas de Pooling son informativas "
+            "y no editables (§9.2); no tienen callback.")
+    actual = motor.seleccion_modulo[clave]
+    if (not isinstance(indice, int) or isinstance(indice, bool)
+            or not 0 <= indice < len(actual)):
+        raise RuntimeError(
+            f"fijar_casilla_modulo: índice {indice!r} fuera de la selección de "
+            f"{clave!r}, que tiene {len(actual)} casillas.")
+
+    if actual[indice] == valor:
+        return
+    nueva = actual[:indice] + (valor,) + actual[indice + 1:]
+
+    problema = enjambre.problema_seleccion(clave, nueva,
+                                           estados.app.dispositivo)
+    if problema == "minimo":
+        estados.notificar(estados.MSG_MINIMO_MODELOS)
+        return
+    if problema == "maximo":
+        estados.notificar(estados.MSG_MAXIMO_MODELOS.format(
+            n=estados.app.max_modelos,
+            disp=config.ETIQUETAS_DISPOSITIVO[estados.app.dispositivo]))
+        return
+
+    if motor.hilo is not None and motor.hilo.is_alive():
+        estados.notificar(estados.MSG_HILO_OCUPADO)
+        return
+
+    motor.seleccion_modulo[clave] = nueva
+    regenerar_enjambre()
+    estados.resetear()
 
 
 def fijar_mostrar_curvas_test(valor: bool):

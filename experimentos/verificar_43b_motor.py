@@ -62,10 +62,13 @@ def anotar(clave, ok, detalle=""):
           f"{'  ' + detalle if detalle else ''}")
 
 
-def modelo_falso(id_modelo):
-    """Diccionario de modelo con SOLO las claves que estas piezas tocan."""
+def modelo_falso(id_modelo, variante=None):
+    """Diccionario de modelo con SOLO las claves que estas piezas tocan. La
+    variante (D160) vale lo mismo que el id salvo que se pase otra: solo V1 lo
+    hace, para mover uno de los dos campos de la firma sin mover el otro."""
     return {
         "id": id_modelo,
+        "variante": id_modelo if variante is None else variante,
         "etiqueta": f"falso {id_modelo}",
         "grad_cam_actual": None,
         "grad_cam_epoca": 0,
@@ -128,6 +131,12 @@ ok_estable = (base == otra_vez)
 print(f"  base            = {base}")
 print(f"  llamada repetida= {otra_vez}   ¿igual? {ok_estable}")
 
+# D160 — CINCO campos, con la tupla de variantes AL FINAL. La posición importa:
+# ui.py lee el lado nativo por posición (firma[3]).
+esperada = ("kernel", 3, (0, 1, 2), LADO, (0, 1, 2))
+ok_forma = (base == esperada)
+print(f"  esperada        = {esperada}   ¿igual? {ok_forma}")
+
 variantes = {}
 
 montar_motor(modulo="pooling")
@@ -136,16 +145,25 @@ variantes["módulo"] = app.firma_enjambre()
 montar_motor(n_modelos=6)
 variantes["nº de modelos"] = app.firma_enjambre()
 
-# Ids distintos con el MISMO recuento: aísla el campo de los ids del campo del
-# número de modelos, que si no cambiarían juntos y no se sabría cuál manda.
+# Ids distintos con el MISMO recuento y las MISMAS variantes: aísla el campo de
+# los ids del campo del número de modelos y del de las variantes, que si no
+# cambiarían juntos y no se sabría cuál manda.
 montar_motor()
-motor.modelos = [modelo_falso(i) for i in (10, 11, 12)]
+motor.modelos = [modelo_falso(i, v) for i, v in zip((10, 11, 12), (0, 1, 2))]
 variantes["ids"] = app.firma_enjambre()
 
 montar_motor(canales=3, lado=12)
 variantes["lado nativo"] = app.firma_enjambre()
 
-ok_v1 = ok_estable
+# Mismos ids, mismo recuento y otras variantes: el caso que el quinto campo
+# existe para separar (D160). En producción es Variantes en CPU al pasar de
+# AE+BN a las tres palancas, con ids 0..3 antes y después; aquí los valores
+# son sintéticos.
+montar_motor()
+motor.modelos = [modelo_falso(i, v) for i, v in zip(range(3), (0, 1, 3))]
+variantes["variantes"] = app.firma_enjambre()
+
+ok_v1 = ok_estable and ok_forma
 vistas = [base]
 for nombre, f in variantes.items():
     distinta_base = (f != base)
@@ -154,7 +172,8 @@ for nombre, f in variantes.items():
     ok_v1 &= distinta_base and distinta_resto
     print(f"  cambia {nombre:14} → {f}"
           f"{'' if distinta_base and distinta_resto else '   ← NO se separa'}")
-anotar("V1 firma: estable sin cambios, y los cuatro campos la mueven",
+anotar("V1 firma: cinco campos con las variantes al final, estable sin "
+       "cambios, y los cinco la mueven",
        ok_v1, f"{len(vistas)} tuplas, todas distintas: "
               f"{len(set(vistas)) == len(vistas)}")
 

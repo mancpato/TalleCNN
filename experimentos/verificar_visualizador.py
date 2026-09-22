@@ -68,15 +68,14 @@ etiqueta_verdadera = imagen_idx
 print(f"Imagen activa: idx={imagen_idx}  forma={tuple(imagen.shape)}  "
       f"etiqueta_verdadera={etiqueta_verdadera}")
 
-# Se llama a _enjambre_profundidad DIRECTAMENTE en vez de a generar_enjambre
-# porque el cap de CPU (MAX_MODELOS_CPU=4) limitaría el enjambre a A0–A3 y
-# nunca se vería el caso de TRES bloques Conv, que es justo el que hacía
-# falsos los dos campos fijos conv1/conv2 (D43). Los ids resultantes son
-# 0, 3 y 5, no consecutivos: eso NO viola D25, que rige sobre la lista que
-# produce generar_enjambre en producción, no sobre una llamada directa a la
-# función interna con una selección explícita.
+# Se llama a _enjambre_profundidad DIRECTAMENTE con la selección de A0, A3 y
+# A5: la selección por defecto de CPU (A0–A3) no tiene ningún modelo de TRES
+# bloques Conv, que es justo el caso que hacía falsos los dos campos fijos
+# conv1/conv2 (D43). Los ids resultantes son 0, 1 y 2 —la posición en la
+# lista, D25— y las variantes 0, 3 y 5 (D160).
 base = config.ARQUITECTURA_BASE_POR_DATASET["Fashion-MNIST"]
-trio = enjambre._enjambre_profundidad(base, "cpu", seleccionados=[0, 3, 5])
+trio = enjambre._enjambre_profundidad(
+    base, "cpu", seleccion=(True, False, False, True, False, True))
 print("Trío de profundidad:", [
     f"{m['etiqueta']}(id={m['id']}, "
     f"bloques={len(m['arquitectura']['filtros'])})"

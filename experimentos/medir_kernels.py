@@ -71,7 +71,8 @@ def construir(base, dispositivo):
             pool_despues=(True, True), stride_conv=(1, 1),
             fc_oculta=base["fc_oculta"])
         modelos.append(enjambre._crear_modelo(
-            i, f"Kernel {nombre(k)}", COLORES[i], arq, dispositivo))
+            i, f"Kernel {nombre(k)}", COLORES[i], arq, dispositivo,
+            variante=i))
     return modelos
 
 

@@ -100,6 +100,21 @@ def cb_epocas_max_soltar(sender, app_data):
     _ultimo_valor_epocas_max = None
 
 
+def _cb_casilla_modulo(sender, app_data, user_data):
+    """D161 — Una casilla de Kernel, Filtros, Profundidad o Variantes en Panel
+    3. user_data es (clave del módulo, índice de la casilla). Llama al motor
+    directamente (D118); los avisos de mínimo y máximo los da el motor.
+
+    EN RUNNING Y PAUSED VUELVE SIN LLAMAR AL MOTOR, que lanzaría: la casilla
+    está deshabilitada ahí, pero deshabilitar no bloquea la interacción (I27).
+    Es la barrera de cb_epocas_max_soltar (D150). El valor que el clic dejó en
+    el widget lo deshace _sincronizar_casillas_modulo (D162)."""
+    if estados.app.en_estado(estados.RUNNING, estados.PAUSED):
+        return
+    clave, indice = user_data
+    orq.fijar_casilla_modulo(clave, indice, app_data)
+
+
 # Último valor aplicado a cada widget de control (D44). sincronizar_controles
 # se invoca ~60 veces por segundo: sin este caché haría cuatro llamadas a dpg
 # por frame para reescribir lo que ya estaba puesto.
@@ -115,6 +130,12 @@ _ultimo_valor_epocas_max = None
 # nada.
 _clave_tiempo_restante = None
 _texto_tiempo_restante = None
+# D162 — por módulo: si sus casillas se pintaron habilitadas, y el último texto
+# escrito en su recuento. Por módulo porque los juegos ocultos conservan lo que
+# tenían. El VALOR de las casillas no tiene caché: ver
+# _sincronizar_casillas_modulo.
+_casillas_enabled_pintado = {}
+_recuentos_pintados = {}
 
 # Ancho de `grp_barra_izquierda` con el que se calculó por última vez el
 # espaciador que empuja el logo a la derecha. None = todavía ninguno.
@@ -347,6 +368,73 @@ def _sincronizar_tiempo_restante():
         _texto_tiempo_restante = texto
 
 
+def _texto_recuento(clave: str, modelos: list) -> str | None:
+    """D162 — El recuento de un módulo, contado sobre los modelos CONSTRUIDOS y
+    no sobre la selección ni el recorte: así dice lo que se entrena aunque una
+    regla de enjambre.py cambie. None en Pooling, que no lleva recuento (§9.2).
+
+    En Variantes la nota "solo se entrenan V0-Vk" sale cuando las palancas
+    encendidas dan más combinaciones (2 elevado a su número) que modelos hay,
+    es decir, cuando el recorte truncó; k es la mayor variante construida."""
+    n = len(modelos)
+    if clave in ("kernel", "filtros"):
+        return config.TEXTO_RECUENTO_ACTIVOS.format(n=n)
+    if clave == "profundidad":
+        return config.TEXTO_RECUENTO_SELECCIONADOS.format(n=n)
+    if clave == "variantes":
+        texto = config.TEXTO_RECUENTO_VARIANTES.format(
+            n=n, total=len(config.ETIQUETAS_VARIANTES))
+        palancas = sum(orq.motor.seleccion_modulo[clave])
+        if 2 ** palancas > n:
+            texto += " · " + config.TEXTO_NOTA_VARIANTES.format(
+                disp=config.ETIQUETAS_DISPOSITIVO[estados.app.dispositivo],
+                ultima=max(m["variante"] for m in modelos))
+        return texto
+    return None
+
+
+def _sincronizar_casillas_modulo():
+    """D161 y D162 — Refleja en las casillas del módulo VISIBLE si están
+    habilitadas, su valor y el recuento. La llama sincronizar_controles una vez
+    por fotograma. Los juegos ocultos no se tocan.
+
+    - HABILITADAS en IDLE y CONVERGED, salvo en Pooling, que es informativo.
+      Con caché por módulo (D95): los juegos ocultos conservan lo que tenían.
+    - EL VALOR SE COMPARA SIEMPRE CONTRA EL WIDGET, con dpg.get_value, y se
+      reescribe si difiere del de orq.motor.seleccion_modulo. SIN CACHÉ, y es
+      deliberado: un clic rechazado —por mínimo, por máximo, o sobre una
+      casilla deshabilitada, que I27 deja marcar— cambia el widget y no el
+      estado, y una caché sobre el estado no se enteraría. La razón de D150
+      para no comparar contra el widget, no pelear con la mano del alumno
+      mientras arrastra, no aplica: una casilla no se arrastra.
+    - EL RECUENTO sale de orq.motor.modelos (_texto_recuento) y se escribe solo
+      si el texto cambia."""
+    clave = orq.motor.modulo_activo
+    seleccion = orq.motor.seleccion_modulo[clave]
+    if not dpg.does_item_exist(f"chk_{clave}_0"):
+        return                     # construir_controles_modulo no ha corrido
+
+    habilitado = (estados.app.en_estado(estados.IDLE, estados.CONVERGED)
+                  and clave != "pooling")
+    if _casillas_enabled_pintado.get(clave) != habilitado:
+        for i in range(len(seleccion)):
+            dpg.configure_item(f"chk_{clave}_{i}", enabled=habilitado)
+        _casillas_enabled_pintado[clave] = habilitado
+
+    for i, valor in enumerate(seleccion):
+        tag = f"chk_{clave}_{i}"
+        if dpg.get_value(tag) != valor:
+            dpg.set_value(tag, valor)
+
+    tag_recuento = f"txt_recuento_{clave}"
+    modelos = orq.motor.modelos
+    if modelos and dpg.does_item_exist(tag_recuento):
+        texto = _texto_recuento(clave, modelos)
+        if texto is not None and texto != _recuentos_pintados.get(clave):
+            dpg.set_value(tag_recuento, texto)
+            _recuentos_pintados[clave] = texto
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -380,8 +468,10 @@ def sincronizar_controles():
 
     LOS CINCO BOTONES DE MÓDULO YA ESTÁN AQUÍ, por _sincronizar_modulo_activo
     (D123): se conectaron en D122 y con ellos se mueven el resaltado y el juego
-    de casillas de Panel 3. Los CUATRO controles restantes del armazón —los de
-    la barra global— siguen fuera, y es correcto: están deshabilitados y sus
+    de casillas de Panel 3. LAS CASILLAS DE ESE JUEGO TAMBIÉN, desde D161, por
+    _sincronizar_casillas_modulo, con una excepción a la caché que explica su
+    docstring (D162). Los CUATRO controles restantes del armazón —los de la
+    barra global— siguen fuera, y es correcto: están deshabilitados y sus
     valores no cambian, así que no hay nada que repintar. Entran en esta función
     en cuanto alguno se conecte."""
     global _ultima_etiqueta_btn, _ultimo_show_reiniciar
@@ -397,6 +487,8 @@ def sincronizar_controles():
     _sincronizar_deslizador()
     # El resaltado del módulo activo y el juego de casillas de Panel 3 (D123).
     _sincronizar_modulo_activo()
+    # Las casillas del módulo visible y su recuento (D161, D162).
+    _sincronizar_casillas_modulo()
     # El deslizador de épocas máximas (D150, D151).
     _sincronizar_epocas_max()
     # El tiempo restante junto al botón principal (D154).
@@ -510,48 +602,27 @@ def _notacion_variante(filtros, pool_despues, fc_oculta, n_clases) -> str:
     return f.join(partes)
 
 
-def _filas_modulo(clave: str, base: dict, cap: int) -> tuple:
+def _filas_modulo(clave: str, base: dict) -> tuple:
     """Las filas de controles de un módulo, como (etiqueta, texto a la derecha),
-    más el texto del recuento, si ese recuento comparte la primera fila y
-    cuántas casillas nacen marcadas —las primeras, en orden—. `cap` es el
-    recorte de modelos del dispositivo, `estados.app.max_modelos`.
+    más dos banderas: si el módulo lleva recuento y si ese recuento comparte la
+    primera fila.
 
     Los valores salen de §9.2 y los números de la Base del conjunto CARGADO, no
     de listas escritas a mano (D96): con SVHN, Filtros ×1 son 16/32 y no 8/16.
 
-    D104 — LAS CASILLAS Y LOS RECUENTOS SIGUEN AL RECORTE DEL DISPOSITIVO, en
-    los dos módulos a los que enjambre.py se lo aplica. Antes todo nacía marcado
-    desde §9.2, y eso solo coincidía con lo que se entrena en GPU: en CPU Panel 3
-    afirmaba seis variantes de Profundidad y ocho de Variantes cuando se
-    construyen cuatro de cada.
-
-      · Profundidad: se marcan las min(cap, 6) primeras, que son las que
-        `_enjambre_profundidad` toma en orden A0→A5, y el recuento dice eso.
-      · Variantes: las TRES palancas siguen marcadas, porque AE, BN y Aug
-        existen igual en CPU; lo que el recorte limita son las combinaciones.
-        El recuento separa activos y total, y si no se entrenan todas se añade
-        la nota que dice cuáles sí.
-      · Kernel, Filtros y Pooling NO CAMBIAN: `_enjambre_kernel`,
-        `_enjambre_filtros` y `_enjambre_pooling` no aplican el recorte y
-        construyen siempre 3, 4 y 3. No hay que "arreglarlos" aquí.
-
-    ⚠️ ES UNA COPIA DE LA REGLA DE RECORTE de enjambre.py, igual que las tablas
-    de §9.2 son copias de sus variantes, y nada comprueba que coincidan. Si
-    enjambre empieza a recortar otro módulo, este panel no se entera.
-
-    Construir una sola vez (D101) sigue siendo válido con esto: el recorte
-    depende del dispositivo, y el dispositivo no cambia durante la sesión.
+    D162 — NI QUÉ CASILLAS NACEN MARCADAS NI QUÉ DICE EL RECUENTO SE DECIDEN
+    AQUÍ. Las casillas nacen con orq.motor.seleccion_modulo (D158), y el
+    recuento nace vacío y lo escribe _sincronizar_casillas_modulo contando los
+    modelos construidos. Hasta D162 esta función copiaba la regla de recorte de
+    enjambre.py (D104) para adivinar las dos cosas; ya no hay copia.
     """
     f1, f2 = base["filtros_base"]
     if clave == "kernel":
-        filas = [(e, None) for e in config.ETIQUETAS_KERNEL]
-        return (filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True,
-                len(filas))
+        return [(e, None) for e in config.ETIQUETAS_KERNEL], True, True
     if clave == "filtros":
         filas = [(f"×{m} ({round(f1 * m)}/{round(f2 * m)})", None)
                  for m in config.MULTIPLICADORES_FILTROS]
-        return (filas, config.TEXTO_RECUENTO_ACTIVOS.format(n=len(filas)), True,
-                len(filas))
+        return filas, True, True
     if clave == "profundidad":
         fs = (f1, f2, 2 * f2)
         filas = []
@@ -559,31 +630,21 @@ def _filas_modulo(clave: str, base: dict, cap: int) -> tuple:
             filas.append((f"A{i}", _notacion_variante(
                 [fs[j] for j in idx], pools,
                 base["fc_oculta"] if usa_fc else None, base["n_clases"])))
-        n = min(cap, len(filas))
-        return (filas, config.TEXTO_RECUENTO_SELECCIONADOS.format(n=n), True, n)
+        return filas, True, True
     if clave == "pooling":
         # §9.2: "siempre 3 modelos, todos activos, checkboxes informativos no
         # editables". No pide recuento.
-        filas = [(e, None) for e in config.ETIQUETAS_POOL]
-        return filas, None, True, len(filas)
+        return [(e, None) for e in config.ETIQUETAS_POOL], False, False
     if clave == "variantes":
         filas = [(nombre, desc.format(f=config.FLECHA_NOTACION))
                  for nombre, desc in config.PALANCAS_VARIANTES]
-        total = 2 ** len(filas)
-        activos = min(cap, total)
-        recuento = config.TEXTO_RECUENTO_VARIANTES.format(n=activos,
-                                                          total=total)
-        if activos < total:
-            recuento += " · " + config.TEXTO_NOTA_VARIANTES.format(
-                disp=config.ETIQUETAS_DISPOSITIVO[estados.app.dispositivo],
-                ultima=activos - 1)
         # El recuento de Variantes va en FILA PROPIA y no comparte la primera,
         # a diferencia de los otros. MEDIDO en la ventana mínima: la fila de AE
         # ocupa 447 px y "8 modelos activos (de 8 posibles)" 231, así que
         # juntas con su separación de 24 suman 702 px, y Panel 3 tiene 660. Con
         # el recuento en su fila el bloque mide 601 de ancho y 76 de alto:
         # Variantes tiene alto de sobra y lo que le falta es ancho.
-        return filas, recuento, False, len(filas)
+        return filas, True, False
     raise RuntimeError(
         f"_filas_modulo: módulo {clave!r} desconocido. Los válidos son los de "
         f"config.MODULOS_DISPONIBLES; si se añadió uno allí, falta aquí su "
@@ -592,7 +653,7 @@ def _filas_modulo(clave: str, base: dict, cap: int) -> tuple:
 
 # D155 — cuántos huecos de miniatura tiene cada módulo: una por fila en los
 # cuatro primeros, ocho en Variantes. Lo escribe construir_controles_modulo y
-# lo lee _sincronizar_miniaturas para saber qué ids tienen sitio.
+# lo lee _sincronizar_miniaturas para saber qué variantes tienen sitio.
 _huecos_miniaturas = {}
 # D95 — lo último escrito en cada miniatura, por (tag, atributo). Los juegos
 # ocultos conservan lo que tenían, así que la caché sigue siendo verdad al
@@ -628,8 +689,14 @@ def _construir_miniatura(tag_base: str, desplazamiento_y: int = 0):
 
 def construir_controles_modulo():
     """Los controles específicos de cada módulo (§9.2), en Panel 3, debajo del
-    deslizador de épocas. TODOS INERTES: casillas deshabilitadas y sin
-    `callback=`, con el patrón de la primera tanda (D94).
+    deslizador de épocas.
+
+    D161 — LAS CASILLAS DE KERNEL, FILTROS, PROFUNDIDAD Y VARIANTES FUNCIONAN:
+    llevan _cb_casilla_modulo con user_data (clave, índice) y nacen con el
+    valor de orq.motor.seleccion_modulo. Nacen deshabilitadas y las habilita
+    _sincronizar_casillas_modulo en IDLE y CONVERGED. Las de Pooling siguen
+    inertes, deshabilitadas y sin `callback=` (D94): §9.2 las quiere
+    informativas.
 
     D101 — LOS CINCO JUEGOS SE CONSTRUYEN A LA VEZ, AL ARRANCAR, y se muestra
     solo el del módulo activo ocultando los otros cuatro. NINGUNO SE DESTRUYE NI
@@ -669,8 +736,8 @@ def construir_controles_modulo():
     recurso que ya usa `txt_arquitectura`.
 
     El mínimo de modelos activos que §9.2 exige —dos en Kernel, Filtros y
-    Profundidad— no se aplica todavía: con las casillas deshabilitadas no hay
-    forma de bajar de ahí. Es trabajo del día que se conecten.
+    Profundidad— y el máximo de Profundidad los aplica el motor, en
+    enjambre.problema_seleccion (D159), y los avisa app.fijar_casilla_modulo.
 
     D155 — LAS MINIATURAS DE MODELO VAN AQUÍ, y se construyen una vez con todo
     lo demás (D101). En Kernel, Filtros, Profundidad y Pooling cada casilla ya
@@ -686,18 +753,32 @@ def construir_controles_modulo():
     """
     base = config.ARQUITECTURA_BASE_POR_DATASET[estados.app.dataset]
     activo = orq.motor.modulo_activo
-    cap = estados.app.max_modelos
     for clave in config.MODULOS_DISPONIBLES:
-        filas, recuento, recuento_en_fila, marcadas = _filas_modulo(clave, base,
-                                                                    cap)
+        filas, recuento, recuento_en_fila = _filas_modulo(clave, base)
+        seleccion = orq.motor.seleccion_modulo[clave]
+        # Las filas salen de las copias de config y la selección de las tablas
+        # de enjambre.py. Si dejan de tener la misma longitud, una casilla
+        # quedaría sin entrada en la selección, o al revés, sin ningún aviso.
+        if len(filas) != len(seleccion):
+            raise RuntimeError(
+                f"construir_controles_modulo: {clave!r} tiene {len(filas)} "
+                f"filas en Panel 3 y {len(seleccion)} entradas de selección "
+                f"en enjambre.py. Las copias de config han dejado de coincidir.")
         with dpg.group(parent=config.TAG_PANEL3, tag=f"grp_modulo_{clave}",
                        show=(clave == activo)):
             for i, (etiqueta, derecha) in enumerate(filas):
                 with dpg.group(horizontal=True):
                     dpg.add_spacer(width=16)
-                    dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
-                                     default_value=(i < marcadas),
-                                     enabled=False)
+                    if clave == "pooling":
+                        dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
+                                         default_value=seleccion[i],
+                                         enabled=False)
+                    else:
+                        dpg.add_checkbox(tag=f"chk_{clave}_{i}", label=etiqueta,
+                                         default_value=seleccion[i],
+                                         enabled=False,
+                                         callback=_cb_casilla_modulo,
+                                         user_data=(clave, i))
                     if clave != "variantes":
                         # D155 — la miniatura del modelo de esta fila, con un
                         # espaciador a cada lado del cuadrado.
@@ -711,14 +792,16 @@ def construir_controles_modulo():
                     if derecha is not None:
                         dpg.add_spacer(width=8)
                         dpg.add_text(derecha, color=config.COLOR_ATENUADO)
-                    if i == 0 and recuento is not None and recuento_en_fila:
+                    # D162 — el recuento nace vacío; lo escribe
+                    # _sincronizar_casillas_modulo.
+                    if i == 0 and recuento and recuento_en_fila:
                         dpg.add_spacer(width=24)
-                        dpg.add_text(recuento, tag=f"txt_recuento_{clave}",
+                        dpg.add_text("", tag=f"txt_recuento_{clave}",
                                      color=config.COLOR_ATENUADO)
-            if recuento is not None and not recuento_en_fila:
+            if recuento and not recuento_en_fila:
                 with dpg.group(horizontal=True):
                     dpg.add_spacer(width=16)
-                    dpg.add_text(recuento, tag=f"txt_recuento_{clave}",
+                    dpg.add_text("", tag=f"txt_recuento_{clave}",
                                  color=config.COLOR_ATENUADO)
             if clave == "variantes":
                 _construir_huecos_variantes()
@@ -776,16 +859,26 @@ def _sincronizar_miniaturas():
     solo escribe lo que difiere de lo último pintado (D95). Los juegos ocultos
     no se tocan.
 
-    D157 — CADA HUECO SE EMPAREJA CON SU MODELO POR EL CAMPO "id", NUNCA POR
-    POSICIÓN EN LA LISTA DE MODELOS. El id es el índice de la variante en la
-    tabla de enjambre.py, y las filas de _filas_modulo van en ese mismo orden
-    (A0 → id 0 … A5 → id 5; en Variantes, V0 → id 0 …). Con el recorte de CPU,
-    Profundidad tiene cuatro modelos y seis filas: por posición, los huecos
-    seguirían cuadrando por casualidad hoy y dejarían de hacerlo el día que se
-    elijan variantes salteadas.
+    D157, ENMENDADA POR D160 — CADA HUECO SE EMPAREJA CON SU MODELO POR EL
+    CAMPO "variante", NUNCA POR POSICIÓN NI POR "id". La variante es el índice
+    del modelo en la tabla de enjambre.py, y las filas de _filas_modulo van en
+    ese mismo orden (A0 → variante 0 … A5 → variante 5; en Variantes, V0 →
+    variante 0 …). D157 emparejaba por id, que entonces era ese índice; desde
+    que las casillas eligen variantes salteadas el id es la posición en la
+    lista (D25) y ya no lo es: con Kernel sin 5×5, el modelo 5×7 tiene id 1 y
+    variante 2, y por id pintaría su color en la fila de 5×5.
     - Un modelo sin hueco lanza RuntimeError: sería un modelo sin sitio en
       Panel 3, y la tabla copiada de enjambre.py habría dejado de coincidir.
-    - Un hueco sin modelo oculta su cuadrado y deja el texto vacío.
+    - UN HUECO SIN MODELO CONSERVA SU SITIO (D163): tiene los mismos
+      caracteres que uno con modelo, para que no se mueva lo que va detrás
+      —la notación de Profundidad, el recuento de la primera fila y los
+      huecos siguientes de Variantes—. El lienzo sigue visible y se oculta
+      solo el rectángulo; en Variantes el texto es la etiqueta de
+      ETIQUETAS_VARIANTES con el relleno de su columna, un espacio y
+      ANCHO_TEXTO_ACCURACY espacios en lugar de la accuracy, y en Kernel,
+      Filtros y Profundidad son esos espacios solos. Ocultar el lienzo no
+      basta: los espaciadores de alrededor están fuera de él y se quedan, el
+      hueco se encoge y lo de detrás se corre a la izquierda.
 
     D156 — la accuracy es app.accuracy_mostrada, la de la época que enseña la
     celda del modelo en Panel 1."""
@@ -794,32 +887,38 @@ def _sincronizar_miniaturas():
     if not modelos or clave not in _huecos_miniaturas:
         return
     n_huecos = _huecos_miniaturas[clave]
-    por_id = {}
+    por_variante = {}
     for m in modelos:
-        if not 0 <= m["id"] < n_huecos:
+        if not 0 <= m["variante"] < n_huecos:
             raise RuntimeError(
-                f"_sincronizar_miniaturas: el modelo id={m['id']} "
-                f"({m['etiqueta']!r}) no tiene hueco en el módulo {clave!r}, "
-                f"que tiene {n_huecos}. La tabla de Panel 3 ha dejado de "
-                f"coincidir con la de enjambre.py (D157).")
-        por_id[m["id"]] = m
+                f"_sincronizar_miniaturas: el modelo de variante "
+                f"{m['variante']} ({m['etiqueta']!r}) no tiene hueco en el "
+                f"módulo {clave!r}, que tiene {n_huecos}. La tabla de Panel 3 "
+                f"ha dejado de coincidir con la de enjambre.py (D157, D160).")
+        por_variante[m["variante"]] = m
     anchos = (_anchos_columnas_variantes() if clave == "variantes" else None)
     for i in range(n_huecos):
         base = f"{clave}_{i}"
-        m = por_id.get(i)
-        if m is None:
-            _pintar_miniatura(f"mini_{base}", "show", False)
-            _pintar_miniatura(f"txt_acc_{base}", "valor", "")
-            continue
-        color = tuple(m["color"])
-        _pintar_miniatura(f"mini_rect_{base}", "color", color)
-        _pintar_miniatura(f"mini_rect_{base}", "fill", color)
+        m = por_variante.get(i)
+        # El lienzo se ve SIEMPRE, con modelo o sin él: es lo que guarda el
+        # sitio del hueco. Sin modelo se apaga solo el rectángulo de dentro.
         _pintar_miniatura(f"mini_{base}", "show", True)
-        acc = visual.formatear_accuracy(orq.accuracy_mostrada(m)).ljust(
-            config.ANCHO_TEXTO_ACCURACY)
+        if m is None:
+            _pintar_miniatura(f"mini_rect_{base}", "show", False)
+            etiqueta = (config.ETIQUETAS_VARIANTES[i] if anchos is not None
+                        else None)
+            acc = " " * config.ANCHO_TEXTO_ACCURACY
+        else:
+            color = tuple(m["color"])
+            _pintar_miniatura(f"mini_rect_{base}", "color", color)
+            _pintar_miniatura(f"mini_rect_{base}", "fill", color)
+            _pintar_miniatura(f"mini_rect_{base}", "show", True)
+            etiqueta = m["etiqueta"]
+            acc = visual.formatear_accuracy(orq.accuracy_mostrada(m)).ljust(
+                config.ANCHO_TEXTO_ACCURACY)
         if anchos is not None:
             ancho = anchos[i % config.COLUMNAS_MINIATURAS_VARIANTES]
-            texto = f"{m['etiqueta'].ljust(ancho)} {acc}"
+            texto = f"{etiqueta.ljust(ancho)} {acc}"
         else:
             texto = acc
         _pintar_miniatura(f"txt_acc_{base}", "valor", texto)

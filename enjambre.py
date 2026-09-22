@@ -28,7 +28,8 @@ WEIGHT_DECAY = 0.0
 
 
 def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
-                  dispositivo: str, usar_aug: bool = False) -> dict:
+                  dispositivo: str, usar_aug: bool = False, *,
+                  variante: int) -> dict:
     """
     Construye el dict de un modelo del enjambre a partir de su arquitectura:
     instancia la red, la mueve al dispositivo, crea su optimizador Adam con los
@@ -36,6 +37,14 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
     valores iniciales (historial vacío, estado 'activo', snapshots y mapas en
     None). usar_aug es un flag del modelo (solo relevante en Variantes), sin
     efecto sobre la arquitectura.
+
+    D160 — id Y variante SON DOS COSAS. id es la posición en la lista que
+    devuelve el módulo, 0..n-1 (D25, intacta). variante es el índice del modelo
+    en la tabla COMPLETA de su módulo, y de él salen la etiqueta y el color.
+    Coinciden solo mientras se construye la tabla entera; con una selección
+    salteada (Kernel sin 5×5: ids 0 y 1, variantes 0 y 2) dejan de coincidir.
+    Es obligatorio y por nombre: un valor por defecto rotularía en silencio
+    con la variante equivocada.
     """
     red = TalleCNN(arquitectura).to(dispositivo)
     optimizador = optim.Adam(red.parameters(), lr=LR, betas=BETAS, eps=EPS,
@@ -46,6 +55,7 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
     snapshot_epoca_0 = {k: v.cpu().clone() for k, v in red.state_dict().items()}
     return {
         "id": id_modelo,
+        "variante": variante,        # D160 — índice en la tabla del módulo
         "etiqueta": etiqueta,
         "color": color,
         "arquitectura": arquitectura,
@@ -106,32 +116,168 @@ def _arquitectura_comun(base: dict, filtros, kernel, pool_despues, stride_conv,
     }
 
 
-# ── Módulos ──────────────────────────────────────────────────────────────────
+# ── Tablas de los módulos ────────────────────────────────────────────────────
+# A nivel de módulo, y no dentro de cada función, porque de su longitud sale
+# cuántas casillas tiene cada módulo en Panel 3 (_N_CASILLAS, D159). Cada tabla
+# va en el orden en que el módulo numera sus variantes, y ese índice es el
+# campo "variante" de cada modelo (D160).
 
-def _enjambre_kernel(base, dispositivo):
-    """Tres modelos que varían solo el tamaño de kernel (§5.1 Kernel): 3×3, 5×5
-    y 5×7. El resto de la arquitectura es la Base del dataset."""
-    kernels = [(3, 3), (5, 5), (5, 7)]
+# Kernel (§5.1): 3×3, 5×5 y 5×7.
+_KERNELS = [(3, 3), (5, 5), (5, 7)]
+
+# Filtros: multiplicadores sobre filtros_base. ×1 coincide con la Base.
+_MULTIPLICADORES_FILTROS = [0.5, 1, 2, 4]
+
+# Profundidad, A0→A5: (índices de filtro sobre (f1, f2, f3), pooling tras cada
+# bloque, ¿lleva capa oculta?). f1 y f2 son filtros_base y f3 = 2·f2.
+_VARIANTES_PROFUNDIDAD = [
+    ((0,),      (False,),            False),  # A0
+    ((0,),      (True,),             False),  # A1
+    ((0, 1),    (True, True),        False),  # A2
+    ((0, 1),    (True, True),        True),   # A3 (= Base)
+    ((0, 1, 2), (True, True, False), False),  # A4
+    ((0, 1, 2), (True, True, False), True),   # A5
+]
+
+# Pooling: (tipo_pool, pool_despues, stride_conv).
+_OPCIONES_POOLING = [
+    ("max",  (True, True),   (1, 1)),
+    ("avg",  (True, True),   (1, 1)),
+    ("none", (False, False), (2, 2)),
+]
+
+# Variantes: (AE, BN, Aug), en orden V0..V7 (tabla §6.5).
+_COMBINACIONES_VARIANTES = [
+    (False, False, False),  # V0 base
+    (True,  False, False),  # V1 AE
+    (False, True,  False),  # V2 BN
+    (False, False, True),   # V3 Aug
+    (True,  True,  False),  # V4 AE+BN
+    (True,  False, True),   # V5 AE+Aug
+    (False, True,  True),   # V6 BN+Aug
+    (True,  True,  True),   # V7 AE+BN+Aug
+]
+# Las tres palancas de Variantes, en el orden de los factores de arriba.
+_PALANCAS_VARIANTES = ("AE", "BN", "Aug")
+
+# D159 — cuántas casillas tiene cada módulo en Panel 3: una por modelo en los
+# cuatro primeros, una por palanca en Variantes.
+_N_CASILLAS = {
+    "kernel": len(_KERNELS),
+    "filtros": len(_MULTIPLICADORES_FILTROS),
+    "profundidad": len(_VARIANTES_PROFUNDIDAD),
+    "pooling": len(_OPCIONES_POOLING),
+    "variantes": len(_PALANCAS_VARIANTES),
+}
+
+
+# ── Selección por módulo (D159) ──────────────────────────────────────────────
+
+def _validar_seleccion(modulo: str, seleccion) -> None:
+    """D159 — Lanza RuntimeError si la selección está mal formada: módulo
+    desconocido, algo que no es una tupla, longitud distinta del número de
+    casillas del módulo, alguna entrada que no es bool, o Pooling sin las tres
+    marcadas. Es un fallo de programa, no un gesto del alumno: los gestos
+    inválidos los describe problema_seleccion devolviendo un motivo."""
+    if modulo not in _N_CASILLAS:
+        raise RuntimeError(f"Selección para un módulo desconocido: {modulo!r}. "
+                           f"Opciones: {sorted(_N_CASILLAS)}")
+    n = _N_CASILLAS[modulo]
+    if not isinstance(seleccion, tuple) or len(seleccion) != n:
+        raise RuntimeError(
+            f"Selección mal formada para {modulo!r}: se esperaba una tupla de "
+            f"{n} bool y llegó {seleccion!r}.")
+    if not all(isinstance(s, bool) for s in seleccion):
+        raise RuntimeError(
+            f"Selección mal formada para {modulo!r}: todas las entradas tienen "
+            f"que ser bool y llegó {seleccion!r}.")
+    if modulo == "pooling" and not all(seleccion):
+        raise RuntimeError(
+            f"Selección de Pooling sin las tres opciones: {seleccion!r}. §9.2 "
+            f"fija los tres modelos, y sus casillas no son editables.")
+
+
+def seleccion_defecto(modulo: str, dispositivo: str) -> tuple:
+    """D159 — La selección con la que nace cada módulo: una tupla de bool con
+    una entrada por casilla de Panel 3, en el orden de sus filas. Todo marcado,
+    salvo Profundidad, que marca las min(recorte, 6) primeras en orden A0→A5,
+    que es lo que se construía antes de haber selección (D104). En Variantes
+    las entradas son las tres palancas AE, BN y Aug, y el recorte no las toca:
+    limita combinaciones, no palancas."""
+    if modulo not in _N_CASILLAS:
+        raise RuntimeError(f"Módulo desconocido: {modulo!r}. "
+                           f"Opciones: {sorted(_N_CASILLAS)}")
+    n = _N_CASILLAS[modulo]
+    if modulo == "profundidad":
+        k = min(config.max_modelos_enjambre(dispositivo), n)
+        return tuple(i < k for i in range(n))
+    return (True,) * n
+
+
+def problema_seleccion(modulo: str, seleccion: tuple,
+                       dispositivo: str) -> str | None:
+    """D159 — Qué impide entrenar con esta selección: None si nada, "minimo" o
+    "maximo". Las reglas viven aquí, junto a las tablas que describen, y no en
+    la interfaz:
+
+    - Kernel, Filtros y Profundidad piden al menos dos modelos (§9.2): con uno
+      no hay nada que comparar.
+    - Profundidad no puede pasar del recorte del dispositivo. Es el único
+      módulo donde el alumno puede pedir más modelos de los que caben: Kernel,
+      Filtros y Pooling no llegan al recorte, y Variantes lo aplica truncando
+      las combinaciones, como antes.
+    - Variantes pide al menos una palanca. Con ninguna solo quedaría V0.
+    - Pooling va siempre con las tres, y lo demás es selección mal formada.
+
+    Una selección mal formada lanza RuntimeError (_validar_seleccion)."""
+    _validar_seleccion(modulo, seleccion)
+    marcadas = sum(seleccion)
+    if modulo in ("kernel", "filtros", "profundidad") and marcadas < 2:
+        return "minimo"
+    if (modulo == "profundidad"
+            and marcadas > config.max_modelos_enjambre(dispositivo)):
+        return "maximo"
+    if modulo == "variantes" and marcadas == 0:
+        return "minimo"
+    return None
+
+
+def _indices_seleccionados(seleccion: tuple) -> list:
+    """Los índices de tabla marcados, en orden. De cada uno sale la variante
+    (D160); su posición en esta lista es el id (D25)."""
+    return [i for i, marcada in enumerate(seleccion) if marcada]
+
+
+# ── Módulos ──────────────────────────────────────────────────────────────────
+# D160 — cada función construye SOLO lo seleccionado. El id es la posición en
+# la lista devuelta, 0..n-1 (D25); la variante, la etiqueta y el color salen
+# del índice en la tabla del módulo.
+
+def _enjambre_kernel(base, dispositivo, seleccion):
+    """Hasta tres modelos que varían solo el tamaño de kernel (§5.1 Kernel):
+    3×3, 5×5 y 5×7. El resto de la arquitectura es la Base del dataset."""
     modelos = []
-    for i, k in enumerate(kernels):
+    for pos, i in enumerate(_indices_seleccionados(seleccion)):
+        k = _KERNELS[i]
         arq = _arquitectura_comun(
             base, filtros=base["filtros_base"], kernel=k,
             pool_despues=(True, True), stride_conv=(1, 1),
             fc_oculta=base["fc_oculta"],
         )
         etiqueta = f"Kernel {k[0]}×{k[1]}"
-        modelos.append(_crear_modelo(i, etiqueta, config.PALETA_KERNEL[i],
-                                     arq, dispositivo))
+        modelos.append(_crear_modelo(pos, etiqueta, config.PALETA_KERNEL[i],
+                                     arq, dispositivo, variante=i))
     return modelos
 
 
-def _enjambre_filtros(base, dispositivo):
-    """Cuatro modelos que escalan el número de filtros proporcionalmente sobre
-    filtros_base (×0.5, ×1, ×2, ×4). ×1 coincide exactamente con la Base."""
-    multiplicadores = [0.5, 1, 2, 4]
+def _enjambre_filtros(base, dispositivo, seleccion):
+    """Hasta cuatro modelos que escalan el número de filtros proporcionalmente
+    sobre filtros_base (×0.5, ×1, ×2, ×4). ×1 coincide exactamente con la
+    Base."""
     f1_base, f2_base = base["filtros_base"]
     modelos = []
-    for i, m in enumerate(multiplicadores):
+    for pos, i in enumerate(_indices_seleccionados(seleccion)):
+        m = _MULTIPLICADORES_FILTROS[i]
         f1, f2 = round(f1_base * m), round(f2_base * m)
         arq = _arquitectura_comun(
             base, filtros=(f1, f2), kernel=base["kernel_base"],
@@ -139,107 +285,86 @@ def _enjambre_filtros(base, dispositivo):
             fc_oculta=base["fc_oculta"],
         )
         etiqueta = f"×{m} ({f1}/{f2})"
-        modelos.append(_crear_modelo(i, etiqueta, config.PALETA_FILTROS[i],
-                                     arq, dispositivo))
+        modelos.append(_crear_modelo(pos, etiqueta, config.PALETA_FILTROS[i],
+                                     arq, dispositivo, variante=i))
     return modelos
 
 
-def _enjambre_profundidad(base, dispositivo, seleccionados=None):
+def _enjambre_profundidad(base, dispositivo, seleccion):
     """Hasta seis variantes de profundidad A0–A5, escalando filtros_base (no los
     literales de la spec) para preservar comparabilidad entre datasets. A3
-    coincide exactamente con la Base. Si seleccionados es None, se toman las
-    primeras N en orden A0→A5 según el cap del dispositivo (4 CPU / 6 GPU)."""
+    coincide exactamente con la Base. Construye las marcadas en la selección;
+    el recorte del dispositivo ya no se aplica aquí, lo impone
+    problema_seleccion (D159)."""
     f1, f2 = base["filtros_base"]
-    f3 = f2 * 2
-    fc = base["fc_oculta"]
-    # (filtros, pool_despues, fc_oculta) por variante, en orden A0→A5.
-    variantes = [
-        ((f1,),        (False,),            None),  # A0
-        ((f1,),        (True,),             None),  # A1
-        ((f1, f2),     (True, True),        None),  # A2
-        ((f1, f2),     (True, True),        fc),    # A3 (= Base)
-        ((f1, f2, f3), (True, True, False), None),  # A4
-        ((f1, f2, f3), (True, True, False), fc),    # A5
-    ]
-    if seleccionados is None:
-        # Cap por hardware, pero nunca más de 6 (GPU permite 8; solo hay 6 A's).
-        n = min(config.max_modelos_enjambre(dispositivo), len(variantes))
-        indices = range(n)
-    else:
-        indices = seleccionados
+    fs = (f1, f2, f2 * 2)
     modelos = []
-    for i in indices:
-        filtros, pool_despues, fc_oculta = variantes[i]
+    for pos, i in enumerate(_indices_seleccionados(seleccion)):
+        idx_filtros, pool_despues, usa_fc = _VARIANTES_PROFUNDIDAD[i]
+        filtros = tuple(fs[j] for j in idx_filtros)
         stride_conv = tuple(1 for _ in filtros)
         arq = _arquitectura_comun(
             base, filtros=filtros, kernel=base["kernel_base"],
             pool_despues=pool_despues, stride_conv=stride_conv,
-            fc_oculta=fc_oculta,
+            fc_oculta=base["fc_oculta"] if usa_fc else None,
         )
-        modelos.append(_crear_modelo(i, f"A{i}", config.PALETA_PROF[i],
-                                     arq, dispositivo))
+        modelos.append(_crear_modelo(pos, f"A{i}", config.PALETA_PROF[i],
+                                     arq, dispositivo, variante=i))
     return modelos
 
 
-def _enjambre_pooling(base, dispositivo):
+def _enjambre_pooling(base, dispositivo, seleccion):
     """Tres modelos que varían la estrategia de reducción espacial: MaxPool,
     AvgPool y 'sin pool' simulado con stride=2 en las Conv (§ módulo Pooling).
-    Las tres producen el mismo tamaño tras flatten."""
-    # (tipo_pool, pool_despues, stride_conv)
-    opciones = [
-        ("max",  (True, True),   (1, 1)),
-        ("avg",  (True, True),   (1, 1)),
-        ("none", (False, False), (2, 2)),
-    ]
+    Las tres producen el mismo tamaño tras flatten. La selección es siempre la
+    de las tres (_validar_seleccion); se recorre igual que en los demás
+    módulos para que id y variante salgan por el mismo camino."""
     modelos = []
-    for i, (tipo_pool, pool_despues, stride_conv) in enumerate(opciones):
+    for pos, i in enumerate(_indices_seleccionados(seleccion)):
+        tipo_pool, pool_despues, stride_conv = _OPCIONES_POOLING[i]
         arq = _arquitectura_comun(
             base, filtros=base["filtros_base"], kernel=base["kernel_base"],
             pool_despues=pool_despues, stride_conv=stride_conv,
             fc_oculta=base["fc_oculta"], tipo_pool=tipo_pool,
         )
-        modelos.append(_crear_modelo(i, config.ETIQUETAS_POOL[i],
-                                     config.PALETA_POOL[i], arq, dispositivo))
+        modelos.append(_crear_modelo(pos, config.ETIQUETAS_POOL[i],
+                                     config.PALETA_POOL[i], arq, dispositivo,
+                                     variante=i))
     return modelos
 
 
-def _enjambre_variantes(base, dispositivo):
-    """Hasta ocho combinaciones de los toggles (AE, BN, Aug) en orden V0..V7
-    (tabla §6.5). El cap del dispositivo limita a 4 (CPU) u 8 (GPU). usar_aug es
-    un flag del modelo, no de la arquitectura, y SÍ TIENE EFECTO: avanzar_enjambre
-    lo consume para elegir entre loader_train y loader_train_aug.
+def _enjambre_variantes(base, dispositivo, seleccion):
+    """Las combinaciones de las palancas (AE, BN, Aug) que la selección permite,
+    en orden V0..V7 (tabla §6.5), y truncadas después al recorte del
+    dispositivo, 4 en CPU u 8 en GPU. usar_aug es un flag del modelo, no de la
+    arquitectura, y SÍ TIENE EFECTO: avanzar_enjambre lo consume para elegir
+    entre loader_train y loader_train_aug.
 
-    ⚠️ I32 — EL CARGADOR AUMENTADO SOLO EXISTE SI EL ARRANQUE FUE EN VARIANTES,
-    y quien lea esta función es quien necesita saberlo. app.cargar_dataset lo
-    construye UNA SOLA VEZ, dentro de app.arrancar(), y solo si el módulo activo
-    en ese momento es Variantes. Si algún día se entra a Variantes DESPUÉS del
-    arranque sin recargar el conjunto de datos, loader_train_aug vale None y
-    avanzar_enjambre cae al cargador normal SIN AVISO: los modelos de aumento
-    entrenarían igual que los demás, con sus etiquetas y sus colores diciendo
-    que llevan aumento. No es un hueco visible, es una comparación falsa y
-    plausible. Se cobra el día que se conecten los botones de módulo."""
-    # (AE, BN, Aug) — orden V0..V7.
-    combinaciones = [
-        (False, False, False),  # V0 base
-        (True,  False, False),  # V1 AE
-        (False, True,  False),  # V2 BN
-        (False, False, True),   # V3 Aug
-        (True,  True,  False),  # V4 AE+BN
-        (True,  False, True),   # V5 AE+Aug
-        (False, True,  True),   # V6 BN+Aug
-        (True,  True,  True),   # V7 AE+BN+Aug
-    ]
-    n = config.max_modelos_enjambre(dispositivo)
+    D159 — DISEÑO FACTORIAL SOBRE LAS PALANCAS ENCENDIDAS: una combinación
+    entra si todo factor cuya palanca está apagada vale False en ella. Con AE y
+    BN salen V0, V1, V2 y V4; con las tres en CPU, V0..V3, como antes de haber
+    selección.
+
+    I32 ESTÁ RESUELTA, por D121: app.cambiar_modulo construye el cargador
+    aumentado al entrar en Variantes si todavía no existe, y avanzar_enjambre
+    lanza RuntimeError si un modelo con usar_aug llega sin él, en vez de caer
+    al cargador normal sin avisar."""
     modelos = []
-    for i, (usar_ae, usar_bn, usar_aug) in enumerate(combinaciones[:n]):
+    candidatas = [i for i, combo in enumerate(_COMBINACIONES_VARIANTES)
+                  if all(palanca or not factor
+                         for factor, palanca in zip(combo, seleccion))]
+    n = config.max_modelos_enjambre(dispositivo)
+    for pos, i in enumerate(candidatas[:n]):
+        usar_ae, usar_bn, usar_aug = _COMBINACIONES_VARIANTES[i]
         arq = _arquitectura_comun(
             base, filtros=base["filtros_base"], kernel=base["kernel_base"],
             pool_despues=(True, True), stride_conv=(1, 1),
             fc_oculta=base["fc_oculta"], usar_bn=usar_bn, usar_ae=usar_ae,
         )
-        modelos.append(_crear_modelo(i, config.ETIQUETAS_VARIANTES[i],
+        modelos.append(_crear_modelo(pos, config.ETIQUETAS_VARIANTES[i],
                                      config.PALETA_VARIANTES[i], arq,
-                                     dispositivo, usar_aug=usar_aug))
+                                     dispositivo, usar_aug=usar_aug,
+                                     variante=i))
     return modelos
 
 
@@ -255,14 +380,17 @@ _DESPACHO = {
 
 
 def generar_enjambre(modulo_activo: str, dataset_nombre: str, semilla: int,
-                     dispositivo: str, config_modulo: dict | None = None) -> list:
+                     dispositivo: str, seleccion: tuple | None = None) -> list:
     """
     Genera el enjambre de modelos para el módulo y dataset activos. Fija la
     semilla global una sola vez antes de instanciar cualquier modelo (§4.5: no
     hay semillas por modelo en TalleCNN) y despacha a la función interna del
-    módulo, partiendo de la arquitectura Base del dataset. config_modulo es
-    opcional en esta etapa (la UI de Panel 3 no existe aún): si es None, cada
-    módulo usa su selección por defecto respetando el cap del dispositivo.
+    módulo, partiendo de la arquitectura Base del dataset.
+
+    D159 — seleccion es la tupla de casillas de Panel 3 del módulo; con None se
+    usa seleccion_defecto. Una selección que problema_seleccion no acepta
+    lanza RuntimeError: la interfaz la filtra antes, así que llegar aquí con
+    ella es un fallo de programa.
     """
     torch.manual_seed(semilla)
     if dispositivo == "cuda":
@@ -272,8 +400,16 @@ def generar_enjambre(modulo_activo: str, dataset_nombre: str, semilla: int,
         raise ValueError(f"Módulo desconocido: {modulo_activo!r}. "
                          f"Opciones: {sorted(_DESPACHO)}")
 
+    if seleccion is None:
+        seleccion = seleccion_defecto(modulo_activo, dispositivo)
+    problema = problema_seleccion(modulo_activo, seleccion, dispositivo)
+    if problema is not None:
+        raise RuntimeError(
+            f"generar_enjambre: la selección {seleccion!r} de {modulo_activo!r} "
+            f"no se puede entrenar ({problema}).")
+
     base = config.ARQUITECTURA_BASE_POR_DATASET[dataset_nombre]
-    return _DESPACHO[modulo_activo](base, dispositivo)
+    return _DESPACHO[modulo_activo](base, dispositivo, seleccion)
 
 
 # ── Entrenamiento (§3.3) ─────────────────────────────────────────────────────
@@ -649,6 +785,14 @@ if __name__ == "__main__":
 
     # 1. Kernel · Fashion-MNIST
     reportar("kernel", "Fashion-MNIST", "cpu")
+
+    # 1b. Kernel con selección (True, False, True) — D160: ids 0 y 1, variantes
+    # 0 y 2; la etiqueta y el kernel tienen que ser los de la variante.
+    print("\n=== kernel · Fashion-MNIST · cpu · selección (True, False, True) ===")
+    for m in generar_enjambre("kernel", "Fashion-MNIST", 42, "cpu",
+                              seleccion=(True, False, True)):
+        print(f"  id={m['id']} variante={m['variante']} "
+              f"etiqueta={m['etiqueta']!r} kernel={m['arquitectura']['kernel']}")
 
     # 2. Filtros · SVHN — ×1 debe ser (16,32), idéntico a la Base de SVHN.
     enj_f = reportar("filtros", "SVHN", "cpu")

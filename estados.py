@@ -173,3 +173,7 @@ MSG_TODOS_DIVERGIERON = "Todas las trayectorias divergieron"
 MSG_HILO_OCUPADO      = "Hilo de entrenamiento aún activo"
 MSG_ERROR_HILO        = "Error en el entrenamiento · ver consola"
 MSG_VISUAL_DETENIDA   = "Visualización detenida · ver consola"
+# D161 — avisos de las casillas de Panel 3. Sin raya larga (I17). {n} es el
+# recorte del dispositivo y {disp} su nombre en config.ETIQUETAS_DISPOSITIVO.
+MSG_MINIMO_MODELOS    = "Mínimo dos modelos activos"
+MSG_MAXIMO_MODELOS    = "Máximo {n} modelos en {disp}"
