@@ -865,8 +865,8 @@ def _sincronizar_miniaturas():
     ese mismo orden (A0 → variante 0 … A5 → variante 5; en Variantes, V0 →
     variante 0 …). D157 emparejaba por id, que entonces era ese índice; desde
     que las casillas eligen variantes salteadas el id es la posición en la
-    lista (D25) y ya no lo es: con Kernel sin 5×5, el modelo 5×7 tiene id 1 y
-    variante 2, y por id pintaría su color en la fila de 5×5.
+    lista (D25) y ya no lo es: con Kernel sin 5×5, el modelo 5×7 tiene id 2 y
+    variante 3, y por id pintaría su color en la fila de 5×5.
     - Un modelo sin hueco lanza RuntimeError: sería un modelo sin sitio en
       Panel 3, y la tabla copiada de enjambre.py habría dejado de coincidir.
     - UN HUECO SIN MODELO CONSERVA SU SITIO (D163): tiene los mismos

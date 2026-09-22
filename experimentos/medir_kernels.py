@@ -42,13 +42,22 @@ import enjambre                                # noqa: E402
 
 DATASET = "Fashion-MNIST"
 KERNELS = [(3, 3), (5, 5), (5, 7), (7, 7), (9, 9)]
-# Los tres del módulo con su paleta; 7×7 y 9×9 con dos colores de paletas que
-# ya existen, sin constantes nuevas.
-COLORES = list(config.PALETA_KERNEL) + [config.PALETA_FILTROS[3],
-                                        config.PALETA_VARIANTES[5]]
-NOMBRES_COLOR = ["azul (PALETA_KERNEL[0])", "naranja (PALETA_KERNEL[1])",
-                 "violeta (PALETA_KERNEL[2])", "verde oscuro (PALETA_FILTROS[3])",
-                 "turquesa (PALETA_VARIANTES[5])"]
+# UN COLOR POR KERNEL MEDIDO, nombrado por su constante y en el mismo orden que
+# KERNELS y que NOMBRES_COLOR. Los tres primeros son los del módulo; 7×7 y 9×9
+# toman dos colores de paletas que ya existen, sin constantes nuevas.
+#
+# ⚠️ NO SE CONSTRUYE CON list(config.PALETA_KERNEL), y es la corrección de un
+# fallo MUDO que ya ocurrió: atado a la LONGITUD de la paleta, ampliar el módulo
+# mete un color por delante y corre la leyenda entera sin que nada falle. Pasó
+# al añadir el 1×1 (D136): la paleta pasó a cuatro colores, el 3×3 se habría
+# dibujado en gris y NOMBRES_COLOR habría seguido diciendo "azul". Con las
+# constantes por su nombre, un color nuevo en la paleta no toca esta medición.
+COLORES = [config.COLOR_KERNEL_3X3, config.COLOR_KERNEL_5X5,
+           config.COLOR_KERNEL_5X7, config.COLOR_FILTROS_X4,
+           config.COLOR_VAR_V5]
+NOMBRES_COLOR = ["azul (COLOR_KERNEL_3X3)", "naranja (COLOR_KERNEL_5X5)",
+                 "violeta (COLOR_KERNEL_5X7)", "verde oscuro (COLOR_FILTROS_X4)",
+                 "turquesa (COLOR_VAR_V5)"]
 SEMILLAS = [config.SEMILLA_DEFECTO + i for i in range(3)]
 N_EPOCAS = 15
 CONTROL_APP = {(3, 3): 0.9167, (5, 5): 0.8499, (5, 7): 0.8622}

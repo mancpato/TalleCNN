@@ -692,12 +692,26 @@ TEXTO_J_ESTRELLA = "J*"           # D141 — rótulo de la línea J*
 
 
 # ── §11.1 Kernel — color por tamaño ─────────────────────────────────────────
+# D164 — EL 1×1 VA EN EL GRIS DE LOS CASOS MÍNIMOS, el mismo valor exacto que
+# COLOR_PROF_A0 y COLOR_VAR_V0. No es reutilizar un color por falta de sitio:
+# es que los tres dicen lo mismo, "el caso mínimo de este módulo", y dos
+# módulos nunca están en pantalla a la vez. El 1×1 no mira píxeles vecinos —el
+# dato crudo mezclado por canal, con la información espacial entrando solo por
+# el pooling y la cabeza FC—, igual que A0 es la red de un bloque sin capa
+# oculta y V0 la base sin ninguna palanca.
+#
+# ⚠️ EL GRIS NO ES EL COLOR DE LA BASE DEL MÓDULO, y conviene no confundirlos:
+# la Base es el 3×3 —`kernel_base` en los cuatro conjuntos de datos— y conserva
+# su azul, igual que A3 conserva el suyo en Profundidad. El gris marca el
+# extremo pobre de la comparación, no el punto de partida.
+COLOR_KERNEL_1X1 = (136, 135, 128, 255)  # #888780 (= PROF_A0, = VAR_V0)
 COLOR_KERNEL_3X3 = (55,  138, 221, 255)  # #378ADD
 COLOR_KERNEL_5X5 = (232, 131, 42,  255)  # #E8832A
 COLOR_KERNEL_5X7 = (123, 94,  167, 255)  # #7B5EA7
 
-PALETA_KERNEL    = [COLOR_KERNEL_3X3, COLOR_KERNEL_5X5, COLOR_KERNEL_5X7]
-ETIQUETAS_KERNEL = ["3×3", "5×5", "5×7"]
+PALETA_KERNEL    = [COLOR_KERNEL_1X1, COLOR_KERNEL_3X3, COLOR_KERNEL_5X5,
+                     COLOR_KERNEL_5X7]
+ETIQUETAS_KERNEL = ["1×1", "3×3", "5×5", "5×7"]
 
 # ── §11.2 Filtros — gradiente azul_claro → verde_oscuro ─────────────────────
 COLOR_FILTROS_X05 = (181, 212, 244, 255)  # #B5D4F4

@@ -122,8 +122,8 @@ def _arquitectura_comun(base: dict, filtros, kernel, pool_despues, stride_conv,
 # va en el orden en que el módulo numera sus variantes, y ese índice es el
 # campo "variante" de cada modelo (D160).
 
-# Kernel (§5.1): 3×3, 5×5 y 5×7.
-_KERNELS = [(3, 3), (5, 5), (5, 7)]
+# Kernel (§5.1): 1×1, 3×3, 5×5 y 5×7 (D136, implantada en D164).
+_KERNELS = [(1, 1), (3, 3), (5, 5), (5, 7)]
 
 # Filtros: multiplicadores sobre filtros_base. ×1 coincide con la Base.
 _MULTIPLICADORES_FILTROS = [0.5, 1, 2, 4]
@@ -254,8 +254,22 @@ def _indices_seleccionados(seleccion: tuple) -> list:
 # del índice en la tabla del módulo.
 
 def _enjambre_kernel(base, dispositivo, seleccion):
-    """Hasta tres modelos que varían solo el tamaño de kernel (§5.1 Kernel):
-    3×3, 5×5 y 5×7. El resto de la arquitectura es la Base del dataset."""
+    """Hasta cuatro modelos que varían solo el tamaño de kernel (§5.1 Kernel):
+    1×1, 3×3, 5×5 y 5×7. El resto de la arquitectura es la Base del dataset.
+
+    D136 — EL 1×1 ENTRA Y NO ENTRAN 7×7 NI 9×9, y lo decide una medición, no el
+    gusto: experimentos/medir_kernels.py, tres semillas y quince épocas sobre
+    Fashion-MNIST. De 1×1 a 3×3 se ganan 2.5 puntos de accuracy y la peor
+    semilla del 3×3 supera a la mejor del 1×1; de 3×3 a 9×9 la accuracy no se
+    mueve más que el ruido de semilla, 0.36 puntos. Con los cuatro, el módulo
+    enseña el equilibrio entre sesgo y varianza en una sola pantalla: el 1×1
+    subajusta —no mira píxeles vecinos, así que la información espacial solo
+    entra por el pooling y la cabeza FC— y los grandes memorizan, con la brecha
+    J_test − J_train creciendo en escalones sin solape hasta el 5×7.
+
+    Cuatro modelos son exactamente el tope de CPU (config.MAX_MODELOS_CPU), así
+    que ahí el módulo va lleno y desmarcar una casilla es la única forma de
+    dejar sitio."""
     modelos = []
     for pos, i in enumerate(_indices_seleccionados(seleccion)):
         k = _KERNELS[i]
@@ -786,11 +800,14 @@ if __name__ == "__main__":
     # 1. Kernel · Fashion-MNIST
     reportar("kernel", "Fashion-MNIST", "cpu")
 
-    # 1b. Kernel con selección (True, False, True) — D160: ids 0 y 1, variantes
-    # 0 y 2; la etiqueta y el kernel tienen que ser los de la variante.
-    print("\n=== kernel · Fashion-MNIST · cpu · selección (True, False, True) ===")
+    # 1b. Kernel con selección (False, True, False, True) — el 3×3 y el 5×7.
+    # D160: NINGUNO de los dos tiene la variante igual al id —3×3 es id 0 y
+    # variante 1, 5×7 es id 1 y variante 3—, así que la etiqueta y el kernel
+    # delatan de inmediato a quien vuelva a leer el id como índice de tabla.
+    print("\n=== kernel · Fashion-MNIST · cpu · selección "
+          "(False, True, False, True) ===")
     for m in generar_enjambre("kernel", "Fashion-MNIST", 42, "cpu",
-                              seleccion=(True, False, True)):
+                              seleccion=(False, True, False, True)):
         print(f"  id={m['id']} variante={m['variante']} "
               f"etiqueta={m['etiqueta']!r} kernel={m['arquitectura']['kernel']}")
 
