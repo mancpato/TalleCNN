@@ -716,8 +716,11 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 >
 > ✅ **§5.3 (3) HECHA**: las miniaturas de modelo, en `ca00711` (D155–D157).
 > **§5.3 CERRADA.** El botón principal ya existía (D44) y la zona de
-> notificaciones vive en Panel 4 (D107). Lo siguiente en el plan es §5.4, salvo
-> que Miguel elija otra.
+> notificaciones vive en Panel 4 (D107).
+>
+> ✅ **§5.4 HECHA**: los controles específicos de cada módulo seleccionan el
+> enjambre, en `0e82476` (D158–D163). **§5.4 CERRADA.** Lo siguiente en el plan
+> es §5.5, salvo que Miguel elija otra.
 >
 > ✅ **Deuda CERRADA por D155**: en pantalla nada relacionaba el color de un
 > modelo con su hiperparámetro; la etiqueta se cayó de la celda (D80), que
@@ -795,7 +798,7 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > **§5.3 CERRADA.** El botón principal ya existía (D44) y la zona de
 > notificaciones vive en Panel 4 (D107).
 
-### 5.4 Panel 3 — controles específicos por módulo
+### 5.4 Panel 3 — controles específicos por módulo ✅ CERRADA
 
 - **Kernel**: checkboxes 3×3 / 5×5 / 5×7; display "N modelos activos"; mínimo 2 activos
 - **Filtros**: checkboxes ×0.5 / ×1 / ×2 / ×4 con etiquetas (4/8), (8/16), (16/32), (32/64); mínimo 2 activos
@@ -803,9 +806,21 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - **Pooling**: checkboxes informativos no editables (siempre 3 modelos)
 - **Variantes**: tres toggles grandes AE / BN / Aug; display "N modelos activos (de 8 posibles)"; nota en CPU si cap < 8
 
-> ⚠️ **Estado**: los cinco juegos están construidos (D101, D102) y **el visible
-> sigue al módulo activo** desde `6589574` (D123). Las casillas **siguen
-> inertes**: ni se pueden marcar ni se aplica el mínimo de dos modelos activos.
+> ✅ **HECHA** en `0e82476` (D158–D163): un clic en una casilla cambia qué
+> modelos se construyen, regenera el enjambre y deja la aplicación en IDLE. La
+> selección vive en `motor.seleccion_modulo` y dura toda la sesión (D158); las
+> reglas —mínimos, máximo de Profundidad y el factorial de Variantes— viven en
+> `enjambre.py` (D159); cada modelo lleva su `"variante"`, distinta del id
+> (D160). Los cinco juegos ya estaban construidos (D101, D102) y el visible
+> sigue al módulo activo desde `6589574` (D123).
+>
+> ⚠️ **La nota "en CPU si cap < 8" de arriba cuenta combinaciones, no
+> palancas**: el recorte se queda con las primeras de las que las palancas
+> permiten, así que solo con las tres encendidas son V0–V3.
+>
+> **Queda sin ejercitar**: la selección con un conjunto de datos distinto de
+> Fashion-MNIST, y el módulo Filtros, cuyas casillas no se han tocado en
+> pantalla.
 
 ### 5.5 Panel 4 — tarjetas de métricas base
 

@@ -1237,6 +1237,17 @@ Tres toggles grandes y claramente etiquetados:
 ```
 Display: "N modelos activos (de 8 posibles)". Con los tres toggles activos: 8 modelos. En CPU solo se entrenan los 4 prioritarios (V0, V1, V2, V3).
 
+⚠️ **CÓMO FUNCIONA DESDE §5.4 (D158-D163).** Las casillas estuvieron inertes desde el armazón de controles (D94) y ahora seleccionan de verdad: un clic cambia qué modelos construye `enjambre.generar_enjambre`, regenera el enjambre y deja la aplicación en IDLE.
+
+- **Dónde vive la selección**: en `motor.seleccion_modulo`, una tupla de bool por módulo con una entrada por casilla, en el orden de sus filas. Dura toda la sesión: cambiar de módulo, de conjunto de datos o reiniciar el enjambre no la toca (D158).
+- **Dónde viven las reglas**: en `enjambre.py`, en `seleccion_defecto` y `problema_seleccion` (D159). No están copiadas en la interfaz.
+- **Mínimo**: dos modelos en Kernel, Filtros y Profundidad, como dice el texto de arriba; en Variantes, una palanca. Por debajo, el clic se rechaza con el aviso "Mínimo dos modelos activos" y la casilla vuelve a su sitio.
+- **Máximo**: solo Profundidad puede pasarse del recorte de hardware, porque los otros módulos no lo alcanzan. Marcar de más **se rechaza** con el aviso "Máximo N modelos en CPU/GPU"; no se entrenan "las primeras marcadas", que dejaría una casilla marcada sin modelo.
+- **Variantes es factorial**: una palanca apagada fija ese factor en "sin", así que con k palancas encendidas salen 2^k combinaciones, en el orden V0 a V7 y truncadas por el recorte. Con AE y BN: V0, V1, V2 y V4. ⚠️ **La frase de arriba sobre los "4 prioritarios" en CPU solo describe el caso de las tres palancas encendidas**: lo que hace el recorte es quedarse con las cuatro primeras de las combinaciones que las palancas permiten, sean cuales sean.
+- **Los recuentos se cuentan sobre los modelos construidos** (D162), no sobre las casillas ni sobre el recorte.
+- **Pooling sigue informativo y no editable**, como dice arriba: sus casillas no tienen callback.
+- **Cada fila lleva además la miniatura de su modelo** —cuadrado de color y accuracy— desde §5.3 (D155). Un hueco sin modelo conserva su sitio: se apaga el cuadrado y el texto mantiene su ancho (D163).
+
 ### 9.3 Estado de controles según máquina de estados
 
 | Control | IDLE | RUNNING | PAUSED | CONVERGED |
@@ -1252,6 +1263,11 @@ Display: "N modelos activos (de 8 posibles)". Con los tres toggles activos: 8 mo
 *Cambiar en CONVERGED transiciona a IDLE y regenera el enjambre.
 **Cambio en barra global → detiene entrenamiento → IDLE.
 ***En CONVERGED el botón secundario se oculta porque el botón principal ya se llama "Reiniciar" y hace exactamente lo mismo (D16/D17) — mostrar ambos duplicaría el control.
+
+⚠️ **LA FILA "Config. módulo" YA ESTÁ IMPLEMENTADA, y la tabla se cumple** (D161, D162): las casillas se habilitan en IDLE y CONVERGED, y en CONVERGED un clic pasa a IDLE y regenera el enjambre, como dice la nota *. Con dos precisiones que la tabla no puede dar:
+
+- **Deshabilitar no es la barrera.** En Dear PyGui un control deshabilitado se sigue pudiendo tocar (I27), así que la casilla se marca bajo el dedo en RUNNING y PAUSED aunque esté atenuada. Lo que impide el cambio son dos cosas: el callback de la interfaz vuelve sin llamar al motor, y el sincronizador repinta la casilla contra el widget en el fotograma siguiente. `app.fijar_casilla_modulo` lanza `RuntimeError` si alguien llega ahí en esos dos estados. Es el mismo patrón que el deslizador de épocas máximas (D150) y el temporal (D113).
+- **Un clic rechazado por el mínimo o el máximo también se repinta**: cambia el widget y no el estado, y el aviso lo da el motor.
 
 ### 9.4 Sistema de notificaciones
 

@@ -196,7 +196,9 @@ actualizar al cerrar cada subtarea.
 hover cruzado, en `438af61` (D146–D148); y §5.3, Panel 3, con sus tres
 subtareas: (1) el deslizador de épocas máximas en `4135d18`, (2) el tiempo
 restante en `72d52a1` y (3) las miniaturas de modelo en `ca00711`
-(D149–D157)**. Lo siguiente es §5.4, salvo que Miguel elija otra. Las
+(D149–D157); y §5.4, los controles específicos de cada módulo, en `0e82476`
+(D158–D163)**. Lo siguiente es §5.5, las tarjetas de métricas de Panel 4, salvo
+que Miguel elija otra. Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
@@ -224,13 +226,16 @@ clases (§4.6, `4906d28` y `f897221`, D108–D112). El deslizador rebobina el
 enjambre entero en PAUSED y CONVERGED y sigue a la época actual en RUNNING; el
 carrete recalcula el enjambre para otra imagen en cualquier estado.
 
-**El armazón de controles está completo.** La fila de módulos **funciona**
-(D122–D124); el resto sigue **inerte**: la barra global (D94–D100), las casillas
-por módulo de Panel 3 (D101, D102) —aunque el juego visible ya sigue al módulo
-activo— y el aviso del recorte por hardware (D103–D105, I31). La casilla de
-curvas de test (`35b4ce9`, D107) funciona y nace marcada desde D137. Las
-miniaturas de modelo de Panel 3,
-aplazadas por D106, **se hicieron** en `ca00711` (D155).
+**Del armazón de controles ya casi nada es inerte.** Funcionan la fila de
+módulos (D122–D124), la casilla de curvas de test (`35b4ce9`, D107, marcada al
+nacer desde D137), el deslizador de épocas máximas (D149–D151) y, desde §5.4,
+**las casillas por módulo de Panel 3** (D158–D163): un clic cambia qué modelos
+se construyen. La selección de cada módulo dura toda la sesión y vive en
+`motor.seleccion_modulo` (D158); las reglas están en `enjambre.py` (D159), no
+copiadas en la interfaz. **Sigue inerte la barra global** (D94–D100), con el
+aviso del recorte por hardware (D103–D105, I31). Las miniaturas de modelo de
+Panel 3, aplazadas por D106, **se hicieron** en `ca00711` (D155), y desde D160
+se emparejan por el campo `"variante"` de cada modelo, no por su id.
 
 ⚠️ **UNA COSA SE PAGA EL DÍA QUE SE CONECTE EL SELECTOR DE CONJUNTO DE DATOS**,
 y no avisa antes: el carrete de veintiséis clases de EMNIST-Letters, que **no se

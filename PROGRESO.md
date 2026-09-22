@@ -3714,7 +3714,7 @@ futuro y dice "CUDA (auto)". El texto se escribe una vez al construir la barra y
 no entra en `sincronizar_controles()`, porque el dispositivo no cambia durante la
 sesión.
 
-#### D104 — las casillas por módulo nacen marcadas según el recorte
+#### D104 — las casillas por módulo nacen marcadas según el recorte — ⚠️ ENMENDADA POR D158 Y D159
 
 Antes todo nacía marcado desde las tablas de §9.2, y eso solo coincidía con lo
 que se entrena en GPU. `ui._filas_modulo` recibe el recorte de
@@ -3732,6 +3732,14 @@ que se entrena en GPU. `ui._filas_modulo` recibe el recorte de
 
 ⚠️ Es una copia de la regla de recorte de `enjambre.py`, igual que las tablas de
 §9.2 son copias de sus variantes, y nada comprueba que coincidan.
+
+⚠️ **Esa copia ya no existe** (D159): `ui._filas_modulo` ni recibe el recorte ni
+decide qué nace marcado. Las casillas nacen con `motor.seleccion_modulo` (D158),
+cuyo valor de partida lo da `enjambre.seleccion_defecto` —lo de aquí arriba,
+pero en el archivo donde vive la regla—, y el recuento se cuenta sobre los
+modelos construidos (D162). Lo que sigue copiado en `config.py` son las tablas
+de §9.2, y eso lo vigila ahora la guarda de longitudes de
+`construir_controles_modulo`.
 
 #### D105 — el logo se oculta cuando no cabe
 
@@ -4608,10 +4616,16 @@ del historial: `app.accuracy_mostrada`. Un decimal, porque las diferencias que
 los módulos enseñan son de 1 a 3 puntos; "-" en la época 0. Se rellena a ancho
 fijo para que la notación de Profundidad no se mueva.
 
-#### D157 — cada fila se empareja con su modelo por el campo id
+#### D157 — cada fila se empareja con su modelo por el campo id — ⚠️ ENMENDADA POR D160 Y D163
 
 Nunca por posición. Un modelo sin fila lanza `RuntimeError`; una fila sin modelo
 (Profundidad con el recorte de CPU) oculta cuadrado y accuracy.
+
+⚠️ **El emparejamiento pasa a ser por el campo `"variante"`** (D160). El id era
+el índice de tabla mientras se construían todas las variantes; desde que las
+casillas eligen, es la posición en la lista (D25) y ya no sirve para esto.
+⚠️ **Una fila sin modelo conserva su sitio** (D163): se oculta el rectángulo y no
+el lienzo, y el texto conserva sus caracteres.
 
 El cuadrado se dibuja en un lienzo de 13 px, el alto de una línea, para no
 hacer crecer las filas; lleva un espaciador de 4 px a cada lado y baja 2 px. Las
@@ -4627,6 +4641,151 @@ cuadrado y accuracy durante el entrenamiento; en Profundidad y Variantes,
 cuadrado y "-" en IDLE; en Variantes, en PAUSED con el deslizador temporal en la
 época 3 de 6, las ocho miniaturas con su accuracy. Tras separar el cuadrado de
 la etiqueta y de la cifra, "luce bien".
+
+### Etapa 5, §5.4: los controles de cada módulo seleccionan el enjambre (D158-D163) ✅ CERRADA
+
+Un commit de código: `0e82476`. Las casillas de Kernel, Filtros y Profundidad y
+las palancas de Variantes dejan de ser inertes: un clic cambia qué modelos se
+construyen. Con ellas cae la última parte del armazón de controles de §4.3 que
+seguía sin conectar, salvo la barra global.
+
+#### D158 — la selección vive en el motor y dura la sesión
+
+`motor.seleccion_modulo` es un diccionario de módulo a tupla de bool, con una
+entrada por casilla de Panel 3 y en el orden de sus filas. Nace de
+`enjambre.seleccion_defecto` y **no se reinicia**: ni al regenerar el enjambre,
+ni al cambiar de módulo, ni al cambiar de conjunto de datos. Es la misma clase
+de preferencia de visualización que `mostrar_curvas_test` (D137), y por el mismo
+motivo: el alumno que vuelve a un módulo encuentra lo que dejó marcado. La única
+que la escribe es `app.fijar_casilla_modulo`.
+
+#### D159 — las reglas de selección viven en enjambre.py
+
+Dos funciones públicas nuevas: `seleccion_defecto(modulo, dispositivo)` y
+`problema_seleccion(modulo, seleccion, dispositivo)`, que devuelve `None`,
+`"minimo"` o `"maximo"`. `generar_enjambre` recibe la selección —donde antes
+recibía un `config_modulo` que nunca usaba— y la valida: una selección que no
+se puede entrenar lanza `RuntimeError`, y una mal formada —módulo desconocido,
+longitud distinta, algo que no es bool, Pooling sin las tres— también.
+
+- **Mínimo dos modelos** en Kernel, Filtros y Profundidad: con uno no hay nada
+  que comparar, y es lo que pide §9.2. En Variantes el mínimo es una palanca.
+- **El máximo es el recorte de hardware, y solo lo puede tocar Profundidad**:
+  Kernel, Filtros y Pooling no llegan a él, y Variantes lo aplica truncando
+  combinaciones. Marcar de más **se rechaza** en vez de entrenar las primeras
+  marcadas: eso dejaría una casilla marcada cuyo modelo no existe, que es la
+  interfaz mintiendo en pantalla que D96 prohíbe.
+- **Variantes es un diseño factorial**: una palanca apagada fija ese factor en
+  "sin", así que con k palancas salen 2^k combinaciones, en el orden V0 a V7 y
+  truncadas por el recorte. AE y BN dan V0, V1, V2 y V4; las tres en CPU dan
+  V0 a V3, que es lo que se construía antes.
+- **Pooling sigue informativo**, con sus tres modelos y sus casillas no
+  editables.
+
+Las tablas de los cinco módulos suben a nivel de módulo en `enjambre.py`, porque
+de su longitud sale cuántas casillas tiene cada uno. Con esto, **la regla del
+recorte deja de estar copiada en `ui.py`** (enmienda a D104).
+
+#### D160 — el campo "variante", distinto del id
+
+Cada modelo lleva `"variante"`: su índice en la tabla de su módulo, de donde
+salen su etiqueta y su color. **El `id` sigue siendo la posición en la lista**
+(D25), y eso no se toca: de ahí dependen el modelo seleccionado, el hover, las
+curvas de Panel 2 y el canal visual entero. Los dos coinciden solo mientras se
+construye la tabla completa; con Kernel sin 5×5, el 5×7 tiene id 1 y variante 2.
+
+- **Las miniaturas se emparejan por `"variante"`** (enmienda a D157, que
+  emparejaba por id porque entonces el id ERA el índice de tabla).
+- **La firma del enjambre gana la tupla de variantes**, como quinto campo y no
+  antes, porque `ui.py` lee el lado nativo por posición. El caso que lo exige:
+  en CPU, al pasar de AE+BN a las tres palancas hay cuatro modelos con ids 0 a
+  3 antes y después, así que sin este campo la firma no cambiaría y la cuarta
+  celda se quedaría con el color de V4.
+
+#### D161 — qué hace un clic en una casilla, según el estado
+
+`app.fijar_casilla_modulo(clave, indice, valor)`, calcada de `fijar_epocas_max`
+(D150) y de `cambiar_modulo`:
+
+- **RuntimeError** si el valor no es bool, si el estado es RUNNING o PAUSED, si
+  la clave no es la del módulo activo, si es `"pooling"` o si el índice se sale.
+  En RUNNING y PAUSED el callback filtra antes, porque deshabilitar no bloquea
+  la interacción (I27); llegar aquí es un fallo de programa.
+- **Avisa y no cambia nada** si la selección nueva violaría el mínimo o el
+  máximo. Dos mensajes nuevos en `estados.py`: `MSG_MINIMO_MODELOS` y
+  `MSG_MAXIMO_MODELOS`, ASCII salvo acentos por I17.
+- **Avisa** con `MSG_HILO_OCUPADO` si el hilo de entrenamiento sigue vivo, con
+  la misma guarda que `reiniciar_enjambre`.
+- **Si no**, escribe la selección, regenera el enjambre y pasa a IDLE, que en
+  CONVERGED es lo que pide §9.3. **Sin aviso de enjambre reiniciado**, igual que
+  el deslizador de épocas: el alumno tiene la mano en el control y lo que ve
+  cambiar es el enjambre entero.
+
+#### D162 — las casillas se repintan contra el widget, y el recuento sale de los modelos
+
+`ui._sincronizar_casillas_modulo`, una vez por fotograma y solo para el juego
+visible, con la disciplina de D95.
+
+- **Habilitadas en IDLE y CONVERGED**, salvo Pooling, con caché por módulo
+  porque los juegos ocultos conservan lo que tenían.
+- **El valor se compara SIEMPRE contra el widget**, no contra una caché: un clic
+  rechazado —por mínimo o por máximo— o sobre una casilla deshabilitada cambia
+  el widget y no el estado, y una caché sobre el estado no se enteraría. El
+  motivo de D150 para no leer el widget, no pelear con la mano del alumno
+  mientras arrastra, no aplica: una casilla no se arrastra.
+- **El recuento sale de `motor.modelos`**, no de la selección ni del recorte,
+  así que dice cuántos modelos se construyeron de verdad. En Variantes, la nota
+  "solo se entrenan V0-Vk" aparece cuando las palancas encendidas dan más
+  combinaciones que modelos hay.
+- `construir_controles_modulo` lanza `RuntimeError` si el número de filas de
+  Panel 3 no coincide con el de la selección. Es donde se cruzan las copias de
+  `config.py` y las tablas de `enjambre.py`, y hasta ahora nada las comparaba.
+
+#### D163 — un hueco de miniatura sin modelo conserva su sitio
+
+Se oculta **el rectángulo y no el lienzo**, y el texto lleva **los mismos
+caracteres que con modelo**: en Variantes, la etiqueta con el relleno de su
+columna y espacios en lugar de la accuracy; en los demás, esos espacios solos.
+Así no se mueven la notación de Profundidad, el recuento de la primera fila ni
+los huecos siguientes de la fila en Variantes.
+
+Ocultar el lienzo no basta, y es lo que se hacía: los espaciadores de alrededor
+están fuera de él y se quedan, así que el hueco se encoge sin desaparecer y lo
+de detrás se corre a la izquierda. Antes, con el texto vacío, los huecos de A4 y
+A5 en CPU habrían dejado la notación corrida; nadie llegó a verlo en pantalla.
+
+#### Lo observado
+
+**Claude Code, en disco**: el paso 0 da D157, I32, RP06 y A14 como máximos en
+los cuatro sitios; `py_compile` de los archivos tocados y grep en disco de cada
+cambio; el caso nuevo del bloque `__main__` de `enjambre.py` da id=0 variante=0
+para el 3×3 e id=1 variante=2 para el 5×7 con la selección (True, False, True);
+las reglas dan las variantes 0, 1, 2 y 4 para AE+BN y 0, 1, 2 y 3 para las tres
+palancas en CPU, los motivos `"minimo"` y `"maximo"` donde deben y
+`RuntimeError` en las selecciones mal formadas; `verificar_43c_raya.py` en
+verde; `verificar_visualizador.py` 5 de 5 y `verificar_43b_motor.py` 7 de 7 tras
+repararlos, con sus errores observados antes de la reparación;
+`medir_kernels.py` compila y las seis llamadas a `_crear_modelo` llevan
+`variante=`.
+
+**Miguel, en pantalla y con capturas.** En GPU: en Variantes, las tres palancas
+dan ocho modelos, quitar BN deja V0, V1, V3 y V5, y quitar también AE deja V0 y
+V3, con el recuento, las celdas y las miniaturas siguiendo cada cambio, y el
+enjambre de V0 y V3 entrena hasta CONVERGED; en Kernel, sin 5×7 quedan dos
+modelos y la fila del 5×7 se queda sin cuadrado, y la selección se conserva al
+cambiar de módulo y volver; el aviso de mínimo aparece; en RUNNING los controles
+no cambian; en CONVERGED, un clic en una palanca pasa a IDLE y el botón vuelve a
+"Entrenar enjambre". En CPU: en Profundidad, marcar A4 saca el aviso de máximo,
+y A4 y A5 salen sin cuadrado; en Variantes, quitar Aug deja la cuarta celda en
+índigo y volver a marcarla la pasa a orquídea.
+
+**Claude en la web, midiendo sobre las capturas de Miguel**: en Variantes sin
+BN, los huecos sin modelo V2 y V6 empiezan los dos en x=308 y los cuadrados de
+V1 y V5 en x=152; en Profundidad, la notación de las seis filas empieza en
+x=126; en Kernel, el recuento queda a 105 px de la etiqueta del 3×3 con y sin
+modelo; las etiquetas de las casillas salen grises en PAUSED y negras en
+CONVERGED; y el rectángulo oculto con `show` desaparece en pantalla, **la
+primera vez en el proyecto que se oculta así un elemento de dibujo suelto**.
 
 ---
 
