@@ -719,8 +719,12 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 > notificaciones vive en Panel 4 (D107).
 >
 > ✅ **§5.4 HECHA**: los controles específicos de cada módulo seleccionan el
-> enjambre, en `0e82476` (D158–D163). **§5.4 CERRADA.** Lo siguiente en el plan
-> es §5.5, salvo que Miguel elija otra.
+> enjambre, en `0e82476` (D158–D163). **§5.4 CERRADA.**
+>
+> ✅ **§5.8 HECHA**: el módulo Kernel pasa a cuatro modelos —1×1, 3×3, 5×5 y
+> 5×7—, en `d5317b3` (D136, D164). **§5.8 CERRADA**, y con ella la única
+> decisión de la etapa que estaba tomada y sin implementar. Lo siguiente en el
+> plan es §5.5, salvo que Miguel elija otra.
 >
 > ✅ **Deuda CERRADA por D155**: en pantalla nada relacionaba el color de un
 > modelo con su hiperparámetro; la etiqueta se cayó de la celda (D80), que
@@ -847,15 +851,26 @@ trabajo de §2.3; hoy se elige siempre por centroide en píxeles.
 - Histograma de barras: una por modelo, ordenadas por accuracy_test descendente, barras rojas para divergentes
 - Tabla de ranking: solo en CONVERGED, columnas según §10.4
 
-### 5.8 Módulo Kernel a cuatro modelos (D136)
+### 5.8 Módulo Kernel a cuatro modelos (D136) ✅ CERRADA
 
-Decidida y sin implementar: el módulo Kernel pasa a 1×1, 3×3, 5×5 y 5×7.
-Evidencia en `PROGRESO.md` (D136) y en `experimentos/medir_kernels.py`
-(`255923a`). Fuera de §5.1.
+El módulo Kernel entrena 1×1, 3×3, 5×5 y 5×7. La evidencia que lo decidió está
+en `PROGRESO.md` (D136) y en `experimentos/medir_kernels.py` (`255923a`). Fuera
+de §5.1.
 
 - Lista de kernels de `enjambre._enjambre_kernel`
 - Color y etiqueta del 1×1 en `config.py`, respetando la exclusividad de los colores de estado (D85)
 - Reescribir §6.1 de la especificación
+
+> ✅ **HECHA** en `d5317b3` (D164): el 1×1 lleva el gris `#888780`, el mismo del
+> caso mínimo de Profundidad y de Variantes, y la Base del módulo sigue siendo
+> el 3×3 con su azul. `verificar_43c_paleta.py` confirma que el gris no pisa el
+> vocabulario de estado. De paso se arreglaron los tres sitios que la tabla
+> nueva dejaba desfasados: el caso de §5.4 del bloque `__main__` de
+> `enjambre.py`, el ejemplo del docstring de `ui._sincronizar_miniaturas` y los
+> colores de `medir_kernels.py`, que estaban atados a la longitud de la paleta.
+>
+> **Queda sin ejercitar**: los cuatro kernels con un conjunto de datos distinto
+> de Fashion-MNIST, y en CPU, donde los cuatro llenan el tope.
 
 ---
 
@@ -863,7 +878,7 @@ Evidencia en `PROGRESO.md` (D136) y en `experimentos/medir_kernels.py`
 
 **Criterios de aceptación**:
 
-- [ ] Módulo Kernel completo: 3 modelos entrenan en Fashion-MNIST, todos los paneles se actualizan en tiempo real
+- [ ] Módulo Kernel completo: 4 modelos entrenan en Fashion-MNIST (D136, `d5317b3`; eran 3), todos los paneles se actualizan en tiempo real
 - [ ] Toggle Pérdida/Accuracy funciona; Toggle Mostrar test muestra/oculta curvas sin reiniciar
 - [ ] Hover cruzado Panel 1 ↔ Panel 2 funciona en ambas direcciones
 - [ ] Panel 4: tarjetas de métricas excluyendo divergentes — provocar un modelo divergente con lr=10.0 y verificar

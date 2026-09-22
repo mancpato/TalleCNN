@@ -4335,7 +4335,7 @@ modelos (0.070–0.085) es menor que el ruido de un lote al siguiente
 ruido y no diferencias entre modelos. El invariante época = longitud del
 historial no se toca.
 
-#### D136 — el módulo Kernel pasa a cuatro modelos: 1×1, 3×3, 5×5 y 5×7 — DECIDIDA Y NO IMPLEMENTADA
+#### D136 — el módulo Kernel pasa a cuatro modelos: 1×1, 3×3, 5×5 y 5×7 — ✅ IMPLEMENTADA en `d5317b3` (§5.8, D164)
 
 Descartado añadir 7×7 y 9×9. El mensaje de `255923a` dice "no se amplía el
 módulo Kernel": se refería a esos dos, y D136 lo sustituye en parte.
@@ -4786,6 +4786,82 @@ x=126; en Kernel, el recuento queda a 105 px de la etiqueta del 3×3 con y sin
 modelo; las etiquetas de las casillas salen grises en PAUSED y negras en
 CONVERGED; y el rectángulo oculto con `show` desaparece en pantalla, **la
 primera vez en el proyecto que se oculta así un elemento de dibujo suelto**.
+
+### Etapa 5, §5.8: el módulo Kernel pasa a cuatro modelos (D164) ✅ CERRADA
+
+Un commit de código: `d5317b3`. **Implementa D136**, que llevaba decidida desde
+las mediciones de `255923a` sin llegar al programa. El módulo entrena 1×1, 3×3,
+5×5 y 5×7, y con el 1×1 el equilibrio entre sesgo y varianza cabe dentro de un
+solo módulo: subajusta porque no mira píxeles vecinos —es el dato crudo mezclado
+por canal, con la información espacial entrando solo por el pooling y la cabeza
+FC—, mientras los kernels grandes memorizan.
+
+El cambio de código es pequeño: la lista de `enjambre._enjambre_kernel` y dos
+entradas en `config.py`. Lo que sostiene la decisión está en D136, arriba, con
+su tabla de mediciones.
+
+#### D164 — el 1×1 va en el gris de los casos mínimos
+
+`COLOR_KERNEL_1X1` es `#888780`, **el mismo valor exacto** que `COLOR_PROF_A0` y
+`COLOR_VAR_V0`. No es reutilizar un color por falta de sitio: los tres dicen lo
+mismo, "el caso mínimo de este módulo", y dos módulos nunca están en pantalla a
+la vez. Repetir un color de identidad entre paletas ya ocurría —el azul `#378ADD`
+está en cuatro—; lo que no puede repetirse es un color de estado (D85), y el gris
+neutro del vocabulario queda a 74 de distancia en RGB.
+
+⚠️ **El gris NO es el color de la Base del módulo.** La Base es el 3×3 —el
+`kernel_base` de los cuatro conjuntos de datos— y conserva su azul, igual que A3
+conserva el suyo en Profundidad. El gris marca el extremo pobre de la
+comparación, no el punto de partida.
+
+El relleno sale de `kernel // 2`, así que con (1, 1) es (0, 0) y, con paso 1, la
+salida conserva el tamaño: la cabeza FC no cambia y el aplanado sigue siendo 784
+en Fashion-MNIST.
+
+#### Los tres sitios que la tabla nueva dejó desfasados
+
+Ninguno fallaba solo; se arreglan en el mismo commit.
+
+- **El bloque `__main__` de `enjambre.py`**: el caso de §5.4 pasaba una selección
+  de tres entradas y **reventaba** contra la guarda de D159 en cuanto Kernel tuvo
+  cuatro casillas. Pasa a `(False, True, False, True)`, que deja los mismos dos
+  kernels y ahora enseña dos modelos cuyo id NO coincide con su variante: el 3×3
+  es id 0 variante 1, y el 5×7 es id 1 variante 3.
+- **El docstring de `ui._sincronizar_miniaturas`**: su ejemplo decía que sin 5×5
+  el 5×7 tiene id 1 y variante 2; con cuatro kernels son id 2 y variante 3.
+- **`experimentos/medir_kernels.py`**: componía sus colores con
+  `list(config.PALETA_KERNEL)` más dos, **atado a la LONGITUD de la paleta**.
+  Ampliar el módulo mete un color por delante y corre la leyenda entera sin que
+  nada falle: el 3×3 se habría dibujado en gris con `NOMBRES_COLOR` diciendo
+  "azul". Ahora escribe sus cinco colores por nombre de constante.
+
+#### Lo observado
+
+**Claude Code, en disco**: el paso 0 da D163 como máximo en los cuatro sitios y
+D164 libre; `py_compile` de los archivos tocados y grep en disco de cada cambio;
+`python -u enjambre.py` entero llega al final con los cinco módulos y sus tres
+comprobaciones en `True`, y el caso de §5.4 da id=0 variante=1 para el 3×3 e
+id=1 variante=3 para el 5×7; el caso de Kernel da cuatro modelos con 51 050,
+52 138, 54 314 y 55 674 parámetros; `verificar_43c_paleta.py` pasa 3 de 3 y
+reconoce la paleta de cuatro colores, que es la comprobación de que el gris
+nuevo no pisa el vocabulario de estado (D85); `medir_kernels.py` no se ejecuta,
+y su emparejamiento de kernel, color y nombre se cita desde disco, con los
+mismos cinco colores y el mismo orden que antes.
+
+**Miguel, en pantalla y con capturas, en GPU**: en Kernel salen cuatro filas,
+con el 1×1 en gris y su cuadrado, y cuatro celdas en Panel 1; en la época 8 las
+accuracies son 84.2 % el 1×1, 86.2 % el 3×3, 87.0 % el 5×5 y 86.0 % el 5×7; el
+deslizador temporal rebobina a la época 1 y a la 0, con las accuracies siguiendo
+a la época inspeccionada (D156); desmarcar el 1×1 funciona.
+
+**Claude en la web, leyendo la salida de Claude Code y las capturas de Miguel**:
+los saltos de parámetros entre kernels consecutivos son 1 088, 2 176 y 1 360,
+exactamente los que exige cada tamaño en las dos capas convolucionales, así que
+ningún otro término de la red cambió; la curva del 1×1 es la más alta de Panel 2
+durante todo el entrenamiento; y su galería reproduce la silueta de la entrada
+en cada mapa. ⚠️ **Del orden de las accuracies solo se sostiene que el 1×1 queda
+por debajo**: las cifras de la captura son de una semilla y una época, y no son
+comparables con las de D136, que promedia tres semillas y quince épocas.
 
 ---
 

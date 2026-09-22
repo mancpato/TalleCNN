@@ -361,8 +361,8 @@ Cada módulo define un enjambre de modelos que difieren en exactamente un hiperp
 | Parámetro | Valor |
 |---|---|
 | Variable | Tamaño del kernel en ambas capas Conv |
-| Opciones | 3×3, 5×5, 5×7 |
-| Modelos | 3 (siempre) |
+| Opciones | 1×1, 3×3, 5×5, 5×7 |
+| Modelos | 4 (hasta 4: las casillas de §9.2 seleccionan, con un mínimo de 2) |
 | lr fijo | 1e-3 |
 | Padding | Automático para mantener dimensiones espaciales: p = (k−1)/2 para kernels cuadrados; p=(2,3) para 5×7 |
 
@@ -370,8 +370,13 @@ Fenómenos observables: campo receptivo creciente con kernel grande (el modelo "
 
 El kernel 5×7 es asimétrico (ancho × alto en convención PyTorch: height×width = 5×7). Pedagógicamente ilustra que los kernels no necesitan ser cuadrados.
 
-> ⚠️ **Cambio decidido a cuatro modelos, pendiente de implementar: D136**
-> (añade el 1×1). Esta sección describe el módulo tal como funciona hoy.
+El kernel 1×1 **no mira píxeles vecinos**: es el dato crudo mezclado por canal, y la información espacial solo entra por el pooling y la cabeza FC. Su padding es (0, 0) —p = (k−1)/2 da cero— y, con stride 1, la salida conserva igualmente el tamaño. Subajusta, mientras que los kernels grandes memorizan, así que el módulo enseña el equilibrio entre sesgo y varianza en una sola pantalla.
+
+> ✅ **CUMPLIDO en `d5317b3` (D136, D164)**: los cuatro modelos son los que el
+> programa construye hoy, y la tabla de arriba ya los recoge. La evidencia que
+> decidió cuáles entran —y que descarta 7×7 y 9×9— está en D136 de
+> `PROGRESO.md`: tres semillas y quince épocas de
+> `experimentos/medir_kernels.py`.
 
 ### 6.2 Módulo — Filtros
 
@@ -1366,9 +1371,12 @@ El color de cada modelo es fijo desde que se genera el enjambre. Es el mismo en 
 
 | Kernel | Color |
 |---|---|
+| 1×1 | gris `#888780` |
 | 3×3 | azul `#378ADD` |
 | 5×5 | naranja `#E8832A` |
 | 5×7 | violeta `#7B5EA7` |
+
+⚠️ **El gris del 1×1 es el mismo valor que el de A0 en §11.3 y el de V0 en §11.5** (D164), y es deliberado: los tres son el caso mínimo de su módulo, y dos módulos nunca están en pantalla a la vez. El azul `#378ADD` ya se repetía en cuatro paletas. Lo que no puede repetirse es un color del vocabulario de estado (D85), y eso lo comprueba `experimentos/verificar_43c_paleta.py`.
 
 ### 11.2 Filtros — gradiente por capacidad
 

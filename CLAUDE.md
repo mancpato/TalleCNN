@@ -203,9 +203,11 @@ cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
 (D140–D142); y (d) los conmutadores pérdida/accuracy y lin/log, en `67a51c2`
-(D143–D145). **El módulo Kernel a cuatro
-modelos (D136) está decidido y sin implementar** (§5.8 del plan). Los arneses de
-medición que respaldan D135 y D136 están en `255923a`.
+(D143–D145). **§5.8 también está cerrada, en `d5317b3` (D164): el módulo Kernel
+entrena cuatro modelos, 1×1, 3×3, 5×5 y 5×7**, que es lo que D136 tenía decidido
+desde las mediciones de `255923a`, donde están también los arneses que respaldan
+D135. El 1×1 lleva el gris del caso mínimo, el mismo de A0 y de V0; la Base del
+módulo sigue siendo el 3×3.
 
 Antes se cerró la primera subtarea de la etapa: **los cinco botones de módulo
 funcionan**, en tres commits de código —`9fac003` (D118, D119), `9148f16` (D120,
