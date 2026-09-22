@@ -4289,7 +4289,19 @@ amplitud vuelven a repetirse, y se acepta. `MARGEN_IZQ_PANEL2` pasa de 42 a 54.
 
 Una pérdida que explota arrastraría el techo y aplastaría a los demás. Se
 excluyen del cálculo, no del dibujo: su curva se ve recortada en el borde, como
-pide §8.2. Es la regla que §10.1 aplica a las tarjetas de Panel 4.
+pide §8.2.
+
+⚠️ **LA ÚLTIMA FRASE DECÍA «es la regla que §10.1 aplica a las tarjetas de
+Panel 4», y era falsa.** Aclarado al abrir §5.5, sin tocar la especificación,
+que es la que tiene razón. §10.1 **no** excluye solo los divergentes: excluye
+los divergentes **y** los no convergidos, y **D165** la estrecha todavía más
+—en las tarjetas solo entran los convergidos—. La regla de D132 excluye
+**solo** los divergentes, así que **no** son la misma regla y nunca lo fueron.
+La misma frase estaba copiada en el docstring de `visual.rango_perdida` y se
+corrigió allí en el commit de código de §5.5. Por qué son distintas: Panel 2
+dibuja la **trayectoria** de cada modelo, y un modelo que agotó las épocas
+tiene trayectoria que enseñar; las tarjetas resumen **cómo acabó**, y un valor
+que nunca se estabilizó no es un final comparable.
 
 #### D133 — el recorte es contra una banda (amplía D128)
 
