@@ -106,6 +106,7 @@ def main():
         ui.sincronizar_hover()        # D146 — antes de pintar Panel 1 y 2
         ui.sincronizar_celdas()
         ui._sincronizar_panel2()
+        ui.sincronizar_panel4()      # §5.5 — las tarjetas de métricas
         dpg.render_dearpygui_frame()
 
     # D119 — EL CIERRE NO DEPENDE DE DEAR PYGUI. Antes, app.cerrar() se

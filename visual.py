@@ -958,11 +958,20 @@ def rango_perdida(series, techo_respaldo: float, suelo_minimo=0.0,
     pérdida explota arrastraría el techo y aplastaría a los demás contra el
     suelo, que es la objeción que llevó a D125 y la única de las dos que sí se
     puede quitar. Se quita excluyéndolos del CÁLCULO y no del dibujo: su curva
-    se sigue viendo, recortada en el borde, que es lo que §8.2 pide. Es la misma
-    regla que §10.1 de la especificación aplica a las tarjetas de Panel 4, que
-    calculan sus medias excluyendo divergentes. El que llama decide quién es
-    divergente con modelo_dict["estado"] == "divergente"; los otros tres
-    estados —"activo", "convergido" y "no_convergido"— sí entran.
+    se sigue viendo, recortada en el borde, que es lo que §8.2 pide. El que
+    llama decide quién es divergente con modelo_dict["estado"] ==
+    "divergente"; los otros tres estados —"activo", "convergido" y
+    "no_convergido"— sí entran.
+
+    ⚠️ NO ES LA MISMA REGLA QUE LA DE LAS TARJETAS DE PANEL 4, y aquí decía que
+    sí. La cita estaba mal: §10.1 de la especificación excluye del promedio los
+    divergentes Y los no convergidos, no solo los divergentes, y D165 la
+    estrecha todavía más —allí solo entran los convergidos—. La regla de esta
+    función es la de D132 y no la de §10.1, y son distintas porque los dos
+    paneles enseñan cosas distintas: aquí se dibuja la TRAYECTORIA completa, y
+    un modelo que sigue vivo o que agotó las épocas tiene trayectoria; allí se
+    resume CÓMO ACABÓ, y un valor que no se estabilizó no es un final
+    comparable.
 
     D143 y D144 — LOS DOS LÍMITES SON PARÁMETROS, y con sus valores por defecto
     esto hace exactamente lo mismo que antes de ellos:
@@ -1423,6 +1432,98 @@ def formatear_accuracy(valor) -> str:
     if valor is None:
         return config.TEXTO_ACCURACY_SIN_DATOS
     return f"{valor * 100:.1f}%"
+
+
+# ── Panel 4 — estadísticas del enjambre (§10.1) ─────────────────────────────
+# Las dos funciones de abajo son PURAS y no saben nada de Dear PyGui: quién
+# entra en el promedio y cuánto vale, separado de quién lo pinta. Es lo que
+# permite ejercitarlas desde consola con modelos de mentira, que es como se
+# verificaron (experimentos/verificar_55_panel4.py): el error que se teme aquí
+# no se ve —un promedio sobre la población equivocada corre limpio y enseña un
+# número plausible—, y por eso se comprueba en vez de mirarse.
+
+def modelos_convergidos(modelos):
+    """D165 — LA POBLACIÓN DE LAS TARJETAS DE PANEL 4: solo los modelos con
+    estado == "convergido". Quedan fuera los otros tres estados de
+    enjambre.py, "activo", "no_convergido" y "divergente".
+
+    NO ES LA REGLA DE PANEL 2. Allí (D132, rango_perdida) solo se excluyen los
+    divergentes, y los no convergidos sí entran. La diferencia no es un
+    descuido: Panel 2 dibuja la TRAYECTORIA de cada modelo, y un modelo que
+    agotó las épocas tiene trayectoria que enseñar; estas tarjetas resumen CÓMO
+    ACABÓ, y un valor que nunca se estabilizó no es un final comparable con el
+    de uno que sí. §10.1 de la especificación ya excluía divergentes y no
+    convergidos; D165 añade que el todavía activo tampoco cuenta, porque su
+    última época no es su época final — lo será dentro de un rato, con otro
+    número.
+
+    La devuelve como lista y no como generador porque quien llama la recorre
+    dos veces (la cuenta y las estadísticas)."""
+    return [m for m in modelos if m["estado"] == "convergido"]
+
+
+class EstadisticasPanel4(NamedTuple):
+    """Lo que enseñan las cuatro tarjetas de §10.1, ya calculado y sin formato:
+    el formato lo pone ui.sincronizar_panel4, que es quien sabe cuántos
+    decimales pide cada tarjeta.
+
+    Los siete campos que dependen de un promedio van a None cuando todavía no
+    ha convergido nadie, y entonces las tres tarjetas de promedio escriben
+    "esperando" en vez de un número. n_convergidos y n_total siempre valen: la
+    tarjeta de recuento tiene algo que decir desde la primera época."""
+    n_convergidos: int
+    n_total: int
+    acc_media: float
+    acc_sigma: float
+    j_media: float
+    j_sigma: float
+    epocas_mediana: float
+    epocas_min: int
+    epocas_max: int
+
+
+def estadisticas_panel4(convergidos, n_total: int) -> EstadisticasPanel4:
+    """Las estadísticas de las cuatro tarjetas de §10.1 sobre una lista YA
+    FILTRADA por modelos_convergidos. Filtrar aquí dentro escondería la
+    decisión de D165 dentro de una función que se llama "estadísticas", y con
+    ella el motivo por el que la población es distinta de la de Panel 2.
+
+    n_total lo pasa quien llama, y es el tamaño del ENJAMBRE entero: esta
+    función ya no lo puede saber, porque lo que recibe son los supervivientes.
+    De ahí salen los "3 / 4" y el "(1 excluido)" de la tarjeta de recuento.
+
+    De dónde sale cada número:
+    - acc y J son los de la ÚLTIMA época del historial, historial[-1]. Un
+      modelo convergido tiene epoca_final == len(historial), así que su última
+      época es su época final; no hace falta indexar por epoca_final.
+    - las épocas son modelo_dict["epoca_final"] (D166), la época en la que el
+      modelo convergió. Un no convergido no tiene tal cosa —solo el tope al que
+      llegó— y por eso la mediana usa la misma población que los promedios; no
+      hay una alternativa razonable.
+
+    SIGMA POBLACIONAL, ddof=0, el valor por defecto de np.std. No hay
+    convención previa en el proyecto que obligue a la muestral, y con enjambres
+    de 3 a 8 modelos la diferencia no cambia lo que se lee en pantalla.
+
+    Con la lista vacía devuelve None en los siete campos que dependen de un
+    promedio, y n_convergidos = 0."""
+    if not convergidos:
+        return EstadisticasPanel4(0, n_total, None, None, None, None,
+                                  None, None, None)
+    accs = np.array([m["historial"][-1]["accuracy_test"] for m in convergidos])
+    jotas = np.array([m["historial"][-1]["J_test"] for m in convergidos])
+    epocas = [m["epoca_final"] for m in convergidos]
+    return EstadisticasPanel4(
+        n_convergidos=len(convergidos),
+        n_total=n_total,
+        acc_media=float(accs.mean()),
+        acc_sigma=float(accs.std()),
+        j_media=float(jotas.mean()),
+        j_sigma=float(jotas.std()),
+        epocas_mediana=float(np.median(epocas)),
+        epocas_min=min(epocas),
+        epocas_max=max(epocas),
+    )
 
 
 # ── Logo ──────────────────────────────────────────────────────────────────────

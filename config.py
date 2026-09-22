@@ -1181,6 +1181,82 @@ TEXTO_ACCURACY_SIN_DATOS = "-"     # D156 — época 0; ASCII por I17
 COLUMNAS_MINIATURAS_VARIANTES = 4
 SEPARACION_HUECOS_VARIANTES = 16   # px entre dos huecos de la misma fila
 
+# ── §10.1 Panel 4 — las cuatro tarjetas de métricas base ────────────────────
+# D165 y D166 — las tarjetas resumen CÓMO LE FUE AL FINAL a cada modelo, y su
+# población son SOLO los convergidos. Aquí solo viven los tamaños, los colores
+# y los textos; quién entra en el promedio lo deciden visual.modelos_convergidos
+# y visual.estadisticas_panel4, y el formato lo compone ui.sincronizar_panel4.
+#
+# Las cuatro tarjetas, en el orden en que §10.1 las dibuja: arriba
+# "convergidos" y "acc_test final", abajo "épocas mediana" y "J_test final".
+# La clave es la mitad del tag de sus dos textos (txt_p4_<clave>_valor y
+# txt_p4_<clave>_nota); el rótulo es lo que se lee en pantalla.
+TARJETAS_PANEL4 = (
+    ("convergidos", "convergidos"),
+    ("acc",         "acc_test final"),
+    ("epocas",      "épocas mediana"),
+    ("jtest",       "J_test final"),
+)
+COLUMNAS_TARJETAS_PANEL4 = 2       # cuadrícula 2x2, como dibuja §10.1
+
+# Tamaños PROVISIONALES: los decide la pantalla. El ancho está elegido contra
+# la VENTANA MÍNIMA de 1100x720, donde Panel 4 mide 440 px de ancho
+# (ANCHO_MIN x PROP_HORIZONTAL deja 440 a la columna derecha): con el margen
+# izquierdo, dos tarjetas y su separación son 16+190+8+190 = 404, y sobran 36.
+# El alto es el de tres líneas de texto más el relleno de la tarjeta.
+ANCHO_TARJETA_PANEL4      = 190    # px
+ALTO_TARJETA_PANEL4       = 58     # px
+SEPARACION_TARJETAS_PANEL4 = 8     # px entre las dos columnas y las dos filas
+MARGEN_IZQ_TARJETAS_PANEL4 = 16    # px, el mismo sangrado que usa Panel 3
+# Relleno interior de la tarjeta, por tema (mvStyleVar_WindowPadding). El de
+# Dear PyGui por defecto son 8x8 px, y con él las tres líneas no caben en
+# ALTO_TARJETA_PANEL4 sin subir el alto y quedarse sin sitio para la zona de
+# notificación de §9.4, que va debajo.
+RELLENO_X_TARJETA_PANEL4 = 6       # px
+RELLENO_Y_TARJETA_PANEL4 = 3       # px
+
+# Colores. NINGUNO ES NUEVO, y es deliberado: los cuatro salen del tema o de
+# Panel 2, así que no hay que auditarlos contra el vocabulario de estado (D85)
+# ni contra las paletas de identidad de §11. El fondo reusa el del área de
+# dibujo de Panel 2, que ya establece la relación "lo que lleva datos es más
+# claro que el panel"; el borde, el de los paneles.
+#
+# ⚠️ NO SE PARTE DE LA PALETA DE LAS NOTIFICACIONES aunque las tarjetas vivan
+# en el mismo panel. Ese amarillo es el de un AVISO que dura cuatro segundos y
+# se va (§9.4); una tarjeta que está siempre puesta y solo informa no puede
+# llevar el color de algo que reclama atención. Provisional: lo decide la
+# pantalla.
+COLOR_TARJETA_FONDO_PANEL4  = COLOR_FONDO_GRAFICA
+COLOR_TARJETA_BORDE_PANEL4  = COLOR_BORDE
+COLOR_TARJETA_ROTULO_PANEL4 = COLOR_ATENUADO   # la primera línea, el nombre
+COLOR_TARJETA_VALOR_PANEL4  = COLOR_TEXTO      # la segunda, el número
+COLOR_TARJETA_NOTA_PANEL4   = COLOR_ATENUADO   # la tercera, sigma o rango
+
+# Textos visibles, aquí y no incrustados en ui.py por la misma razón que
+# TEXTO_RECUENTO_ACTIVOS. El número sin dato es TEXTO_ROTULO_ESPERANDO, el
+# mismo "esperando" del rótulo de Panel 1: es la misma idea y no lleva texto
+# propio.
+#
+# ⚠️ SON ASCII, Y ESO SE APARTA DEL DIBUJO DE §10.1 en dos sitios. §10.1
+# escribe "σ = 2.1%" con la sigma griega (U+03C3) y "rango: 18–31" con la raya
+# corta (U+2013). La raya corta es del MISMO BLOQUE Unicode que la raya larga
+# que I17 destapó y D77 cerró —la fuente incrustada la dibuja como "?"—, y la
+# sigma griega está aún más lejos del rango cubierto: lo que sí se ha visto en
+# pantalla en este proyecto no pasa de Latin-1 (la "×" de ETIQUETAS_KERNEL y el
+# punto medio de los títulos de panel). La regla escrita junto a
+# FLECHA_NOTACION manda: lo que no se ha visto se comprueba antes de ponerlo.
+TEXTO_CONVERGIDOS_PANEL4 = "{n} / {total}"
+TEXTO_EXCLUIDO_PANEL4    = "(1 excluido)"
+TEXTO_EXCLUIDOS_PANEL4   = "({n} excluidos)"
+TEXTO_SIGMA_PANEL4       = "sigma = {}"        # {} ya formateado por ui.py
+TEXTO_RANGO_PANEL4       = "rango: {min}-{max}"
+FORMATO_J_PANEL4         = "{:.3f}"            # §10.1: tres decimales
+# La mediana se lee como entero aunque np.median devuelva un float: con un
+# número par de convergidos sale a la mitad de dos épocas (18 y 22 dan 20.0) y
+# §10.1 escribe "22", no "22.0".
+FORMATO_EPOCAS_PANEL4    = "{:.0f}"
+
+
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).

@@ -1134,6 +1134,31 @@ def construir_tema_notificacion() -> int:
     return tema
 
 
+def construir_tema_tarjeta_panel4() -> int:
+    """Tema de una tarjeta de métricas de §10.1. Como el de la zona de
+    notificación, se aplica al child_window y NUNCA a un group interior: ChildBg
+    no afecta a un group.
+
+    Además de los dos colores lleva el RELLENO, que el de la notificación no
+    necesita. Con los 8x8 px que Dear PyGui pone por defecto, las tres líneas
+    de texto de la tarjeta piden unos 16 px más de alto, y esos 16 px por fila
+    son 32 que Panel 4 no tiene: debajo de las dos filas va la zona de
+    notificación de §9.4, que ocupa 32 px de alto fijos."""
+    with dpg.theme() as tema:
+        with dpg.theme_component(dpg.mvAll):
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg,
+                                config.COLOR_TARJETA_FONDO_PANEL4,
+                                category=dpg.mvThemeCat_Core)
+            dpg.add_theme_color(dpg.mvThemeCol_Border,
+                                config.COLOR_TARJETA_BORDE_PANEL4,
+                                category=dpg.mvThemeCat_Core)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding,
+                                config.RELLENO_X_TARJETA_PANEL4,
+                                config.RELLENO_Y_TARJETA_PANEL4,
+                                category=dpg.mvThemeCat_Core)
+    return tema
+
+
 def construir_logo(tex_logo: int, ancho_logo: int, alto_logo: int):
     """Inserta el add_image del logo. Se asume que ya está dentro de un
     group horizontal con el spacer expansivo aplicado por el caller.
@@ -3575,6 +3600,173 @@ def construir_zona_notificacion(parent_tag: str, ancho: int):
     dpg.bind_item_theme(cw_notif, tema_notif)
 
 
+# ── Panel 4 — las cuatro tarjetas de métricas (§10.1) ───────────────────────
+# Estado privado del módulo, en el mismo estilo que los demás cachés de
+# idempotencia: lo que la interfaz recuerda haber pintado, todo reconstruible
+# desde el motor.
+
+_clave_panel4_pintada = None    # la clave con la que se pintaron las tarjetas
+_textos_panel4_pintados = {}    # {tag: última cadena escrita}
+
+
+def construir_panel4_tarjetas():
+    """Las cuatro tarjetas de métricas de §10.1, en cuadrícula 2x2 dentro de
+    Panel 4: arriba "convergidos" y "acc_test final", abajo "épocas mediana" y
+    "J_test final".
+
+    CONSTRUCCIÓN ÚNICA, y no se vuelve a tocar. Cada número vive en su propio
+    dpg.add_text con tag propio, y sincronizar_panel4 solo hace set_value sobre
+    él: nada se destruye ni se recrea. Es lo que D124 obliga a hacer desde que
+    se vio el precio de lo contrario — un elemento que se borra y se vuelve a
+    crear con el mismo tag revienta con "Alias already exists" (I26) o aparece
+    donde no toca (D109).
+
+    VA ANTES QUE construir_zona_notificacion, y el orden importa porque en Dear
+    PyGui lo que se añade a un contenedor se apila en el orden en que se añade:
+    la notificación de §9.4 es la franja de abajo (§3.3) y las tarjetas van
+    encima."""
+    tema = construir_tema_tarjeta_panel4()
+    tarjetas = config.TARJETAS_PANEL4
+    cols = config.COLUMNAS_TARJETAS_PANEL4
+    with dpg.group(parent=config.TAG_PANEL4):
+        dpg.add_spacer(height=6)
+        for inicio in range(0, len(tarjetas), cols):
+            fila = tarjetas[inicio:inicio + cols]
+            # Separación horizontal CERO y espaciadores explícitos, como los
+            # huecos de Variantes (D155): así el ancho de la fila depende solo
+            # de lo que se pone en ella y no de la separación que el grupo
+            # añadiría por su cuenta entre cada par de elementos.
+            with dpg.group(horizontal=True, horizontal_spacing=0):
+                dpg.add_spacer(width=config.MARGEN_IZQ_TARJETAS_PANEL4)
+                for j, (clave, rotulo) in enumerate(fila):
+                    if j > 0:
+                        dpg.add_spacer(
+                            width=config.SEPARACION_TARJETAS_PANEL4)
+                    with dpg.child_window(
+                            tag=f"tarj_p4_{clave}",
+                            width=config.ANCHO_TARJETA_PANEL4,
+                            height=config.ALTO_TARJETA_PANEL4,
+                            border=True, no_scrollbar=True,
+                            no_scroll_with_mouse=True) as tarjeta:
+                        dpg.add_text(
+                            rotulo,
+                            color=config.COLOR_TARJETA_ROTULO_PANEL4)
+                        # Los dos nacen VACÍOS y los escribe
+                        # sincronizar_panel4 en el primer fotograma que tenga
+                        # enjambre. No nacen con "esperando" para que no haya
+                        # dos sitios que decidan qué se lee en una tarjeta.
+                        dpg.add_text(
+                            "", tag=f"txt_p4_{clave}_valor",
+                            color=config.COLOR_TARJETA_VALOR_PANEL4)
+                        dpg.add_text(
+                            "", tag=f"txt_p4_{clave}_nota",
+                            color=config.COLOR_TARJETA_NOTA_PANEL4)
+                    dpg.bind_item_theme(tarjeta, tema)
+            dpg.add_spacer(height=config.SEPARACION_TARJETAS_PANEL4)
+
+
+def _textos_panel4(est) -> dict:
+    """Las dos líneas de cada tarjeta —el número y su nota— a partir de unas
+    EstadisticasPanel4, en el formato exacto que dibuja §10.1. Devuelve
+    {clave: (valor, nota)} con las cuatro claves de config.TARJETAS_PANEL4.
+
+    Vive en ui.py y no en visual.py porque es la composición del texto que se
+    lee, con las constantes de config.py: lo que se calcula —quién entra y
+    cuánto vale— ya está hecho antes de llegar aquí.
+
+    CON CERO CONVERGIDOS, LAS TRES TARJETAS DE PROMEDIO DICEN "esperando", que
+    es config.TEXTO_ROTULO_ESPERANDO, el mismo texto que el rótulo de una celda
+    de Panel 1 cuando todavía no le ha llegado nada. Es la misma idea y no
+    lleva texto propio. La cuarta, el recuento, sí tiene algo que decir desde
+    la primera época: "0 / 4" es información, no una ausencia.
+
+    LA NOTA DEL RECUENTO DESAPARECE CUANDO NO HAY NADIE FUERA. §10.1 la dibuja
+    como "(1 excluido)" sobre un enjambre de cuatro con tres convergidos;
+    escribir "(0 excluidos)" con el enjambre entero convergido sería ruido."""
+    n_excluidos = est.n_total - est.n_convergidos
+    if n_excluidos == 0:
+        nota_recuento = ""
+    elif n_excluidos == 1:
+        nota_recuento = config.TEXTO_EXCLUIDO_PANEL4
+    else:
+        nota_recuento = config.TEXTO_EXCLUIDOS_PANEL4.format(n=n_excluidos)
+    textos = {
+        "convergidos": (
+            config.TEXTO_CONVERGIDOS_PANEL4.format(n=est.n_convergidos,
+                                                   total=est.n_total),
+            nota_recuento),
+    }
+    if est.n_convergidos == 0:
+        for clave in ("acc", "epocas", "jtest"):
+            textos[clave] = (config.TEXTO_ROTULO_ESPERANDO, "")
+        return textos
+    # La accuracy y su sigma se formatean los dos con formatear_accuracy: las
+    # dos son la misma magnitud en la misma escala [0,1] y §10.1 las escribe
+    # igual, "88.4%" y "2.1%". Reusarla deja el formato en un solo sitio.
+    textos["acc"] = (
+        visual.formatear_accuracy(est.acc_media),
+        config.TEXTO_SIGMA_PANEL4.format(
+            visual.formatear_accuracy(est.acc_sigma)))
+    textos["epocas"] = (
+        config.FORMATO_EPOCAS_PANEL4.format(est.epocas_mediana),
+        config.TEXTO_RANGO_PANEL4.format(min=est.epocas_min,
+                                         max=est.epocas_max))
+    textos["jtest"] = (
+        config.FORMATO_J_PANEL4.format(est.j_media),
+        config.TEXTO_SIGMA_PANEL4.format(
+            config.FORMATO_J_PANEL4.format(est.j_sigma)))
+    return textos
+
+
+def sincronizar_panel4():
+    """Escribe en las cuatro tarjetas de §10.1 lo que digan los modelos del
+    motor. La llama main.py una vez por fotograma, con la disciplina de D95:
+    repintado desde el estado, con caché de idempotencia.
+
+    LA CLAVE ES LA FIRMA DEL ENJAMBRE MÁS (estado, longitud del historial) DE
+    CADA MODELO, y los dos campos hacen falta:
+
+    - la firma (app.firma_enjambre) cambia con el módulo y con el dataset, y
+      con ella cambian cuántos modelos hay y cuál es el total de la tarjeta de
+      recuento;
+    - el ESTADO, porque de él sale la población entera (D165): un modelo que
+      pasa de "activo" a "convergido" entra en los tres promedios sin que su
+      historial crezca en ese mismo fotograma;
+    - la LONGITUD DEL HISTORIAL, porque los valores salen de historial[-1] y
+      cambian con cada época.
+
+    ⚠️ LA FIRMA SOLA NO BASTA, y es la trampa que tiene: "Reiniciar" NO la
+    cambia —lo dice su propio docstring— porque regenera modelos con los mismos
+    ids y el mismo recuento. Lo que sí cambia al reiniciar es el estado de cada
+    modelo, que vuelve a "activo", y el historial, que vuelve a cero; sin esos
+    dos campos las tarjetas se quedarían con los números del enjambre anterior.
+
+    Sin enjambre no escribe nada y las tarjetas se quedan vacías, que es como
+    nacen: antes de app.arrancar() no hay nada que resumir."""
+    global _clave_panel4_pintada
+    modelos = orq.motor.modelos
+    if not modelos or not dpg.does_item_exist("txt_p4_convergidos_valor"):
+        return
+    clave = (orq.firma_enjambre(),
+             tuple((m["estado"], len(m["historial"])) for m in modelos))
+    if clave == _clave_panel4_pintada:
+        return
+    _clave_panel4_pintada = clave
+
+    estadisticas = visual.estadisticas_panel4(
+        visual.modelos_convergidos(modelos), len(modelos))
+    # Se escribe solo lo que difiere de lo último pintado, como _pintar_
+    # miniatura (D95). La clave de arriba ya filtra el fotograma en que nada
+    # cambió; esto filtra las tarjetas que no se movieron dentro de un
+    # fotograma que sí — una época nueva mueve J_test y deja igual el recuento.
+    for base, lineas in _textos_panel4(estadisticas).items():
+        for sufijo, texto in zip(("valor", "nota"), lineas):
+            tag = f"txt_p4_{base}_{sufijo}"
+            if _textos_panel4_pintados.get(tag) != texto:
+                dpg.set_value(tag, texto)
+                _textos_panel4_pintados[tag] = texto
+
+
 def construir_ventana_raiz() -> dict:
     """Construye toda la interfaz inicial: tema, logo, barra, cuatro
     paneles vacíos. Devuelve un diccionario con tags y texturas relevantes
@@ -3630,6 +3822,10 @@ def construir_ventana_raiz() -> dict:
     construir_contenedor_carrete()
     construir_panel3_controles()
     construir_controles_modulo()
+    # §5.5 — las tarjetas de métricas de Panel 4, ANTES que la notificación:
+    # lo que se añade primero queda encima, y la zona de notificación es la
+    # franja de abajo (§3.3, §9.4).
+    construir_panel4_tarjetas()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
 
     dpg.set_primary_window("ventana_raiz", True)
