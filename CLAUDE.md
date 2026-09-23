@@ -216,8 +216,13 @@ la salida estándar, heredado por `fork()`— **sigue siendo inferida dentro de
 TalleCNN**; el mecanismo está reproducido aparte en
 `experimentos/fork_cerrojo.py`. **I12 queda REDUCIDA y no cerrada**, e **I33** es
 nueva: en GPU dos corridas idénticas difieren en 1e-5 por cuDNN, lo que es
-anterior a D171 y no se arregla. **Lo siguiente es §5.7**: las tres etiquetas de
-mejor modelo, el histograma de barras y la tabla de ranking de Panel 4. Las
+anterior a D171 y no se arregla. **§5.7 está cerrada en `d9fc90e`
+(D173–D177) —las tres etiquetas de mejor modelo, el histograma de
+accuracy_test y la tabla de ranking—, y con ella PANEL 4 ESTÁ COMPLETO**: sus
+cinco pestañas son Resumen, Tiempos, Acc y parámetros, Mejores y Ranking. La
+disposición de las dos últimas es PROVISIONAL (D176), la tabla solo se ve en
+CONVERGED, y los colores del histograma siguen el vocabulario de estado (D85)
+y no §10.3. **Lo siguiente, por decidir.** Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`

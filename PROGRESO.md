@@ -5116,6 +5116,154 @@ decimales—, pero repetir aquellas corridas hoy dará otras cifras. Y la **fase
 de `benchmark.py`** mide ahora unos segundos más en su primer recorrido con
 procesos, así que sus medianas dejan de ser comparables con las de agosto.
 
+---
+
+### Etapa 5, §5.7 — Panel 4: etiquetas de mejor modelo, histograma y tabla de ranking (D173–D177) ✅ CERRADA
+
+Un commit de código: `d9fc90e`. **Panel 4 queda completo.** A las tres pestañas
+que ya tenía se le añaden dos: "Mejores", con las tres etiquetas de §10.2 y el
+histograma de accuracy_test de §10.3, y "Ranking", con la tabla de §10.4. El
+cálculo vive en cuatro funciones puras de `visual.py` —`sigma_estabilidad`,
+`mejores_panel4`, `orden_panel4` y `finales_panel4`—, el formato en `ui.py`, y
+todas las medidas y los textos en `config.py`.
+
+#### D173 — las tres etiquetas de mejor modelo
+
+La población son SOLO los convergidos, la misma de las tarjetas de Resumen
+(D165): estas etiquetas premian un final, y un modelo que agotó las épocas o que
+divergió no tiene un final comparable. La mayor accuracy_test sale del último
+registro del historial y la época que se enseña es `epoca_final`; el que
+convergió antes es el de menor `epoca_final`; y el más estable, el de menor sigma
+poblacional de J_train en las últimas `VENTANA_ESTABILIDAD_PANEL4` épocas, que
+son cinco.
+
+Con empate se listan todos los empatados separados por comas, y también sus
+épocas: dos modelos pueden empatar en accuracy y haberla alcanzado en épocas
+distintas. No se desempata por id, que sería inventar que uno es mejor cuando la
+cifra comparada dice que son iguales.
+
+Los textos van en ASCII salvo las tildes, por **I17** y **D77**. Sin ningún
+convergido las tres dicen "esperando", `TEXTO_ROTULO_ESPERANDO`, salvo con el
+entrenamiento ya terminado, donde dicen "ninguno convergió". Las tarjetas de
+Resumen no cambian.
+
+`sigma_estabilidad` usa las épocas que haya si el historial es más corto que la
+ventana. **Con la población de D173 esa rama no se ejecuta nunca** —la primera
+convergencia posible es la época 10, por el docstring de
+`enjambre.verificar_convergencia`, y la ventana son cinco—; existe solo para que
+la función no lance ante un historial corto.
+
+#### D174 — qué modelos entran en el histograma y en la tabla, y en qué orden
+
+Solo los TERMINADOS, y por dos razones de las que basta cualquiera: el último
+registro de un modelo activo no es su final, y su historial sigue creciendo
+mientras se lee, que es la lectura que D153 evita en las miniaturas de Panel 3.
+El orden va en tres tramos: los convergidos de mayor a menor accuracy_test,
+después los no convergidos igual, y al final los divergentes por id.
+
+Lo devuelve UNA sola función, `visual.orden_panel4`, y la usan las dos piezas.
+Dos ordenaciones escritas por separado son dos que se pueden separar, y un
+histograma y una tabla que discreparan enseñarían que el ranking depende de
+dónde se mire.
+
+#### D175 — qué números se muestran
+
+Un no convergido enseña sus valores reales del último registro. Un **DIVERGENTE
+no enseña ninguno**: su último registro puede ser la época que falló, con los
+pesos ya en NaN, y escribir ese J_train sería enseñar como resultado el número
+que precisamente dice que no hay resultado. En la tabla le salen guiones
+—`TEXTO_ACCURACY_SIN_DATOS`, el mismo `-` de D156 y D170— y en el histograma, en
+vez de barra, una marca corta sobre el eje con el texto "divergió", porque un
+hueco a ras de suelo se leería como "cero por ciento". Su columna de épocas sí
+lleva `epoca_final`: en qué época se rompió es un dato real. Un divergente con el
+historial vacío, el que se quedó sin memoria en la época 1, atraviesa las dos
+piezas sin que nada lance.
+
+⚠️ **LOS COLORES SIGUEN EL VOCABULARIO DE ESTADO (D85) Y NO §10.3**, que pinta de
+rojo tanto al divergente como al no convergido. La barra de un convergido lleva
+su color de identidad; la de un no convergido, el ámbar `COLOR_NO_CONVERGIDO` con
+el texto "no conv." encima; y la marca del divergente, el rojo
+`COLOR_DIVERGENTE`. Juntar los dos en un color borraría una distinción que la
+barra de estado de cada celda de Panel 1 sí hace.
+
+#### D176 — dónde va, de forma PROVISIONAL
+
+Dos pestañas detrás de las tres actuales. **La disposición la decide la pantalla
+y puede moverse**; lo que no es provisional es cómo se construyen, una sola vez y
+sin destruir ni recrear nada (D124, I26, D109).
+
+El eje vertical del histograma va SIEMPRE de 0 a 100 con sus marcas, nunca
+recortado al rango observado: con las barras entre 88 y 91, un eje ajustado
+convertiría 0.05 puntos en media altura de panel. Encima de cada barra va su
+valor con un decimal y debajo la etiqueta del modelo, completa y sin truncar
+(RP06). Sin ningún modelo terminado dice "esperando".
+
+**El alto de la lista de dibujo SE MIDE, no es una constante**, con la técnica de
+`_medir_panel2`: desde el `rect_min` CONCEDIDO de la propia lista hasta el fondo
+del panel, leyendo su borde superior, que depende de lo que tiene encima y no de
+su propio alto, así que no hay realimentación. Se descuenta una reserva de 36 px
+—`RESERVA_NOTIFICACION_HIST_PANEL4`— porque la zona de notificación de §9.4 vive
+en el mismo panel por debajo de las pestañas (D44, D168) y entra en ese hueco. Si
+el área no cabe, el `RuntimeError` de `geometria_panel2` y el aviso una sola vez
+por medida, como en Panel 2.
+
+La tabla son líneas de texto en fuente de ancho fijo, con sus huecos construidos
+una sola vez —`FILAS_RANKING_PANEL4`, que es `MAX_MODELOS_GPU`, más la
+cabecera—, igual que las tarjetas de costo (D168, D169) y **no con
+`dpg.add_table`**, que obligaría a añadir y borrar filas. Son las siete columnas
+de §10.4, con los estados escritos "convergido", "no convergido" y "divergente".
+Solo se ve en CONVERGED; en cualquier otro estado la pestaña enseña una sola
+línea, porque un orden a media carrera se lee como definitivo cuando todavía se
+mueve.
+
+#### D177 — la clave de repintado de Panel 4 lleva el estado global
+
+`estados.app.estado` entra en la clave. El motivo está en
+`app._bucle_entrenamiento`: el hilo marca terminal al último modelo dentro de
+`enjambre.avanzar_enjambre`, y con eso la clave ya cambia mientras el estado
+global sigue en RUNNING; el paso a CONVERGED llega con el evento "terminado", que
+se publica en la vuelta siguiente porque la comprobación de `enjambre_terminado`
+está al inicio, y para entonces la clave vieja ya no se mueve. Sin este campo, la
+tabla podría no aparecer.
+
+⚠️ **ESTO ESTÁ DEDUCIDO LEYENDO EL CÓDIGO, no observado en el programa**, y el
+fallo sería **INTERMITENTE** y no seguro: si un fotograma drena "epoca_fin" y
+"terminado" en la misma pasada de `procesar_eventos`, la clave cambia ya con
+CONVERGED puesto y la tabla aparece igual. El arnés lo reproduce con **estado
+simulado** —un enjambre ficticio y las transiciones a mano—, no en una corrida
+del programa.
+
+La construcción de la clave sale a `_clave_panel4`, función propia, para que el
+arnés la pueda sustituir por la antigua: un control negativo que no se pueda
+montar no es un control negativo. Las tres pestañas que ya existían siguen bajo
+esa misma clave.
+
+#### Lo observado
+
+**Miguel, en pantalla y en palabras**: la tabla ocultándose al pulsar Reiniciar,
+y el histograma entero con la ventana en su tamaño mínimo.
+
+**En capturas de Miguel, leído por Claude en la web**: con el módulo Kernel y sus
+cuatro modelos convergidos, las tres etiquetas, el histograma y la tabla en el
+mismo orden, y la tabla apareciendo en CONVERGED. En la primera versión, la
+tercera etiqueta cortada por la derecha y el histograma cortado por abajo;
+enteros los dos después del arreglo. Con 10 épocas máximas, los cuatro modelos en
+ámbar con "no conv.", las tres etiquetas en "ninguno convergió" y la tabla con
+sus números reales.
+
+**Las líneas finales de consola las pegó Miguel y las leyó Claude en la web**: un
+cierre ordenado y sin trazas en esas líneas.
+
+**Claude Code**: `experimentos/verificar_57_panel4.py`, 4 de 4, cada verificación
+con su control negativo —la clave antigua deja la tabla oculta, y la ventana de
+seis épocas mueve la sigma de 0.0157 a 0.0196—, y el programa abriendo sin `-u`.
+
+#### Queda sin ejercitar
+
+El divergente en pantalla —la marca roja sobre el eje y los guiones de la tabla—
+y un enjambre de ocho modelos, donde las etiquetas del eje horizontal pueden no
+caber.
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ✅ **[§3.2] CERRADA en `c716ac7`.** El docstring de
