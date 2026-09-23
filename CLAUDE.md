@@ -197,8 +197,13 @@ hover cruzado, en `438af61` (D146–D148); y §5.3, Panel 3, con sus tres
 subtareas: (1) el deslizador de épocas máximas en `4135d18`, (2) el tiempo
 restante en `72d52a1` y (3) las miniaturas de modelo en `ca00711`
 (D149–D157); y §5.4, los controles específicos de cada módulo, en `0e82476`
-(D158–D163)**. Lo siguiente es §5.5, las tarjetas de métricas de Panel 4, salvo
-que Miguel elija otra. Las
+(D158–D163)**. **§5.5, las cuatro tarjetas de métricas base de Panel 4, está
+cerrada en `4109bde` (D165, D166), y §5.6, las pestañas de tiempos y de acc y
+parámetros más el arreglo de accuracy_train, en `ffedcc5`
+(D167–D170).** Lo siguiente es el arreglo de los procesos de carga de los
+cargadores de entrenamiento y prueba: **I19**, que en §5.6 dejó de ser una
+observación única y pasó a bug, junto con **I12** y la nota de §4.4 sobre
+`persistent_workers`. Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
