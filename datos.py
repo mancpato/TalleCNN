@@ -267,6 +267,126 @@ def crear_dataloaders(dataset_train, dataset_test, batch_size: int,
     return loader_train, loader_test
 
 
+# ── Subconjunto fijo de medición de accuracy_train (§10.1, D167) ────────────
+
+def indices_medicion(n_dataset: int, tamano: int, semilla: int) -> tuple:
+    """D167 — PURA: los índices del subconjunto sobre el que se mide
+    accuracy_train. No toca el dataset, ni torch, ni disco — solo tres enteros
+    entran y una tupla de enteros sale, para que un arnés de consola pueda
+    ejercitarla sin GPU y sin haber descargado nada
+    (experimentos/verificar_56_medicion.py).
+
+    DETERMINISTA POR CONSTRUCCIÓN: la misma semilla da siempre los mismos
+    índices, y dos semillas distintas dan índices distintos. Es lo único que
+    este subconjunto tiene que garantizar, y lo que lo hace comparable de una
+    época a la siguiente: si se resembrara en cada llamada, "gap acc" se
+    movería por QUÉ imágenes tocaron y no por lo que aprendió el modelo, y el
+    número seguiría pareciendo razonable. Ese es el fallo que se verifica.
+
+    Se usa np.random.default_rng y no el np.random global: el generador global
+    lo tocan _worker_init_fn y cualquier otra cosa del proceso, así que
+    "determinista" dependería de quién haya llamado antes. Un Generator propio
+    no depende de nadie.
+
+    Los índices se devuelven ORDENADOS. No hace falta para la accuracy —una
+    suma no depende del orden—, pero un Subset con índices ordenados recorre el
+    dataset hacia delante, que es más amable con la caché de disco, y además
+    hace que dos listados del mismo subconjunto se puedan comparar a ojo.
+
+    Si el subconjunto pedido es mayor que el dataset se devuelve el dataset
+    entero, sin avisar: es lo razonable con un train recortado a menos de
+    TAMANO_MEDICION_ACC_TRAIN, y medir sobre todo lo que hay no es un error.
+
+    Guardas con RuntimeError y nunca assert (los assert desaparecen con
+    `python -O`, misma razón que D36): un tamaño de cero devolvería una tupla
+    vacía y la accuracy se calcularía como 0/0 muy lejos de aquí.
+    """
+    if not isinstance(n_dataset, int) or n_dataset < 1:
+        raise RuntimeError(
+            f"indices_medicion: el dataset tiene que tener al menos un "
+            f"ejemplo, y llegó n_dataset={n_dataset!r}.")
+    if not isinstance(tamano, int) or tamano < 1:
+        raise RuntimeError(
+            f"indices_medicion: el subconjunto de medición tiene que tener al "
+            f"menos un ejemplo, y llegó tamano={tamano!r}. Con cero, la "
+            f"accuracy saldría de dividir 0 entre 0 en enjambre.paso_modelo.")
+    k = min(tamano, n_dataset)
+    generador = np.random.default_rng(semilla)
+    elegidos = generador.choice(n_dataset, size=k, replace=False)
+    return tuple(int(i) for i in np.sort(elegidos))
+
+
+def crear_lotes_medicion(dataset_train, batch_size: int, semilla: int,
+                         tamano: int | None = None) -> tuple:
+    """D167 — Los lotes YA CONSTRUIDOS del subconjunto fijo con el que se mide
+    accuracy_train al cerrar cada época: una tupla de parejas
+    (imágenes, etiquetas) en CPU, listas para recorrer. UNA POR ENJAMBRE,
+    compartida por todos sus modelos: es lo que hace que "gap acc" compare lo
+    mismo entre el kernel 1x1 y el kernel 5x7, que es la razón de ser de la
+    suite entera. Un subconjunto por modelo mediría a cada uno sobre imágenes
+    distintas y las diferencias entre ellos dejarían de significar nada.
+
+    RECIBE EL DATASET YA RECORTADO, el mismo objeto que hay debajo de
+    loader_train, y no el nombre del conjunto de datos. Así el subconjunto sale
+    POR CONSTRUCCIÓN de dentro de lo que los modelos entrenan —que es lo que
+    D167 pide— en vez de salir de una segunda aritmética de recorte que habría
+    que mantener igual a la de preparar_loaders. Dos fórmulas que hoy dan lo
+    mismo son la forma en que una se queda atrás cuando la otra cambia.
+
+    NO SE CONSTRUYE DESDE EL DATASET AUMENTADO, y con los modelos de Variantes
+    tampoco. El aumento es aleatorio en cada __getitem__, así que medir sobre él
+    metería ruido de la transformación en un número que existe para hablar del
+    modelo; y accuracy_test se mide sin aumento, así que un gap contra una
+    accuracy_train aumentada restaría dos cosas que no son comparables. Las
+    imágenes de debajo son las mismas —los dos datasets recortan el mismo
+    range(n_train) del mismo conjunto—, así que el subconjunto sigue estando
+    dentro de lo que el modelo aumentado entrena.
+
+    ⚠️ DEVUELVE LOS TENSORES HECHOS Y NO UN DataLoader, al revés que los otros
+    tres cargadores, y es por lo que costaba reconstruirlos.
+
+    QUÉ SE RECORRE Y CUÁNTAS VECES. Esto se recorre UNA VEZ POR MODELO Y POR
+    ÉPOCA: con los cuatro modelos de Kernel son cuatro recorridos por época,
+    frente a UNO por época de cada uno de los otros cargadores desde el punto de
+    vista de cada modelo. Y cada recorrido reconstruía los MISMOS 2000
+    tensores: descodificar el PNG, ToTensor y Normalize, 8000 veces por época
+    con cuatro modelos, para obtener siempre exactamente los mismos números. La
+    transformación del train sin aumento no tiene ninguna aleatoriedad, así que
+    hacerlos una vez y guardarlos es EXACTAMENTE equivalente. Comprobado: los
+    tensores de dos recorridos coinciden bit a bit (torch.equal).
+
+    LO QUE CUESTA, MEDIDO en GPU con los cuatro modelos de Kernel sobre
+    Fashion-MNIST: reconstruirlos, 0.3025 s por recorrido; recorrer los ya
+    hechos, 0.0019 s. Ciento sesenta veces menos, por 6.3 MB de memoria en
+    Fashion-MNIST y unos 24.6 MB en SVHN, que es el más grande. Sobre una época
+    de unos 1.45 s eso baja el precio de la medición del 21 % al 1.0 %.
+
+    ⚠️ LOS OTROS TRES CARGADORES NO SE TOCAN, y no es olvido: entrenamiento y
+    prueba recorren 10000 imágenes cada uno, ahí los procesos de carga sí
+    compensan (§3.5 H1, x2.48 en GPU) y materializarlos costaría memoria de
+    verdad. Lo que esos dos sí arrastran es I19, que esta función NO cura: los
+    tiempos por época de Panel 4 le cargan al primer modelo de la lista un
+    costo que no es suyo. Ver la entrada de I19 en PROGRESO.md.
+
+    El DataLoader de esta función es de un solo uso, con num_workers=0: es una
+    pasada en el arranque y repartir 32 lotes entre cuatro procesos no tendría
+    sentido. shuffle=False porque una accuracy es una suma y no depende del
+    orden, así que barajar solo añadiría una aleatoriedad que después habría que
+    justificar que no importa.
+
+    Los tensores se quedan en CPU y quien mide los mueve al dispositivo lote a
+    lote, igual que hacía con el cargador: dejarlos en la tarjeta ahorraría unos
+    milisegundos por época y le quitaría memoria a los snapshots del enjambre,
+    que es lo que de verdad la necesita (D22).
+    """
+    if tamano is None:
+        tamano = config.TAMANO_MEDICION_ACC_TRAIN
+    indices = indices_medicion(len(dataset_train), tamano, semilla)
+    cargador = DataLoader(Subset(dataset_train, list(indices)),
+                          batch_size=batch_size, shuffle=False, num_workers=0)
+    return tuple((imagenes, etiquetas) for imagenes, etiquetas in cargador)
+
+
 # ── Carrete de clases (§2.3) ─────────────────────────────────────────────────
 
 def generar_carrete(dataset_test, n_clases: int, red_base=None,

@@ -1256,6 +1256,97 @@ FORMATO_J_PANEL4         = "{:.3f}"            # §10.1: tres decimales
 # §10.1 escribe "22", no "22.0".
 FORMATO_EPOCAS_PANEL4    = "{:.0f}"
 
+# ── §10.1 Panel 4 — las cuatro tarjetas de COSTO COMPUTACIONAL ──────────────
+# D168 a D170 — las pestañas SEGUNDA Y TERCERA de Panel 4. Se diferencian de
+# las cuatro de Resumen en dos cosas, y las dos están en D169: NO filtran por
+# estado —entra todo modelo con al menos una época— y cada tarjeta lista TODOS
+# los modelos, una línea por modelo, en vez de enseñar un número solo.
+#
+# Las cuatro tarjetas de costo. La clave es la mitad del tag de cada línea
+# (txt_p4c_<clave>_<i>) y el rótulo es lo que se lee; esta tupla es la que
+# recorre el sincronizador, a quien no le importa en qué pestaña vive cada una.
+TEXTO_TAB_RESUMEN_PANEL4 = "Resumen"
+TARJETAS_COSTO_PANEL4 = (
+    ("params",  "parámetros"),
+    ("t_epoca", "tiempo/época"),
+    ("t_total", "tiempo total"),
+    ("gap",     "gap acc"),
+)
+
+# D168 — CÓMO SE REPARTEN ESAS CUATRO EN PESTAÑAS: dos y dos, cada pestaña con
+# sus tarjetas EN FILA. El reparto vive aquí y no en ui.py para que cambiarlo
+# —mover una tarjeta de pestaña, partir en tres— no pida tocar el constructor.
+# Decidido por Miguel después de verlas en pantalla: las cuatro juntas en una
+# cuadrícula 2x2 compartían el alto de la pestaña de dos en dos y se quedaban
+# en unos 34 px de lista, dos modelos visibles. En fila y a pestaña por pareja,
+# cada tarjeta se lleva el alto ENTERO.
+PESTANAS_COSTO_PANEL4 = (
+    ("Tiempos",          ("t_epoca", "t_total")),
+    ("Acc y parámetros", ("params", "gap")),
+)
+
+# Tamaños PROVISIONALES: los decide la pantalla, y el que aprieta es el alto.
+# La cuenta, contra la VENTANA MÍNIMA de 1100x720, que es donde Panel 4 se
+# queda en 223 px de alto: la cabecera del panel se lleva unos 34, la barra de
+# pestañas unos 26, la zona de notificación 32 fijos y los espaciadores unos
+# 14. Con UNA SOLA FILA de tarjetas por pestaña, los ~117 px que quedan son
+# para esa fila entera y no para dos, que es de donde sale el salto de 54 a
+# 112. Se dimensiona contra la ventana mínima y no contra la de 1280x800,
+# donde sobran unos 28 px, por la misma razón que D102: Panel 4 no tiene barra
+# de desplazamiento, así que lo que no cabe no se ve y nada avisa.
+#
+# EL ANCHO NO CAMBIA y sigue siendo ANCHO_TARJETA_PANEL4, el de Resumen. Es
+# decisión de Miguel: dos tarjetas en fila caben igual que antes
+# (16+190+8+190 = 404 de los 440 de Panel 4), así que repartir el alto de otra
+# manera no da derecho a gastar el ancho.
+ALTO_TARJETA_COSTO_PANEL4 = 112    # px
+# La lista de modelos DENTRO de la tarjeta, debajo del rótulo: el alto de la
+# tarjeta menos su relleno, la línea del rótulo y la separación entre las dos
+# (112 - 6 - 13 - 4 = 89, redondeado a 88). Lleva su propia barra de
+# desplazamiento vertical, que ahora solo hace falta por encima de unos cinco
+# modelos —Profundidad con seis y Variantes con ocho—, y ya no en Kernel,
+# Filtros ni Pooling. Va en la LISTA y no en la pestaña entera para que las dos
+# tarjetas de la pestaña sigan viéndose a la vez.
+ALTO_LISTA_COSTO_PANEL4 = 88       # px
+# Huecos de línea que se construyen por tarjeta. Es el techo duro del enjambre
+# (MAX_MODELOS_GPU), no el del dispositivo de hoy: los huecos se construyen una
+# sola vez y la aplicación no se reinicia al cambiar de máquina.
+LINEAS_TARJETA_COSTO_PANEL4 = MAX_MODELOS_GPU
+
+# El signo de "gap acc". Positivo = acc_train por encima de acc_test =
+# SOBREAJUSTE, en rojo; negativo = subajuste, inusual, en azul.
+#
+# ⚠️ NO REUSAN COLOR_DIVERGENTE NI NINGÚN COLOR DEL VOCABULARIO DE ESTADO (D85),
+# aunque el rojo de aquí y el de la divergencia se parezcan: aquel significa "el
+# modelo falló" y éste "el modelo sobreajustó", que son cosas distintas, y una
+# constante compartida ataría los dos tonos para siempre. Comprobado por
+# máquina contra los 36 colores RGBA literales de este archivo: ninguno de los
+# dos coincide EXACTAMENTE con ninguno. Coincidencia exacta y no cercanía,
+# porque es lo único comprobable por máquina — mismo criterio que D85, D92 y los
+# dos colores de Panel 2. El más cercano al rojo es COLOR_DIVERGENTE, a 32 de
+# distancia euclídea en RGB, y esa cercanía es deliberada: el tono de "algo va
+# mal" es el mismo, lo que no se comparte es la constante.
+COLOR_GAP_POSITIVO_PANEL4 = (198, 64,  64,  255)   # sobreajuste
+COLOR_GAP_NEGATIVO_PANEL4 = (54,  110, 180, 255)   # subajuste
+
+# Textos y formatos visibles. ASCII por la misma razón que los de Resumen
+# (I17, D77): aquí no hay ningún carácter fuera de Latin-1, y la "é" de
+# "tiempo/época" ya se ve en pantalla en otros rótulos.
+#
+# Sin dato, los tres formatos devuelven TEXTO_ACCURACY_SIN_DATOS, el "-" que
+# D156 ya usa para una miniatura sin época (D170). "parámetros" no lo necesita:
+# n_params existe desde que el modelo se crea.
+TEXTO_PARAMETROS_PANEL4   = "{n} K"      # redondeado al millar, como §10.1
+FORMATO_TIEMPO_EPOCA_PANEL4 = "{:.1f} s"  # un decimal; NO formatear_duracion,
+                                          # que redondea a enteros y convertiría
+                                          # "4.2 s" y "4.4 s" en el mismo "4 s"
+FORMATO_GAP_PANEL4        = "{:+.1f}%"   # signo SIEMPRE: "+2.1%", "-8.4%"
+# Ancho en caracteres de la columna del valor dentro de una línea de tarjeta,
+# para que las etiquetas de los modelos queden alineadas entre sí. "11.8 s" son
+# 6 y "1 h 12 min" son 10, que es el más largo de los cuatro formatos. Supone
+# una fuente de ancho fijo, como ANCHO_TEXTO_ACCURACY.
+ANCHO_VALOR_COSTO_PANEL4 = 10      # caracteres
+
 
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
@@ -1264,6 +1355,25 @@ N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # de operación de cierre de Milestone 3 — no queda pendiente de revisión.
 
 SEMILLA_DEFECTO = 42      # semilla global por defecto del motor (§14 spec)
+
+# D167 — CUÁNTAS IMÁGENES MIDE accuracy_train. Un subconjunto FIJO del train
+# que el modelo ya entrena, elegido una vez por enjambre con SEMILLA_DEFECTO y
+# compartido por todos sus modelos (datos.indices_medicion).
+#
+# Sustituye a la medición sobre el último lote, que era de 16 imágenes y no de
+# 64: con N_TRAIN_DEFECTO = 10000 y BATCH_SIZE_DEFECTO = 64 la época tiene 157
+# lotes, 156 llenos y uno final de 10000 - 156*64 = 16. Sobre 16 imágenes la
+# accuracy solo puede tomar 17 valores, a saltos de 6.25 puntos porcentuales —
+# más gruesos que la diferencia de 1 a 3 puntos que los módulos existen para
+# enseñar, que es la misma razón por la que D143 descartó dibujarla.
+#
+# 2000 y no 10000 (el train entero) porque es una pasada extra por época y por
+# modelo: un quinto del train da un error estándar de unos 0.8 puntos
+# porcentuales sobre una accuracy de 0.85, suficiente para leer un gap, por un
+# quinto del coste. Es la misma aritmética que el comentario de N_TEST_DEFECTO,
+# con la conclusión contraria, y no se contradicen: allí se mide la diferencia
+# ENTRE modelos y aquí la diferencia DENTRO de uno, que es de otro orden.
+TAMANO_MEDICION_ACC_TRAIN = 2000
 
 N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
 # El test es el instrumento de medición del enjambre. Con 10000 imágenes el

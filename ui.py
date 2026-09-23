@@ -1159,6 +1159,47 @@ def construir_tema_tarjeta_panel4() -> int:
     return tema
 
 
+# El tema de tarjeta se construye UNA vez y lo comparten las ocho tarjetas de
+# los dos paneles. Mismo modismo que _ancho_logo_actual: un dict de un solo
+# campo, porque una reasignación a nivel de módulo pediría un `global` en cada
+# lector. Llamar al constructor dos veces dejaría dos temas idénticos vivos y,
+# peor, dos sitios donde retocar el relleno.
+_tema_tarjeta_panel4_cache = {"valor": None}
+_tema_lista_costo_cache = {"valor": None}
+
+
+def _tema_tarjeta_panel4() -> int:
+    if _tema_tarjeta_panel4_cache["valor"] is None:
+        _tema_tarjeta_panel4_cache["valor"] = construir_tema_tarjeta_panel4()
+    return _tema_tarjeta_panel4_cache["valor"]
+
+
+def construir_tema_lista_costo_panel4() -> int:
+    """D168 — Tema de la LISTA de modelos que va dentro de una tarjeta de
+    costo: el mismo fondo que la tarjeta, sin borde propio y SIN RELLENO.
+
+    Hacen falta las tres cosas. El fondo, porque un child_window anidado hereda
+    el ChildBg del tema global —COLOR_FONDO, el del panel— y se recortaría
+    dentro de la tarjeta como un rectángulo de otro color. El relleno a cero,
+    porque el de la tarjeta ya se aplicó por fuera y volver a aplicarlo aquí lo
+    sumaría dos veces sobre el alto de la lista. El borde no se apaga con un
+    color sino con border=False al construirla."""
+    with dpg.theme() as tema:
+        with dpg.theme_component(dpg.mvAll):
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg,
+                                config.COLOR_TARJETA_FONDO_PANEL4,
+                                category=dpg.mvThemeCat_Core)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 0, 0,
+                                category=dpg.mvThemeCat_Core)
+    return tema
+
+
+def _tema_lista_costo_panel4() -> int:
+    if _tema_lista_costo_cache["valor"] is None:
+        _tema_lista_costo_cache["valor"] = construir_tema_lista_costo_panel4()
+    return _tema_lista_costo_cache["valor"]
+
+
 def construir_logo(tex_logo: int, ancho_logo: int, alto_logo: int):
     """Inserta el add_image del logo. Se asume que ya está dentro de un
     group horizontal con el spacer expansivo aplicado por el caller.
@@ -3607,6 +3648,11 @@ def construir_zona_notificacion(parent_tag: str, ancho: int):
 
 _clave_panel4_pintada = None    # la clave con la que se pintaron las tarjetas
 _textos_panel4_pintados = {}    # {tag: última cadena escrita}
+_costos_pintados = {}           # {(tag, atributo): último valor escrito}
+
+# D168 — la barra de pestañas de Panel 4. La crea construir_panel4_tarjetas y
+# la usa como padre construir_panel4_costos.
+TAG_TABBAR_PANEL4 = "tabs_panel4"
 
 
 def construir_panel4_tarjetas():
@@ -3621,48 +3667,267 @@ def construir_panel4_tarjetas():
     crear con el mismo tag revienta con "Alias already exists" (I26) o aparece
     donde no toca (D109).
 
+    D168 — VA DENTRO DE LA PESTAÑA "Resumen", la PRIMERA de las tres, y esta
+    función es la que CREA la barra de pestañas de Panel 4. Las otras dos
+    —"Tiempos" y "Acc y parámetros"— las añade después construir_panel4_costos,
+    con la barra ya puesta como padre.
+
     VA ANTES QUE construir_zona_notificacion, y el orden importa porque en Dear
     PyGui lo que se añade a un contenedor se apila en el orden en que se añade:
-    la notificación de §9.4 es la franja de abajo (§3.3) y las tarjetas van
-    encima."""
-    tema = construir_tema_tarjeta_panel4()
+    la notificación de §9.4 es la franja de abajo (§3.3) y no entra en ninguna
+    pestaña, para que se vea con cualquiera de las tres activa (D44, D168).
+
+    LOS TAGS DE LAS CUATRO TARJETAS NO CAMBIAN al mudarse a la pestaña, y por
+    eso sincronizar_panel4 no se enteró: en Dear PyGui el tag es global al
+    contexto y no depende de quién sea el padre."""
+    tema = _tema_tarjeta_panel4()
     tarjetas = config.TARJETAS_PANEL4
     cols = config.COLUMNAS_TARJETAS_PANEL4
-    with dpg.group(parent=config.TAG_PANEL4):
-        dpg.add_spacer(height=6)
-        for inicio in range(0, len(tarjetas), cols):
-            fila = tarjetas[inicio:inicio + cols]
-            # Separación horizontal CERO y espaciadores explícitos, como los
-            # huecos de Variantes (D155): así el ancho de la fila depende solo
-            # de lo que se pone en ella y no de la separación que el grupo
-            # añadiría por su cuenta entre cada par de elementos.
+    with dpg.tab_bar(tag=TAG_TABBAR_PANEL4, parent=config.TAG_PANEL4):
+        with dpg.tab(label=config.TEXTO_TAB_RESUMEN_PANEL4,
+                     tag="tab_p4_resumen"):
+            dpg.add_spacer(height=6)
+            for inicio in range(0, len(tarjetas), cols):
+                fila = tarjetas[inicio:inicio + cols]
+                # Separación horizontal CERO y espaciadores explícitos, como
+                # los huecos de Variantes (D155): así el ancho de la fila
+                # depende solo de lo que se pone en ella y no de la separación
+                # que el grupo añadiría por su cuenta entre cada par de
+                # elementos.
+                with dpg.group(horizontal=True, horizontal_spacing=0):
+                    dpg.add_spacer(width=config.MARGEN_IZQ_TARJETAS_PANEL4)
+                    for j, (clave, rotulo) in enumerate(fila):
+                        if j > 0:
+                            dpg.add_spacer(
+                                width=config.SEPARACION_TARJETAS_PANEL4)
+                        with dpg.child_window(
+                                tag=f"tarj_p4_{clave}",
+                                width=config.ANCHO_TARJETA_PANEL4,
+                                height=config.ALTO_TARJETA_PANEL4,
+                                border=True, no_scrollbar=True,
+                                no_scroll_with_mouse=True) as tarjeta:
+                            dpg.add_text(
+                                rotulo,
+                                color=config.COLOR_TARJETA_ROTULO_PANEL4)
+                            # Los dos nacen VACÍOS y los escribe
+                            # sincronizar_panel4 en el primer fotograma que
+                            # tenga enjambre. No nacen con "esperando" para que
+                            # no haya dos sitios que decidan qué se lee en una
+                            # tarjeta.
+                            dpg.add_text(
+                                "", tag=f"txt_p4_{clave}_valor",
+                                color=config.COLOR_TARJETA_VALOR_PANEL4)
+                            dpg.add_text(
+                                "", tag=f"txt_p4_{clave}_nota",
+                                color=config.COLOR_TARJETA_NOTA_PANEL4)
+                        dpg.bind_item_theme(tarjeta, tema)
+                dpg.add_spacer(height=config.SEPARACION_TARJETAS_PANEL4)
+
+
+def construir_panel4_costos():
+    """D168 y D169 — Las pestañas de costo computacional de Panel 4, las dos que
+    van detrás de "Resumen": "Tiempos", con tiempo/época y tiempo total, y "Acc
+    y parámetros", con parámetros y gap acc. El reparto lo dice
+    config.PESTANAS_COSTO_PANEL4, no este código.
+
+    DOS PESTAÑAS Y NO UNA, Y SUS DOS TARJETAS EN FILA. Decidido por Miguel
+    después de verlo en pantalla: las cuatro juntas en una cuadrícula 2x2 se
+    repartían el alto de la pestaña entre dos filas y a cada lista le quedaban
+    unos 34 px, dos modelos visibles de los ocho de Variantes. Con una fila por
+    pestaña, la misma altura disponible va entera a una sola tarjeta y la lista
+    pasa a 88 px, unos cinco modelos. El ANCHO no cambia, sigue siendo el de
+    Resumen: dos tarjetas en fila ya cabían, así que repartir el alto de otra
+    manera no da derecho a gastar el ancho.
+
+    CONSTRUCCIÓN ÚNICA, igual que las de Resumen y por la misma razón (D124,
+    I26, D109). Se llama DESPUÉS de construir_panel4_tarjetas, que es quien crea
+    la barra de pestañas, y antes de construir_zona_notificacion.
+
+    LOS TAGS DE LAS CUATRO TARJETAS NO DEPENDEN DE LA PESTAÑA: son
+    tarj_p4c_<clave>, lista_p4c_<clave> y txt_p4c_<clave>_<i>, los mismos que
+    cuando las cuatro vivían juntas. Por eso mover una tarjeta de pestaña no
+    obliga a tocar _sincronizar_costos, que las recorre por
+    config.TARJETAS_COSTO_PANEL4 sin saber dónde está cada una.
+
+    CADA TARJETA LISTA TODOS LOS MODELOS, una línea por modelo, y ahí está la
+    diferencia con Resumen: allí una tarjeta es un número del enjambre entero y
+    aquí es una columna de números, uno por modelo, que es lo que permite
+    compararlos. §10.1 dibuja dos líneas por modelo —etiqueta encima y valor
+    debajo—; aquí va UNA, con la etiqueta y el valor en la misma línea.
+
+    SE CONSTRUYEN LINEAS_TARJETA_COSTO_PANEL4 HUECOS Y NO len(modelos), porque
+    aquí todavía no hay enjambre y porque el número de modelos cambia con el
+    módulo y con la selección de Panel 3. Los que sobran se ocultan en
+    _sincronizar_costos; los huecos, como los tags, se crean una vez.
+
+    LA LISTA LLEVA SU PROPIO SCROLL y la pestaña no, para que las dos tarjetas
+    de la pestaña se sigan viendo a la vez: comparar el costo es mirarlas juntas,
+    y una pestaña con scroll escondería una de ellas."""
+    tema_tarjeta = _tema_tarjeta_panel4()
+    tema_lista = _tema_lista_costo_panel4()
+    rotulos = dict(config.TARJETAS_COSTO_PANEL4)
+
+    # Guarda de REPARTO, con RuntimeError y nunca assert (los assert
+    # desaparecen con `python -O`). Las dos tablas de config.py tienen que
+    # cuadrar: una clave repartida que no exista, o una tarjeta que no llegue a
+    # ninguna pestaña, no falla aquí sino después y lejos — _sincronizar_costos
+    # haría set_value sobre un tag que nadie construyó, dentro del bucle de
+    # dibujo y sin decir de dónde viene. Es la misma clase de guarda de
+    # cardinalidad que datos.nombres_clase.
+    repartidas = [c for _, claves in config.PESTANAS_COSTO_PANEL4
+                  for c in claves]
+    if sorted(repartidas) != sorted(rotulos):
+        raise RuntimeError(
+            f"construir_panel4_costos: PESTANAS_COSTO_PANEL4 reparte "
+            f"{sorted(repartidas)} y TARJETAS_COSTO_PANEL4 declara "
+            f"{sorted(rotulos)}. Las dos tablas de config.py están "
+            f"desalineadas: una tarjeta sin construir se descubriría en el "
+            f"bucle de dibujo, no aquí.")
+
+    for i, (etiqueta, claves) in enumerate(config.PESTANAS_COSTO_PANEL4):
+        with dpg.tab(label=etiqueta, tag=f"tab_p4c_{i}",
+                     parent=TAG_TABBAR_PANEL4):
+            dpg.add_spacer(height=6)
+            # Separación horizontal CERO y espaciadores explícitos, como en
+            # Resumen y en los huecos de Variantes (D155): el ancho de la fila
+            # depende solo de lo que se pone en ella.
             with dpg.group(horizontal=True, horizontal_spacing=0):
                 dpg.add_spacer(width=config.MARGEN_IZQ_TARJETAS_PANEL4)
-                for j, (clave, rotulo) in enumerate(fila):
+                for j, clave in enumerate(claves):
                     if j > 0:
                         dpg.add_spacer(
                             width=config.SEPARACION_TARJETAS_PANEL4)
                     with dpg.child_window(
-                            tag=f"tarj_p4_{clave}",
+                            tag=f"tarj_p4c_{clave}",
                             width=config.ANCHO_TARJETA_PANEL4,
-                            height=config.ALTO_TARJETA_PANEL4,
+                            height=config.ALTO_TARJETA_COSTO_PANEL4,
                             border=True, no_scrollbar=True,
                             no_scroll_with_mouse=True) as tarjeta:
                         dpg.add_text(
-                            rotulo,
+                            rotulos[clave],
                             color=config.COLOR_TARJETA_ROTULO_PANEL4)
-                        # Los dos nacen VACÍOS y los escribe
-                        # sincronizar_panel4 en el primer fotograma que tenga
-                        # enjambre. No nacen con "esperando" para que no haya
-                        # dos sitios que decidan qué se lee en una tarjeta.
-                        dpg.add_text(
-                            "", tag=f"txt_p4_{clave}_valor",
-                            color=config.COLOR_TARJETA_VALOR_PANEL4)
-                        dpg.add_text(
-                            "", tag=f"txt_p4_{clave}_nota",
-                            color=config.COLOR_TARJETA_NOTA_PANEL4)
-                    dpg.bind_item_theme(tarjeta, tema)
+                        with dpg.child_window(
+                                tag=f"lista_p4c_{clave}",
+                                width=-1,
+                                height=config.ALTO_LISTA_COSTO_PANEL4,
+                                border=False) as lista:
+                            for k in range(
+                                    config.LINEAS_TARJETA_COSTO_PANEL4):
+                                # Nacen vacíos y ocultos: los enciende
+                                # _sincronizar_costos con el enjambre delante.
+                                dpg.add_text(
+                                    "", tag=f"txt_p4c_{clave}_{k}",
+                                    color=config.COLOR_TARJETA_VALOR_PANEL4,
+                                    show=False)
+                        dpg.bind_item_theme(lista, tema_lista)
+                    dpg.bind_item_theme(tarjeta, tema_tarjeta)
             dpg.add_spacer(height=config.SEPARACION_TARJETAS_PANEL4)
+
+
+def _pintar_costo(tag: str, atributo: str, valor):
+    """D95 — Escribe un atributo de una línea de tarjeta de costo solo si
+    difiere de lo último escrito. Gemela de _pintar_miniatura, con su propio
+    diccionario para que las dos zonas no compartan estado."""
+    if _costos_pintados.get((tag, atributo)) == valor:
+        return
+    if atributo == "valor":
+        dpg.set_value(tag, valor)
+    else:
+        dpg.configure_item(tag, **{atributo: valor})
+    _costos_pintados[(tag, atributo)] = valor
+
+
+def _valores_costo(modelo_dict) -> dict:
+    """D169 — Las cuatro cifras de UN modelo, ya formateadas: {clave: texto},
+    con las cuatro claves de config.TARJETAS_COSTO_PANEL4.
+
+    NO FILTRA POR ESTADO. Un modelo divergente o todavía activo tiene parámetros
+    y ha costado tiempo, y eso es lo que estas tarjetas enseñan; quién convergió
+    lo dice la pestaña Resumen (D165).
+
+    D170 — un modelo SIN NINGUNA ÉPOCA da "-" en las tres cifras que dependen
+    del historial y su número real de parámetros en la cuarta, que existe desde
+    que el modelo se crea. Es lo que hace que la pestaña diga algo en IDLE, con
+    el enjambre recién generado y sin entrenar."""
+    return {
+        "params": visual.formatear_parametros(modelo_dict["n_params"]),
+        "t_epoca": visual.formatear_tiempo_epoca(
+            visual.tiempo_epoca_medio(modelo_dict,
+                                      config.VENTANA_TIEMPO_RESTANTE)),
+        "t_total": visual.formatear_tiempo_total(
+            visual.tiempo_total_s(modelo_dict)),
+        "gap": visual.formatear_gap(visual.gap_accuracy(modelo_dict)),
+    }
+
+
+def _sincronizar_costos(modelos: list):
+    """D169 y D170 — Escribe las cuatro tarjetas de costo desde motor.modelos.
+    La llama sincronizar_panel4 bajo la MISMA clave de repintado que las de
+    Resumen, así que se actualizan las tres pestañas a la vez.
+
+    RECORRE config.TARJETAS_COSTO_PANEL4 Y NO LAS PESTAÑAS, así que no sabe ni
+    le importa en cuál vive cada tarjeta: el reparto de
+    config.PESTANAS_COSTO_PANEL4 es asunto del constructor. Mover una tarjeta
+    de una pestaña a otra no toca esta función.
+
+    SE ESCRIBEN ESTÉ LA PESTAÑA A LA VISTA O NO, y es deliberado: un tag existe
+    en el árbol aunque su pestaña esté inactiva, así que set_value llega igual,
+    y condicionarlo a la pestaña activa obligaría a repintar al cambiar de
+    pestaña — un segundo camino que mantener sincronizado con éste.
+
+    LAS ETIQUETAS SE ALINEAN CONTRA LA MÁS LARGA DEL ENJAMBRE VIGENTE, no
+    contra un ancho fijo: los módulos tienen etiquetas de largos muy distintos
+    ("1x1" en Kernel, "AE+BN+Aug" en Variantes) y un ancho fijo dejaría a unos
+    con un hueco enorme y a otros descuadrados. Supone una fuente de ancho fijo,
+    la misma suposición que ANCHO_TEXTO_ACCURACY.
+
+    UN MODELO SIN HUECO LANZA RuntimeError, como _sincronizar_miniaturas: sería
+    un modelo sin sitio en la tarjeta, y el recorte de hardware habría dejado de
+    acotar el enjambre por debajo de MAX_MODELOS_GPU."""
+    n_huecos = config.LINEAS_TARJETA_COSTO_PANEL4
+    if len(modelos) > n_huecos:
+        raise RuntimeError(
+            f"_sincronizar_costos: el enjambre tiene {len(modelos)} modelos y "
+            f"cada tarjeta de costo solo tiene {n_huecos} líneas "
+            f"(LINEAS_TARJETA_COSTO_PANEL4 = MAX_MODELOS_GPU). El recorte de "
+            f"hardware ha dejado de acotar el enjambre.")
+
+    ancho_etiqueta = max((len(m["etiqueta"]) for m in modelos), default=0)
+    ancho_valor = config.ANCHO_VALOR_COSTO_PANEL4
+    for i in range(n_huecos):
+        modelo_dict = modelos[i] if i < len(modelos) else None
+        if modelo_dict is None:
+            for clave, _ in config.TARJETAS_COSTO_PANEL4:
+                _pintar_costo(f"txt_p4c_{clave}_{i}", "show", False)
+            continue
+        valores = _valores_costo(modelo_dict)
+        etiqueta = modelo_dict["etiqueta"].ljust(ancho_etiqueta)
+        for clave, _ in config.TARJETAS_COSTO_PANEL4:
+            tag = f"txt_p4c_{clave}_{i}"
+            _pintar_costo(tag, "valor",
+                          f"{etiqueta} {valores[clave].rjust(ancho_valor)}")
+            # SOLO "gap acc" LLEVA COLOR POR SIGNO. Las otras tres se quedan en
+            # COLOR_TARJETA_VALOR_PANEL4, con el que nacieron: un tiempo o un
+            # recuento de parámetros no tienen un lado bueno y uno malo, y
+            # colorearlos gastaría la señal que aquí sí significa algo.
+            if clave == "gap":
+                _pintar_costo(tag, "color", _color_gap(modelo_dict))
+            _pintar_costo(tag, "show", True)
+
+
+def _color_gap(modelo_dict):
+    """D169 — El color de la línea de "gap acc": rojo si el modelo sobreajusta
+    (acc_train por encima de acc_test), azul si subajusta. Sin dato, o con un
+    gap exactamente cero, el color neutro de los valores.
+
+    El cero va al neutro y no al rojo a propósito: "+0.0%" no es sobreajuste,
+    es que no hay brecha, y pintarlo del color de la alarma diría lo contrario
+    de lo que el número dice."""
+    gap = visual.gap_accuracy(modelo_dict)
+    if gap is None or gap == 0:
+        return config.COLOR_TARJETA_VALOR_PANEL4
+    return (config.COLOR_GAP_POSITIVO_PANEL4 if gap > 0
+            else config.COLOR_GAP_NEGATIVO_PANEL4)
 
 
 def _textos_panel4(est) -> dict:
@@ -3742,10 +4007,27 @@ def sincronizar_panel4():
     dos campos las tarjetas se quedarían con los números del enjambre anterior.
 
     Sin enjambre no escribe nada y las tarjetas se quedan vacías, que es como
-    nacen: antes de app.arrancar() no hay nada que resumir."""
+    nacen: antes de app.arrancar() no hay nada que resumir.
+
+    D168 — ESCRIBE LAS TRES PESTAÑAS —Resumen, Tiempos y Acc y parámetros—
+    BAJO LA MISMA CLAVE. No hace falta una segunda: las tarjetas de costo salen
+    de n_params, que no cambia nunca, y del historial, cuya longitud ya está en
+    la clave. Que la clave sea más estrecha de lo que las de costo necesitarían
+    no es un riesgo —sobra información, no falta—, y una clave por pestaña sería
+    un segundo sitio que mantener a la par de éste.
+
+    ⚠️ LAS TRES SE ESCRIBEN ESTÉ CUAL ESTÉ A LA VISTA. Ver _sincronizar_costos:
+    un tag existe en el árbol aunque su pestaña esté inactiva."""
     global _clave_panel4_pintada
     modelos = orq.motor.modelos
-    if not modelos or not dpg.does_item_exist("txt_p4_convergidos_valor"):
+    # Las TRES pestañas, porque esta función escribe en las tres y las
+    # construyen dos llamadas distintas: con una sola guarda, un orden de
+    # construcción incompleto fallaría dentro de _sincronizar_costos y no aquí.
+    # Basta un tag de costo: construir_panel4_costos construye las dos pestañas
+    # en la misma pasada, así que o están las cuatro tarjetas o no está ninguna.
+    if (not modelos
+            or not dpg.does_item_exist("txt_p4_convergidos_valor")
+            or not dpg.does_item_exist("txt_p4c_params_0")):
         return
     clave = (orq.firma_enjambre(),
              tuple((m["estado"], len(m["historial"])) for m in modelos))
@@ -3765,6 +4047,12 @@ def sincronizar_panel4():
             if _textos_panel4_pintados.get(tag) != texto:
                 dpg.set_value(tag, texto)
                 _textos_panel4_pintados[tag] = texto
+
+    # D168 — las cuatro tarjetas de costo, repartidas en las pestañas "Tiempos"
+    # y "Acc y parámetros", bajo esta misma clave. Va detrás y no delante por
+    # legibilidad: el orden es indiferente, porque escriben tags disjuntos y
+    # ninguna lee lo que la otra escribe.
+    _sincronizar_costos(modelos)
 
 
 def construir_ventana_raiz() -> dict:
@@ -3826,6 +4114,9 @@ def construir_ventana_raiz() -> dict:
     # lo que se añade primero queda encima, y la zona de notificación es la
     # franja de abajo (§3.3, §9.4).
     construir_panel4_tarjetas()
+    # §5.6 — las pestañas "Tiempos" y "Acc y parámetros", DESPUÉS de la
+    # llamada de arriba, que es la que crea la barra de pestañas.
+    construir_panel4_costos()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
 
     dpg.set_primary_window("ventana_raiz", True)

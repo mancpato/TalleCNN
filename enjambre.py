@@ -429,11 +429,13 @@ def generar_enjambre(modulo_activo: str, dataset_nombre: str, semilla: int,
 # ── Entrenamiento (§3.3) ─────────────────────────────────────────────────────
 
 def paso_modelo(modelo_dict: dict, loader_train, loader_test,
-                dispositivo: str, evento_parada=None) -> dict | None:
+                dispositivo: str, evento_parada=None,
+                lotes_medicion=None) -> dict | None:
     """
     Avanza UN modelo exactamente una época: recorre todo loader_train con Adam,
-    luego evalúa J_test y accuracy_test sobre loader_test completo (sin
-    gradientes ni aug). Si el modelo tiene AE, la pérdida es compuesta
+    luego evalúa accuracy_train sobre lotes_medicion y J_test y accuracy_test
+    sobre loader_test completo (sin gradientes ni aug). Si el modelo tiene AE,
+    la pérdida es compuesta
     L_total = L_clf + λ·L_rec. Guarda las métricas en el historial y un snapshot
     del state_dict (en CPU) cada SNAPSHOT_CADA_N épocas. Devuelve el dict de
     métricas (el mismo objeto que se anexó al historial). No aplica criterios de
@@ -446,6 +448,41 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     una época abortada no deja rastro en el modelo. Los pesos quedan a medio
     camino y al continuar esa época se reinicia — coste documentado y
     aceptado.
+
+    D167 — accuracy_train SE MIDE SOBRE lotes_medicion, un subconjunto fijo de
+    unas TAMANO_MEDICION_ACC_TRAIN imágenes del propio train, el mismo para
+    todos los modelos del enjambre durante toda su vida
+    (datos.crear_lotes_medicion). Antes se medía sobre el ÚLTIMO LOTE de la
+    época, que con los valores por defecto son 16 imágenes y no 64 —10000
+    ejemplos en lotes de 64 dejan un resto de 16—, así que solo podía tomar 17
+    valores, a saltos de 6.25 puntos porcentuales. Eso es más grueso que las
+    diferencias de uno a tres puntos que los módulos existen para enseñar, que
+    es la misma razón por la que D143 decidió no dibujar aquella curva. Y
+    además cambiaba de imágenes en cada época, así que su ruido no se promediaba
+    con el tiempo.
+
+    SIN lotes_medicion, accuracy_train QUEDA EN None Y NO SE VUELVE AL ÚLTIMO
+    LOTE. El parámetro es opcional porque hay llamadas fuera de la aplicación
+    —benchmark.py y tres arneses de experimentos/— que no lo pasan, y ninguna
+    lee accuracy_train. Devolver None dice "nadie lo midió"; caer al último
+    lote dejaría dos fórmulas vivas para el mismo campo, que es como una se
+    queda atrás cuando la otra cambia.
+
+    ES UNA SECUENCIA DE TENSORES, NO UN DataLoader, y da igual aquí: el bucle
+    de abajo solo la recorre y mueve cada lote al dispositivo, que es lo mismo
+    que hacía con un cargador. El porqué del cambio está en
+    datos.crear_lotes_medicion y tiene que ver con lo que costaba, no con lo
+    que mide.
+
+    SE MIDE EN MODO EVALUACIÓN, dentro del mismo red.eval() que el test, y eso
+    importa en Variantes: un modelo con normalización por lotes usa ahí sus
+    estadísticas acumuladas, las mismas con las que se mide accuracy_test. Con
+    red.train() los dos términos del gap saldrían de dos regímenes distintos y
+    su resta no diría nada.
+
+    LA MEDICIÓN CUENTA DENTRO DE tiempo_epoca_s, igual que ya contaba la pasada
+    de test: el cronómetro se para después. Es una pasada más por época y por
+    modelo, y "tiempo/época" tiene que decir lo que la época cuesta de verdad.
     """
     red = modelo_dict["red"]               # ya en dispositivo
     optimizador = modelo_dict["optimizador"]
@@ -461,8 +498,6 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
     red.train()
     suma_loss_train = 0.0
     n_batches = 0
-    ultimos_logits = None                  # para accuracy_train del último batch
-    ultimas_etiquetas = None
 
     for imgs, etiquetas in loader_train:
         # D19: parada cooperativa entre batches. El return queda antes del
@@ -489,18 +524,36 @@ def paso_modelo(modelo_dict: dict, loader_train, loader_test,
 
         suma_loss_train += L_total.item()
         n_batches += 1
-        ultimos_logits = logits.detach()
-        ultimas_etiquetas = etiquetas.detach()
 
     J_train = suma_loss_train / n_batches
 
-    # accuracy_train: solo sobre el último batch (aproximación eficiente).
-    with torch.no_grad():
-        preds_train = ultimos_logits.argmax(dim=1)
-        accuracy_train = (preds_train == ultimas_etiquetas).float().mean().item()
+    red.eval()
+
+    # ── Fase de medición de accuracy_train (D167) ────────────────────────────
+    # El subconjunto FIJO del train, el mismo para todo el enjambre y ya
+    # convertido a tensores. Sin lotes, accuracy_train se queda en None: ver
+    # el docstring.
+    accuracy_train = None
+    if lotes_medicion is not None:
+        correctos_medicion = 0
+        total_medicion = 0
+        with torch.no_grad():
+            for imgs_m, etiquetas_m in lotes_medicion:
+                # Mismo check de D19 que las otras dos fases, y por la misma
+                # razón: el append al historial y el snapshot van después, así
+                # que abortar aquí tampoco deja rastro en el modelo.
+                if evento_parada is not None and evento_parada.is_set():
+                    return None
+
+                imgs_m = imgs_m.to(dispositivo)
+                etiquetas_m = etiquetas_m.to(dispositivo)
+                logits_m, _ = red(imgs_m)   # _ descarta reconstruccion
+                preds_m = logits_m.argmax(dim=1)
+                correctos_medicion += (preds_m == etiquetas_m).sum().item()
+                total_medicion += etiquetas_m.size(0)
+        accuracy_train = correctos_medicion / total_medicion
 
     # ── Fase test ──────────────────────────────────────────────────────────--
-    red.eval()
     suma_loss_test = 0.0
     n_batches_test = 0
     correctos_test = 0
@@ -686,7 +739,8 @@ def _purgar_snapshots_posteriores(modelo_dict):
 
 def avanzar_enjambre(modelos: list, loader_train, loader_test,
                      loader_train_aug, dispositivo: str,
-                     max_epocas: int, evento_parada=None) -> list:
+                     max_epocas: int, evento_parada=None,
+                     lotes_medicion=None) -> list:
     """
     Avanza todos los modelos ACTIVOS del enjambre exactamente una época
     (entrenamiento secuencial; la estrategia de paralelismo se decide en §3.5) y
@@ -705,6 +759,14 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
     Devuelve la lista de dicts de métricas, uno por cada modelo que completó su
     época — incluidos los que mueren en ese mismo paso, porque la época sí se
     completó.
+
+    D167 — lotes_medicion SE PASA TAL CUAL A TODOS LOS MODELOS, incluidos los
+    de usar_aug. Es deliberado y es la mitad de la decisión: el cargador de
+    entrenamiento cambia por modelo y los lotes de medición NO, porque si
+    cambiaran, "gap acc" compararía cada modelo contra una muestra distinta y
+    dejaría de medir lo que dice medir. Ver datos.crear_lotes_medicion para por
+    qué el subconjunto sale del train sin aumento también en Variantes, y por
+    qué son tensores hechos y no un DataLoader.
     """
     metricas_epoca = []
     for modelo_dict in modelos:
@@ -735,7 +797,8 @@ def avanzar_enjambre(modelos: list, loader_train, loader_test,
         try:
             metricas = paso_modelo(modelo_dict, loader, loader_test,
                                    dispositivo,
-                                   evento_parada=evento_parada)
+                                   evento_parada=evento_parada,
+                                   lotes_medicion=lotes_medicion)
         except RuntimeError as e:
             if "out of memory" in str(e).lower():
                 modelo_dict["estado"] = "divergente"

@@ -35,6 +35,15 @@ class EstadoMotor:
         self.loader_train = None
         self.loader_test = None
         self.loader_train_aug = None
+        # D167 — el subconjunto FIJO sobre el que se mide accuracy_train al
+        # cerrar cada época, YA CONVERTIDO A TENSORES: una tupla de lotes, no
+        # un cargador (ver datos.crear_lotes_medicion). Uno por enjambre y
+        # compartido por todos sus modelos, incluidos los de usar_aug: si
+        # cambiara por modelo, el "gap acc" de Panel 4 compararía cada uno
+        # contra otra muestra. Lo construye cargar_dataset a partir del dataset
+        # que ya hay debajo de loader_train, así que sale de dentro de lo que
+        # los modelos entrenan.
+        self.lotes_medicion = None
 
         # Normalización del dataset activo, tal como la devuelve
         # datos.obtener_dataset (tuplas de float, una entrada por canal).
@@ -182,6 +191,24 @@ def cargar_dataset():
     motor.loader_train_aug = loader_train_aug
     motor.loader_test = loader_test
     motor.dataset_test = loader_test.dataset
+
+    # D167 — se construye DESDE loader_train.dataset, que es el Subset ya
+    # recortado a N_TRAIN_DEFECTO, y no desde el nombre del conjunto de datos:
+    # así el subconjunto de medición sale por construcción de dentro de lo que
+    # los modelos entrenan, sin una segunda aritmética de recorte que mantener
+    # igual a la de datos.preparar_loaders. Leer .dataset de un cargador ya es
+    # el modismo de la línea de arriba.
+    #
+    # NO DEPENDE DEL MÓDULO, solo del conjunto de datos, así que se construye
+    # una vez por carga y cambiar de módulo no lo rehace — a diferencia del
+    # cargador aumentado, que sí tuvo que ganarse un segundo momento de
+    # construcción (D121, I32).
+    #
+    # LA PASADA CUESTA ~0.3 s Y SE PAGA AQUÍ, UNA VEZ, en el arranque que ya
+    # bloquea unos segundos: a cambio desaparecen las cuatro por época que
+    # costaba reconstruirla. Ver datos.crear_lotes_medicion.
+    motor.lotes_medicion = datos.crear_lotes_medicion(
+        loader_train.dataset, config.BATCH_SIZE_DEFECTO, motor.semilla)
 
     n_clases = config.ARQUITECTURA_BASE_POR_DATASET[nombre]["n_clases"]
     # red_base=None: la vía por centroide en espacio de features (§2.3,
@@ -354,7 +381,8 @@ def _bucle_entrenamiento(evento_parada):
             enjambre.avanzar_enjambre(
                 motor.modelos, motor.loader_train, motor.loader_test,
                 motor.loader_train_aug, dispositivo, epocas_max,
-                evento_parada=evento_parada)
+                evento_parada=evento_parada,
+                lotes_medicion=motor.lotes_medicion)
 
             if evento_parada.is_set():
                 _revertir_epoca_abortada(previo)

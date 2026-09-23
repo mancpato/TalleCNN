@@ -1526,6 +1526,133 @@ def estadisticas_panel4(convergidos, n_total: int) -> EstadisticasPanel4:
     )
 
 
+# ── Panel 4 — costo computacional (§10.1, pestaña "Costo") ──────────────────
+# Las tres primeras leen UN modelo y devuelven un número o None; las tres
+# últimas convierten ese número en la cadena que se lee. Separadas por la misma
+# razón que estadisticas_panel4 y ui._textos_panel4: el cálculo se puede
+# comprobar contra una cuenta a mano y el formato se mira en pantalla.
+#
+# D169 — NINGUNA FILTRA POR ESTADO, al revés que modelos_convergidos. Un modelo
+# sigue costando parámetros, tiempo y gap aunque haya divergido o aún no haya
+# convergido, así que estas tarjetas enseñan el enjambre entero y se mueven
+# según avanza el entrenamiento en vez de esperar a que nadie termine.
+#
+# D170 — SIN NINGUNA ÉPOCA DEVUELVEN None, y quien formatea escribe
+# TEXTO_ACCURACY_SIN_DATOS. None y no 0.0: un cero diría "entrenó y no tardó
+# nada", que es una afirmación, y lo que pasa es que todavía no hay dato.
+
+def tiempo_epoca_medio(modelo_dict, ventana: int):
+    """D169 — Media de tiempo_epoca_s de las últimas `ventana` épocas de UN
+    modelo, o de las que haya si tiene menos. None con el historial vacío.
+
+    ES POR MODELO, y ahí está la diferencia con estimar_tiempo_restante (D152),
+    que hace lo mismo por ENJAMBRE y además SUMA las medias porque los modelos
+    entrenan uno detrás de otro. Aquí no se suma nada: la tarjeta enseña una
+    línea por modelo, y lo que compara es cuánto cuesta una época de este
+    modelo frente a una del de al lado — que es justo lo que el módulo Kernel
+    existe para enseñar.
+
+    Guarda con RuntimeError y no assert, igual que estimar_tiempo_restante: una
+    ventana de cero daría una división entre cero dentro de una tarjeta."""
+    if ventana < 1:
+        raise RuntimeError(
+            f"tiempo_epoca_medio necesita una ventana de al menos 1 época: "
+            f"{ventana}")
+    historial = modelo_dict["historial"]
+    if not historial:
+        return None
+    ultimas = historial[-ventana:]
+    return sum(h["tiempo_epoca_s"] for h in ultimas) / len(ultimas)
+
+
+def tiempo_total_s(modelo_dict):
+    """D169 — Suma de tiempo_epoca_s del historial COMPLETO de un modelo: lo
+    que lleva costado hasta ahora. None con el historial vacío.
+
+    ⚠️ NUNCA 0.0 POR FALTA DE DATOS, y por eso la guarda va antes del sum() y
+    no se deja caer en el cero natural de sum([]). Un cero aquí se leería como
+    "entrenó y no tardó nada", que es lo contrario de lo que pasa: no ha
+    entrenado. Y no se notaría, porque un 0 en una tarjeta de tiempo es un
+    número perfectamente dibujable."""
+    historial = modelo_dict["historial"]
+    if not historial:
+        return None
+    return sum(h["tiempo_epoca_s"] for h in historial)
+
+
+def gap_accuracy(modelo_dict):
+    """D169 — accuracy_train menos accuracy_test de la ÚLTIMA época. Positivo
+    es sobreajuste —acierta más en lo que ya vio—, negativo es subajuste, que es
+    inusual. None con el historial vacío.
+
+    LOS DOS TÉRMINOS SALEN DE historial[-1] Y SON COMPARABLES desde D167:
+    accuracy_train es la medición sobre el subconjunto fijo del train, tomada en
+    modo evaluación dentro del mismo red.eval() que accuracy_test. Antes de
+    D167 era la accuracy del último lote de 16 imágenes en modo entrenamiento, y
+    restar aquello de la accuracy de test daba un número que se movía por la
+    muestra y por el régimen de la red más que por el modelo.
+
+    TAMBIÉN DEVUELVE None SI accuracy_train ES None, que es lo que
+    enjambre.paso_modelo escribe cuando nadie le pasó lotes_medicion
+    —benchmark.py y tres arneses de experimentos/—. Restar con un None
+    reventaría dentro del bucle de dibujo, lejos de la causa."""
+    historial = modelo_dict["historial"]
+    if not historial:
+        return None
+    ultima = historial[-1]
+    if ultima["accuracy_train"] is None:
+        return None
+    return ultima["accuracy_train"] - ultima["accuracy_test"]
+
+
+def formatear_parametros(n_params) -> str:
+    """D169 — Los parámetros entrenables en millares: "63 K". Redondeado, como
+    escribe §10.1, no truncado.
+
+    No tiene caso sin dato: n_params existe desde que el modelo se crea (D170),
+    antes de entrenar nada. Se acepta None de todos modos por simetría con las
+    otras dos, para que quien pinte no tenga que recordar cuál de las cuatro
+    tarjetas es la excepción."""
+    if n_params is None:
+        return config.TEXTO_ACCURACY_SIN_DATOS
+    return config.TEXTO_PARAMETROS_PANEL4.format(n=round(n_params / 1000))
+
+
+def formatear_tiempo_epoca(segundos) -> str:
+    """D169 — El tiempo de una época con UN decimal: "4.2 s".
+
+    NO USA formatear_duracion, y es deliberado: aquella redondea a enteros
+    (D152), así que "4.2 s" y "4.4 s" saldrían los dos como "4 s" y la tarjeta
+    dejaría de distinguir lo que existe para distinguir. El tiempo TOTAL sí la
+    usa, porque ahí los números llegan a minutos y horas en CPU y un decimal de
+    segundo no aporta nada."""
+    if segundos is None:
+        return config.TEXTO_ACCURACY_SIN_DATOS
+    return config.FORMATO_TIEMPO_EPOCA_PANEL4.format(segundos)
+
+
+def formatear_tiempo_total(segundos) -> str:
+    """D169 — El tiempo acumulado de un modelo, con formatear_duracion: "101 s",
+    "4 min 20 s", "1 h 12 min". Se pasa por aquí y no se llama a
+    formatear_duracion directamente para que el caso sin dato viva en el mismo
+    sitio que el de las otras tres (D170)."""
+    if segundos is None:
+        return config.TEXTO_ACCURACY_SIN_DATOS
+    return formatear_duracion(segundos)
+
+
+def formatear_gap(valor) -> str:
+    """D169 — El gap de accuracy en puntos porcentuales y CON SIGNO SIEMPRE:
+    "+2.1%" para el sobreajuste y "-8.4%" para el subajuste, como escribe §10.1.
+
+    El signo explícito no es adorno: sin él, un "2.1%" y un "8.4%" en dos líneas
+    de la misma tarjeta no dirían de qué lado está cada modelo, que es lo único
+    que esta tarjeta enseña."""
+    if valor is None:
+        return config.TEXTO_ACCURACY_SIN_DATOS
+    return config.FORMATO_GAP_PANEL4.format(valor * 100)
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):
