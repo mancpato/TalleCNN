@@ -15,6 +15,13 @@ no suelta nada hasta que el proceso termina, así que un cuelgue no deja rastro.
 Si el intérprete no aparece, parar y reportarlo: nunca ejecutar con el python
 del sistema ni instalar nada.
 
+⚠️ **`-u` cambia la conducta del programa, no solo la de la consola**: quita el
+búfer de la salida estándar, y con él un cerrojo que los procesos de carga
+heredaban tomado. Un fallo que solo ocurre sin `-u` es invisible en todas las
+corridas de aquí, y eso ya pasó una vez: **I19**, que tardó desde §4.3.b en
+resolverse por ese motivo. Si algo "no se reproduce", la línea de lanzamiento es
+una de las condiciones que hay que variar. Ver **A15** en `PROGRESO.md`.
+
 Hardware: RTX 3060 (32 GB) o RTX 3050 (16 GB), CUDA 12.1, Pop!_OS o Ubuntu.
 
 ## Cómo se calibra el rigor
@@ -200,10 +207,17 @@ restante en `72d52a1` y (3) las miniaturas de modelo en `ca00711`
 (D158–D163)**. **§5.5, las cuatro tarjetas de métricas base de Panel 4, está
 cerrada en `4109bde` (D165, D166), y §5.6, las pestañas de tiempos y de acc y
 parámetros más el arreglo de accuracy_train, en `ffedcc5`
-(D167–D170).** Lo siguiente es el arreglo de los procesos de carga de los
-cargadores de entrenamiento y prueba: **I19**, que en §5.6 dejó de ser una
-observación única y pasó a bug, junto con **I12** y la nota de §4.4 sobre
-`persistent_workers`. Las
+(D167–D170).** **El arreglo del ciclo de vida de los procesos de carga está
+hecho, y con él I19 queda CERRADA en `51ca052` (D171, D172)**: los cargadores usan el
+contexto `forkserver`, conservan sus procesos entre recorridos y los arrancan
+durante la carga del conjunto de datos, así que el pico de 5, 10 o 15 s del
+primer modelo activo desapareció. La causa del atasco —el cerrojo del búfer de
+la salida estándar, heredado por `fork()`— **sigue siendo inferida dentro de
+TalleCNN**; el mecanismo está reproducido aparte en
+`experimentos/fork_cerrojo.py`. **I12 queda REDUCIDA y no cerrada**, e **I33** es
+nueva: en GPU dos corridas idénticas difieren en 1e-5 por cuDNN, lo que es
+anterior a D171 y no se arregla. **Lo siguiente es §5.7**: las tres etiquetas de
+mejor modelo, el histograma de barras y la tabla de ranking de Panel 4. Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
