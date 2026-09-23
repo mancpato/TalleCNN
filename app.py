@@ -179,6 +179,15 @@ def cargar_dataset():
     motor.mu = mu
     motor.sigma = sigma
 
+    # D171 — LOS CARGADORES ANTERIORES SE CIERRAN ANTES DE PERDERLOS. Con
+    # persistent_workers sus procesos de carga siguen vivos mientras exista el
+    # cargador, y las tres asignaciones de más abajo son la última referencia
+    # que queda a los de antes. Hoy esta función se llama una sola vez, desde
+    # arrancar(), así que no hay nada que cerrar; el día que el selector de
+    # conjunto de datos deje de estar inerte (I28) habrá ocho procesos que
+    # cerrar en cada cambio, y este es el sitio donde se sabe cuáles.
+    _cerrar_cargadores()
+
     necesita_aug = motor.modulo_activo == "variantes"
     loader_train, loader_train_aug, loader_test = datos.preparar_loaders(
         nombre, motor.semilla,
@@ -231,6 +240,54 @@ def cargar_dataset():
     motor.etiquetas_carrete = list(range(n_clases))
     motor.nombres_clase = datos.nombres_clase(nombre)
     motor.imagen_activa_idx = 0
+
+    # D172 — LO ÚLTIMO DE LA CARGA: pagar aquí el arranque de los procesos de
+    # carga, que si no se lo come el primer modelo de la primera época. Va al
+    # final y no antes porque el resto de esta función ya bloquea varios
+    # segundos por su cuenta, y añadirle unos más donde el usuario ya espera no
+    # cambia nada de lo que ve. Ver datos.calentar_cargador.
+    _calentar_cargadores()
+
+
+def _calentar_cargadores():
+    """D172 — Arranca los procesos de carga de los cargadores que el motor
+    tenga puestos, para que ese costo no caiga dentro de una época medida.
+    Idempotente: un cargador ya calentado no se vuelve a tocar, así que
+    llamarla otra vez no desplaza el barajado (ver datos.calentar_cargador).
+
+    Imprime lo que tardó, y no solo cuántos: es el único sitio donde ese costo
+    es visible, y sin el número nadie sabría que el arranque lleva dentro tres
+    segundos de procesos de carga."""
+    t0 = time.perf_counter()
+    calentados = sum(1 for campo in ("loader_train", "loader_train_aug",
+                                     "loader_test")
+                     if datos.calentar_cargador(getattr(motor, campo)))
+    if calentados:
+        print(f"[D171] {calentados} cargador(es) con sus procesos ya en pie, "
+              f"en {time.perf_counter() - t0:.2f} s")
+    return calentados
+
+
+def _cerrar_cargadores():
+    """D171 — Mata los procesos de carga de los tres cargadores del motor y
+    deja los campos en None. Idempotente: los cargadores ya cerrados, los que
+    no tienen procesos y los que son None devuelven cero sin quejarse, así que
+    llamarla dos veces no es un error.
+
+    Imprime SIEMPRE que cerró algo, y calla cuando no había nada: el recuento es
+    lo único que hace observable desde fuera que los procesos se están cerrando,
+    y sin él la única forma de saberlo sería contar procesos a mano.
+
+    Los lotes de medición de D167 NO entran: son tensores ya construidos, no un
+    cargador, y su DataLoader de un solo uso murió en el arranque con
+    num_workers=0."""
+    total = 0
+    for campo in ("loader_train", "loader_train_aug", "loader_test"):
+        total += datos.cerrar_cargador(getattr(motor, campo))
+        setattr(motor, campo, None)
+    if total:
+        print(f"[D171] procesos de carga cerrados: {total}")
+    return total
 
 
 def regenerar_enjambre():
@@ -345,6 +402,11 @@ def cambiar_modulo(clave: str):
             dispositivo=estados.app.dispositivo,
             n_train=config.N_TRAIN_DEFECTO,
         )
+        # D172 — el cargador aumentado nace aquí, fuera de cargar_dataset, así
+        # que su calentamiento también. Sin esto, entrar a Variantes con la
+        # aplicación en marcha le regalaría sus tres segundos de arranque al
+        # primer modelo con aumento de la primera época del módulo nuevo.
+        datos.calentar_cargador(motor.loader_train_aug)
 
     motor.modulo_activo = clave
     regenerar_enjambre()
@@ -1530,6 +1592,20 @@ def cerrar():
           f"{visualizador.descartadas()}   paquetes superados: "
           f"{_paquetes_superados}   paquetes incompletos: "
           f"{_paquetes_incompletos}")
+
+    # D171 — DESPUÉS de los dos joins y no antes: mientras el hilo de
+    # entrenamiento siga vivo puede estar a media época recorriendo un
+    # cargador, y cerrarle los procesos por debajo lo haría fallar en la
+    # salida, que es el peor momento para un error nuevo. Si el hilo sobrevivió
+    # a su plazo (I12) esto se salta igualmente, por la misma razón: se prefiere
+    # dejar los procesos al sistema operativo, que los recoge al morir el
+    # proceso, antes que tocarle los cargadores a un hilo vivo.
+    if murio_train:
+        _cerrar_cargadores()
+    else:
+        print("[D171] cargadores NO cerrados: el hilo de entrenamiento sigue "
+              "vivo y puede estar recorriéndolos. Sus procesos mueren con el "
+              "proceso principal.")
 
 
 def arrancar():

@@ -6,7 +6,9 @@ EMNIST-Letters/SVHN), y creación de DataLoaders reproducibles.
 Sin lógica de modelos ni de UI — solo datos.
 """
 
+import functools
 import json
+
 import numpy as np
 import torch
 import torchvision
@@ -245,6 +247,29 @@ def _worker_init_fn(worker_id: int, semilla_base: int):
     torch.manual_seed(semilla_worker)
 
 
+def _opciones_procesos(num_workers: int) -> dict:
+    """D171 — Las opciones de multiproceso que llevan TODOS los cargadores de
+    entrenamiento y prueba, o un diccionario vacío si no hay procesos de carga.
+
+    VACÍO CON num_workers=0 Y NO "los mismos valores apagados", porque torch no
+    admite ninguna de las dos opciones sin procesos y lanza ValueError:
+    `persistent_workers option needs num_workers > 0`
+    (torch/utils/data/dataloader.py, DataLoader.__init__) y
+    `multiprocessing_context can only be used with multi-process loading
+    (num_workers > 0)` (el setter de la propiedad multiprocessing_context, en
+    el mismo archivo). En CPU num_workers_recomendado da 0, así que ese es el
+    camino normal y no un caso raro.
+
+    persistent_workers=True es la otra mitad de D171: sin él, los procesos se
+    crean y se destruyen en CADA recorrido —dos por modelo y época— y el
+    arranque por serialización de forkserver se pagaría entero cada vez. Con él
+    se pagan una vez por sesión, y quien los cierra es cerrar_cargador."""
+    if num_workers <= 0:
+        return {}
+    return {"persistent_workers": True,
+            "multiprocessing_context": config.CONTEXTO_PROCESOS_CARGA}
+
+
 def crear_dataloaders(dataset_train, dataset_test, batch_size: int,
                        semilla: int, num_workers: int = 0):
     """Devuelve (loader_train, loader_test) reproducibles: la misma
@@ -252,19 +277,113 @@ def crear_dataloaders(dataset_train, dataset_test, batch_size: int,
     generador = torch.Generator()
     generador.manual_seed(semilla)
 
-    def _init_fn(worker_id):
-        _worker_init_fn(worker_id, semilla)
+    # D171 — functools.partial y NO una función anidada. Con forkserver el
+    # worker_init_fn viaja SERIALIZADO a cada proceso, y una función definida
+    # dentro de otra no se puede serializar: `AttributeError: Can't pickle
+    # local object`, comprobado con pickle.dumps sobre las dos formas. La de
+    # arriba servía mientras el contexto era fork, que no serializa nada
+    # porque copia la memoria del padre.
+    init_fn = (functools.partial(_worker_init_fn, semilla_base=semilla)
+               if num_workers > 0 else None)
+    opciones = _opciones_procesos(num_workers)
 
     loader_train = DataLoader(
         dataset_train, batch_size=batch_size, shuffle=True,
         generator=generador, num_workers=num_workers,
-        worker_init_fn=_init_fn if num_workers > 0 else None,
+        worker_init_fn=init_fn,
+        **opciones,
     )
     loader_test = DataLoader(
         dataset_test, batch_size=batch_size, shuffle=False,
         num_workers=num_workers,
+        **opciones,
     )
     return loader_train, loader_test
+
+
+def calentar_cargador(loader) -> bool:
+    """D172 — Paga POR ADELANTADO el arranque de los procesos de carga:
+    construye el iterador y le pide el primer lote. Devuelve True si había algo
+    que calentar.
+
+    POR QUÉ, y qué se compra. Con forkserver la primera creación de los
+    procesos cuesta unos 3 s por cargador: el proceso servidor arranca, el
+    conjunto de datos viaja serializado y cada proceso lo reconstruye. Esos
+    segundos se los comía ENTEROS el primer modelo de la primera época —el
+    arnés los cronometró en el tramo de esperar el primer lote, 2.57 s en el
+    cargador de entrenamiento y 2.70 s en el de prueba—, y la tarjeta
+    "tiempo/época" de Panel 4 se los cargaba a ese modelo como si fueran suyos,
+    que es exactamente la lectura falsa que I19 produce. Además, el hilo de
+    entrenamiento es sordo a la parada mientras eso ocurre (I12), así que ese
+    costo también era una ventana de casi tres segundos sin atender al botón de
+    Detener.
+
+    Calentar en el arranque no ahorra ni un segundo: los mueve a donde la
+    aplicación ya está bloqueada construyendo el dataset y el carrete, y donde
+    nadie está midiendo nada ni esperando que un botón responda.
+
+    ⚠️ CONSUME UNA PERMUTACIÓN DEL GENERADOR, y por tanto DESPLAZA EL BARAJADO.
+    Crear un iterador toma números del generador del cargador para barajar y
+    para sembrar los procesos (_BaseDataLoaderIter.__init__ en
+    torch/utils/data/dataloader.py), así que el orden de lotes que ve la
+    primera época es el que habría visto la segunda. La reproducibilidad de
+    §2.2 se mantiene entera —la misma semilla sigue dando la misma secuencia—,
+    pero los números de una corrida calentada NO coinciden con los de una sin
+    calentar.
+
+    No agota el recorrido a propósito: basta el primer lote para que los
+    procesos existan. Lo que quede pendiente lo drena el _reset del recorrido
+    siguiente, que es el mismo camino que ya recorre una época abortada."""
+    if loader is None:
+        return False
+    if getattr(loader, "num_workers", 0) <= 0:
+        return False
+    # Ya calentado: un cargador persistente con iterador vivo no tiene procesos
+    # que crear, y volver a entrar aquí solo gastaría otra permutación.
+    if getattr(loader, "_iterator", None) is not None:
+        return False
+    next(iter(loader), None)
+    return True
+
+
+def cerrar_cargador(loader) -> int:
+    """D171 — Mata los procesos de carga de un cargador persistente y devuelve
+    cuántos había. Acepta None y cargadores sin procesos: devuelve 0 sin hacer
+    nada, para que quien llama no tenga que preguntar.
+
+    HAY QUE LLAMARLA EN CADA SUSTITUCIÓN Y AL CERRAR. Con persistent_workers
+    los procesos viven mientras viva el cargador, así que un cargador que se
+    reemplaza sin cerrar deja ocho procesos esperando trabajo que no llegará.
+
+    ⚠️ USA API PRIVADA DE TORCH, y no hay otra: la única función que mata esos
+    procesos es `_MultiProcessingDataLoaderIter._shutdown_workers`
+    (torch/utils/data/dataloader.py), y el único sitio donde torch la llama
+    solo es el `__del__` de ese iterador. La alternativa sin API privada sería
+    soltar toda referencia al cargador y confiar en que el recolector llegue a
+    tiempo, que no es algo que se pueda comprobar ni ordenar. Se prefiere una
+    llamada explícita y una guarda que avise si una versión futura de torch
+    cambia el nombre, a un cierre que ocurre cuando ocurre.
+
+    La guarda usa RuntimeError y no assert: con `python -O` los assert
+    desaparecen y el fallo sería justamente el silencioso —procesos que se
+    acumulan sin que nada lo diga."""
+    if loader is None:
+        return 0
+    iterador = getattr(loader, "_iterator", None)
+    if iterador is None:
+        return 0
+    if not hasattr(iterador, "_shutdown_workers"):
+        raise RuntimeError(
+            "cerrar_cargador: el iterador del DataLoader no tiene "
+            "_shutdown_workers. D171 depende de esa función privada de torch "
+            f"(versión instalada: {torch.__version__}); si cambió de nombre, "
+            "hay que buscar la nueva antes de seguir usando "
+            "persistent_workers, o los procesos de carga se acumularán sin "
+            "que nada lo avise.")
+    n = len(getattr(iterador, "_workers", ()))
+    iterador._shutdown_workers()
+    loader._iterator = None
+    return n
 
 
 # ── Subconjunto fijo de medición de accuracy_train (§10.1, D167) ────────────

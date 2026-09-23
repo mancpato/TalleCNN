@@ -1384,6 +1384,44 @@ N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
 # contador de convergencia (cond2 compara accuracy).
 
 
+# D171 — CÓMO SE ARRANCAN LOS PROCESOS DE CARGA, y por qué no es el modo por
+# defecto de Linux. El valor por defecto es "fork", que copia el proceso padre
+# tal como está EN ESE INSTANTE, con sus hilos ya no: el hijo nace con un solo
+# hilo, pero hereda la memoria, y en ella los cerrojos que los otros hilos
+# tuvieran tomados — tomados para siempre, porque el hilo que iba a soltarlos no
+# existe en el hijo. TalleCNN bifurca desde un programa con tres hilos vivos
+# (dibujo, entrenamiento y visual), y el hilo principal escribe en la salida
+# estándar el bloque de cada época justo cuando el primer modelo empieza la
+# suya: un proceso de carga que herede tomado el cerrojo del búfer de la salida
+# se queda bloqueado al vaciarlo para morir, y PyTorch lo espera
+# MP_STATUS_CHECK_INTERVAL —5.0 s— antes de matarlo. Eso es I19: 5, 10 o 15 s de
+# más en el primer modelo, en épocas sueltas, que desaparecían al lanzar con
+# `python -u`.
+#
+# "forkserver" pone en medio un proceso servidor que NO es una copia de la
+# aplicación: multiprocessing lo lanza como un intérprete nuevo, con fork
+# seguido de exec —ForkServer.ensure_running llama a util.spawnv_passfds, que es
+# _posixsubprocess.fork_exec—, así que no hereda ni los hilos ni los cerrojos de
+# quien lo crea, y corre con un solo hilo. Cada proceso de carga se bifurca DE
+# ÉL, con el os.fork() de forkserver.main, y no del programa: no hay cerrojo
+# ajeno que heredar.
+#
+# LO QUE CUESTA, medido en esta máquina con Fashion-MNIST y cuatro procesos por
+# cargador: el conjunto de datos viaja SERIALIZADO a cada proceso en vez de
+# compartirse por copia perezosa, así que la primera creación de los procesos
+# pasa de 0.04 s a unos 3 s —una vez por sesión— y la memoria realmente repartida
+# (Pss) de los ocho procesos sube unos 2.3 GB. A cambio, con D171 esa creación
+# ocurre UNA vez y no en cada recorrido.
+#
+# ⚠️ EL MÓDULO PRINCIPAL SE REIMPORTA en el proceso servidor, así que todo
+# programa que construya cargadores con procesos tiene que tener su cuerpo bajo
+# `if __name__ == "__main__":`. main.py lo tiene; los arneses de experimentos/
+# que llaman a datos.preparar_loaders, también, salvo
+# verificar_d20_bn_hilo_visual.py, que entrena en CPU y por tanto no crea
+# ninguno (num_workers_recomendado da 0).
+CONTEXTO_PROCESOS_CARGA = "forkserver"
+
+
 def num_workers_recomendado(dispositivo: str) -> int:
     """Workers del DataLoader según dispositivo. En GPU la carga de datos es el
     cuello de botella (§3.5 H1): 4 workers dan ×2.48. En CPU los workers
