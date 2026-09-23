@@ -1653,6 +1653,194 @@ def formatear_gap(valor) -> str:
     return config.FORMATO_GAP_PANEL4.format(valor * 100)
 
 
+# ── Panel 4 — mejores modelos, orden y finales (§10.2, §10.3, §10.4) ────────
+# Las cuatro funciones de abajo son PURAS y no saben nada de Dear PyGui, como
+# modelos_convergidos y estadisticas_panel4: quién gana, quién entra y en qué
+# orden, separado de quién lo pinta. Es lo que permite ejercitarlas desde
+# consola con modelos de mentira, que es como se verifica la sigma de D173.
+
+def sigma_estabilidad(modelo_dict, ventana: int):
+    """D173 — La desviación típica POBLACIONAL (ddof=0) de J_train en las
+    últimas `ventana` épocas de UN modelo, que es lo que §10.2 llama "más
+    estable": el modelo cuya pérdida de entrenamiento se movió menos al final.
+
+    ddof=0 y no ddof=1 por lo mismo que estadisticas_panel4: no hay convención
+    previa en el proyecto, y sobre cinco épocas la diferencia no cambia cuál es
+    el menor de tres o de ocho modelos.
+
+    CON MENOS ÉPOCAS QUE LA VENTANA USA LAS QUE HAYA, igual que
+    tiempo_epoca_medio. ⚠️ CON LA POBLACIÓN DE D173 ESA RAMA NO SE EJECUTA
+    NUNCA: los únicos modelos que llegan aquí son los convergidos, y la primera
+    convergencia posible es la ÉPOCA 10 —comparar dos ventanas de CONV_VENTANA
+    épocas exige CONV_VENTANA + 1 de historial, así que la primera época
+    evaluable es la 6 y hacen falta CONV_EPOCAS_CONSEC seguidas; lo dice el
+    docstring de enjambre.verificar_convergencia—, de modo que todo convergido
+    trae al menos diez épocas y la ventana son cinco. La rama existe solo para
+    que la función NO LANCE si alguien la llama con un historial corto; no está
+    resolviendo ningún caso real de Panel 4.
+
+    None con el historial VACÍO, como tiempo_total_s y por la misma razón
+    (D170): un cero diría "no se movió nada", que es una afirmación, y lo que
+    pasa es que no hay ninguna época que mirar.
+
+    Guarda con RuntimeError y nunca assert, como tiempo_epoca_medio: los assert
+    desaparecen con `python -O`."""
+    if ventana < 1:
+        raise RuntimeError(
+            f"sigma_estabilidad necesita una ventana de al menos 1 época: "
+            f"{ventana}")
+    historial = modelo_dict["historial"]
+    if not historial:
+        return None
+    return float(np.std([h["J_train"] for h in historial[-ventana:]]))
+
+
+class MejoresPanel4(NamedTuple):
+    """Quién gana cada una de las tres etiquetas de §10.2, sin formato: el
+    formato lo pone ui._textos_mejores_panel4, que es quien sabe cuántos
+    decimales y qué palabras lleva cada línea.
+
+    CADA CAMPO DE MODELOS ES UNA LISTA, no un modelo suelto, y ahí está D173:
+    con empate se listan TODOS los empatados y no se desempata por id. Un
+    desempate inventado diría que uno es mejor que otro cuando la cifra que se
+    compara dice que son iguales.
+
+    Las listas vienen vacías y los valores a None cuando no ha convergido
+    nadie; quien pinta escribe entonces "esperando", o "ninguno convergió" si
+    el entrenamiento ya terminó."""
+    acc_modelos: list
+    acc_valor: float
+    epoca_modelos: list
+    epoca_valor: int
+    estable_modelos: list
+    estable_valor: float
+
+
+def mejores_panel4(convergidos, ventana: int) -> MejoresPanel4:
+    """D173 — Las tres etiquetas de §10.2 sobre una lista YA FILTRADA por
+    modelos_convergidos. Filtrar aquí dentro escondería la decisión de D165
+    —la misma población que las tarjetas de Resumen— dentro de una función que
+    se llama "mejores".
+
+    De dónde sale cada una:
+    - MAYOR accuracy_test: el máximo de historial[-1]["accuracy_test"]. Un
+      convergido tiene epoca_final == len(historial), así que su último
+      registro es el de su época final y no hay que indexar por epoca_final;
+      la época que se ENSEÑA sí es epoca_final, que es el dato que responde a
+      "¿cuándo lo consiguió?".
+    - CONVERGIÓ ANTES: el mínimo de epoca_final. Aquí el sentido de la
+      comparación se invierte y por eso no hay una sola función genérica: menos
+      épocas es mejor y más accuracy también, y una función que recibiera el
+      sentido por parámetro escondería justo lo que hay que leer.
+    - MÁS ESTABLE: la MENOR sigma_estabilidad. Los que den None —historial
+      vacío— quedan fuera de esta tercera y siguen entrando en las otras dos;
+      no se les asigna un cero, que sería el mejor valor posible y los pondría
+      a ganar por no tener datos.
+
+    Los empates se comparan por igualdad exacta de float, que es lo correcto
+    aquí y no una tolerancia olvidada: los tres valores salen de leer el MISMO
+    registro del historial, así que dos modelos empatan cuando sus números son
+    el mismo número, no cuando se parecen."""
+    if not convergidos:
+        return MejoresPanel4([], None, [], None, [], None)
+
+    accs = [m["historial"][-1]["accuracy_test"] for m in convergidos]
+    acc_valor = max(accs)
+    acc_modelos = [m for m, v in zip(convergidos, accs) if v == acc_valor]
+
+    epocas = [m["epoca_final"] for m in convergidos]
+    epoca_valor = min(epocas)
+    epoca_modelos = [m for m, v in zip(convergidos, epocas) if v == epoca_valor]
+
+    con_sigma = [(m, sigma_estabilidad(m, ventana)) for m in convergidos]
+    con_sigma = [(m, s) for m, s in con_sigma if s is not None]
+    if con_sigma:
+        estable_valor = min(s for _, s in con_sigma)
+        estable_modelos = [m for m, s in con_sigma if s == estable_valor]
+    else:
+        estable_valor, estable_modelos = None, []
+
+    return MejoresPanel4(acc_modelos, acc_valor, epoca_modelos, epoca_valor,
+                         estable_modelos, estable_valor)
+
+
+def orden_panel4(modelos):
+    """D174 — El orden en que el histograma de §10.3 y la tabla de §10.4
+    enseñan los modelos. UNA SOLA FUNCIÓN PARA LAS DOS PIEZAS, y es la mitad de
+    la decisión: dos ordenaciones escritas por separado son dos que se pueden
+    separar, y un histograma y una tabla que discrepan en el orden enseñarían
+    que el ranking depende de dónde se mire.
+
+    SOLO LOS TERMINADOS. Un modelo "activo" queda fuera por dos razones y basta
+    cualquiera de las dos: su último registro no es su final, así que su barra
+    diría un número que va a cambiar; y su historial sigue CRECIENDO mientras
+    se lee, que es la lectura que D153 evita en las miniaturas de Panel 3.
+
+    El orden, en tres tramos:
+    1. los convergidos, de MAYOR a menor accuracy_test;
+    2. los no convergidos, también de mayor a menor accuracy_test — tienen
+       accuracy real y comparable, solo que no se estabilizó;
+    3. los divergentes al final, POR ID. No se ordenan por accuracy porque no
+       tienen ninguna que mirar (D175): su último registro puede ser la época
+       que falló, con pesos NaN.
+
+    La accuracy de un modelo sin historial se toma como -inf y no como 0.0, y
+    solo decide su sitio DENTRO de su tramo: un cero lo empataría con un modelo
+    que de verdad acertó cero, y eso es otra cosa.
+
+    Devuelve una lista nueva y NO toca la que recibe: es el enjambre vivo del
+    motor, y ordenarlo en el sitio cambiaría el orden en el que lo ven la
+    rejilla de Panel 1 y las tarjetas de costo."""
+    tramo = {"convergido": 0, "no_convergido": 1, "divergente": 2}
+
+    def acc(modelo_dict):
+        h = modelo_dict["historial"]
+        return h[-1]["accuracy_test"] if h else float("-inf")
+
+    terminados = [m for m in modelos if m["estado"] in tramo]
+    return sorted(
+        terminados,
+        key=lambda m: (tramo[m["estado"]],
+                       # Los divergentes NO se ordenan por accuracy: su clave
+                       # de accuracy es constante y el id decide.
+                       0 if m["estado"] == "divergente" else -acc(m),
+                       m["id"]))
+
+
+class FinalesPanel4(NamedTuple):
+    """Las tres cifras finales de UN modelo para el histograma y la tabla, o
+    None en cada una que no exista. Sin formato, como EstadisticasPanel4."""
+    j_train: float
+    j_test: float
+    accuracy_test: float
+
+
+def finales_panel4(modelo_dict) -> FinalesPanel4:
+    """D175 — Qué números tiene derecho a enseñar un modelo terminado.
+
+    UN DIVERGENTE NO ENSEÑA NINGUNO, y devuelve las tres a None aunque tenga
+    historial. Su último registro puede ser la época en la que falló, con los
+    pesos ya en NaN: escribir ese J_train en la tabla sería enseñar como
+    resultado el número que precisamente dice que no hay resultado. En la tabla
+    le salen guiones y en el histograma una marca corta sobre el eje.
+
+    UN NO CONVERGIDO SÍ LOS ENSEÑA, los tres y reales. No convergió, que quiere
+    decir que su pérdida no se estabilizó, no que sus números sean falsos: su
+    barra se dibuja a su altura de verdad y lo que dice su estado lo dice el
+    color ámbar COLOR_NO_CONVERGIDO y el texto "no conv." encima (D85).
+
+    UN MODELO SIN NINGUNA ÉPOCA devuelve las tres a None y no lanza. Es el caso
+    del divergente que se quedó sin memoria en la época 1 (enjambre.py deja
+    epoca_final = 0 y el historial vacío), y tiene que atravesar el histograma
+    y la tabla sin que nada reviente: un fallo de memoria no puede además
+    tumbar el panel que lo tiene que contar."""
+    if modelo_dict["estado"] == "divergente" or not modelo_dict["historial"]:
+        return FinalesPanel4(None, None, None)
+    ultimo = modelo_dict["historial"][-1]
+    return FinalesPanel4(ultimo["J_train"], ultimo["J_test"],
+                         ultimo["accuracy_test"])
+
+
 # ── Logo ──────────────────────────────────────────────────────────────────────
 
 def cargar_logo_rgba(altura_objetivo: int):

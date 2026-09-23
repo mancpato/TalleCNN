@@ -3983,13 +3983,510 @@ def _textos_panel4(est) -> dict:
     return textos
 
 
+# ── Panel 4 — pestañas "Mejores" y "Ranking" (§10.2, §10.3, §10.4) ──────────
+# D176 — LAS DOS VAN DETRÁS DE LAS TRES QUE YA HABÍA, y es PROVISIONAL: dónde
+# acaban viviendo estas piezas lo decide la pantalla. Lo que no es provisional
+# es cómo se construyen — una sola vez, sin destruir ni recrear nada (D124,
+# I26, D109) — ni de dónde salen los números, que es visual.py.
+
+TAG_DRAWLIST_HIST_PANEL4 = "drawlist_hist_panel4"
+
+# La lista de dibujo del histograma sigue el patrón de la de Panel 2: se crea
+# 1x1 y no se destruye nunca, la medida se COMPARA contra la que se pintó en
+# vez de esperar a que alguien la marque (I25), y cuando algo cambia se redibuja
+# ENTERA y no por partes, que es lo que evita tener que vigilar que el eje y las
+# barras no se separen.
+_medida_hist_pintada = None     # (ancho, alto) con la que se dibujó
+_clave_hist_pintada = None      # _clave_panel4() con la que se dibujó
+_textos_mejores_pintados = {}   # {tag: última cadena escrita}
+_ranking_pintado = {}           # {(tag, atributo): último valor escrito}
+
+
+def _clave_panel4():
+    """D177 — La clave de repintado de Panel 4: la firma del enjambre, el
+    (estado, longitud del historial) de cada modelo y EL ESTADO GLOBAL de la
+    aplicación.
+
+    EL ESTADO GLOBAL ES EL CAMPO NUEVO, y sin él la tabla de ranking —que solo
+    se enseña en CONVERGED (D176)— puede no aparecer nunca. El motivo está en
+    app._bucle_entrenamiento: el hilo marca terminal al último modelo dentro de
+    enjambre.avanzar_enjambre, y con eso la clave YA CAMBIA mientras
+    estados.app.estado sigue en RUNNING. El paso a CONVERGED llega después, con
+    el evento "terminado", que el hilo publica en la vuelta SIGUIENTE del bucle
+    porque la comprobación de enjambre_terminado está al inicio; para entonces
+    la clave vieja ya no cambia y el repintado no se dispara.
+
+    ⚠️ ESTO ESTÁ CONFIRMADO LEYENDO EL CÓDIGO, NO OBSERVADO, y el fallo que
+    describe es INTERMITENTE y no seguro: si un fotograma drena los eventos
+    "epoca_fin" y "terminado" en la misma pasada de app.procesar_eventos, la
+    clave cambia ya con CONVERGED puesto y la tabla aparece igual. Que ocurra lo
+    demuestra la primera verificación de experimentos/verificar_57_panel4.py, no
+    esta lectura.
+
+    ES FUNCIÓN PROPIA Y NO UNA EXPRESIÓN DENTRO DE sincronizar_panel4 para que
+    el arnés pueda SUSTITUIRLA por la clave antigua y comprobar que sin el
+    estado global la tabla se queda oculta. Un control negativo que no se pueda
+    montar no es un control negativo.
+
+    LAS TRES PESTAÑAS QUE YA EXISTÍAN SIGUEN BAJO ESTA MISMA CLAVE (D168): el
+    campo nuevo solo añade repintados, nunca los quita, así que lo que antes se
+    refrescaba se sigue refrescando."""
+    return (orq.firma_enjambre(),
+            tuple((m["estado"], len(m["historial"]))
+                  for m in orq.motor.modelos),
+            estados.app.estado)
+
+
+def construir_panel4_mejores():
+    """D173 y D176 — La pestaña "Mejores", la CUARTA de Panel 4: arriba las
+    tres etiquetas de §10.2, una por línea, y debajo el histograma de §10.3 en
+    su lista de dibujo.
+
+    Se llama DESPUÉS de construir_panel4_tarjetas, que es quien crea la barra de
+    pestañas, y antes de construir_zona_notificacion, que es la franja de abajo
+    y no entra en ninguna pestaña (D44, D168).
+
+    LAS TRES ETIQUETAS NACEN VACÍAS y las escribe _sincronizar_mejores en el
+    primer fotograma que tenga enjambre, por la misma razón que las tarjetas de
+    Resumen: que no haya dos sitios decidiendo qué se lee en una de ellas.
+
+    LA LISTA DE DIBUJO SE CREA 1x1 Y NO SE DESTRUYE NUNCA, como la de Panel 2.
+    Lo que se destruye y se recrea con el mismo tag es lo que revienta con
+    "Alias already exists" (I26) y lo que acaba colocado donde no toca (D109).
+    """
+    with dpg.tab(label=config.TEXTO_TAB_MEJORES_PANEL4, tag="tab_p4_mejores",
+                 parent=TAG_TABBAR_PANEL4):
+        dpg.add_spacer(height=6)
+        with dpg.group(horizontal=True, horizontal_spacing=0):
+            dpg.add_spacer(width=config.MARGEN_IZQ_TARJETAS_PANEL4)
+            with dpg.group():
+                for clave, _ in config.ETIQUETAS_MEJOR_PANEL4:
+                    dpg.add_text("", tag=f"txt_p4m_{clave}",
+                                 color=config.COLOR_TARJETA_VALOR_PANEL4)
+        dpg.add_spacer(height=config.SEPARACION_TARJETAS_PANEL4)
+        # 1x1 como la de Panel 2, y por lo mismo: el tamaño de verdad lo pone
+        # _sincronizar_histograma_panel4 con la medida concedida, que en el
+        # primer fotograma todavía no existe.
+        dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_HIST_PANEL4)
+
+
+def construir_panel4_ranking():
+    """D176 — La pestaña "Ranking", la QUINTA y última de Panel 4: la tabla de
+    §10.4 como LÍNEAS DE TEXTO en fuente de ancho fijo.
+
+    NO ES UN dpg.add_table, y es deliberado: una tabla de Dear PyGui obliga a
+    añadir y borrar filas según cuántos modelos haya, que es exactamente lo que
+    D124 prohíbe desde I26. Aquí los huecos —config.FILAS_RANKING_PANEL4, que
+    es MAX_MODELOS_GPU— se construyen una sola vez y lo único que pasa después
+    es set_value y show, igual que en las tarjetas de costo (D168, D169).
+
+    TRES PIEZAS CON TAGS PROPIOS: la línea de aviso que se ve fuera de
+    CONVERGED, la cabecera con su regla, y las filas. Quien las enciende y las
+    apaga es _sincronizar_ranking; ninguna se destruye.
+
+    LA LISTA LLEVA SU PROPIO SCROLL, vertical y horizontal: las siete columnas
+    miden 62 caracteres y caben en Panel 4 a la anchura mínima por poco margen,
+    así que si un tema futuro ensancha la fuente la tabla se podrá recorrer en
+    vez de recortarse en silencio."""
+    with dpg.tab(label=config.TEXTO_TAB_RANKING_PANEL4, tag="tab_p4_ranking",
+                 parent=TAG_TABBAR_PANEL4):
+        dpg.add_spacer(height=6)
+        with dpg.group(horizontal=True, horizontal_spacing=0):
+            dpg.add_spacer(width=config.MARGEN_IZQ_TARJETAS_PANEL4)
+            with dpg.child_window(tag="lista_p4r", width=-1,
+                                  height=config.ALTO_LISTA_RANKING_PANEL4,
+                                  border=False) as lista:
+                # El aviso de fuera de CONVERGED. Nace VISIBLE: antes de
+                # arrancar no hay nada que rankear, y es lo que corresponde ver.
+                dpg.add_text(config.TEXTO_RANKING_NO_DISPONIBLE_PANEL4,
+                             tag="txt_p4r_aviso",
+                             color=config.COLOR_TARJETA_NOTA_PANEL4)
+                dpg.add_text("", tag="txt_p4r_cabecera", show=False,
+                             color=config.COLOR_TARJETA_ROTULO_PANEL4)
+                dpg.add_text("", tag="txt_p4r_regla", show=False,
+                             color=config.COLOR_TARJETA_ROTULO_PANEL4)
+                for k in range(config.FILAS_RANKING_PANEL4):
+                    dpg.add_text("", tag=f"txt_p4r_{k}", show=False,
+                                 color=config.COLOR_TARJETA_VALOR_PANEL4)
+            dpg.bind_item_theme(lista, _tema_lista_costo_panel4())
+
+
+def _lista_etiquetas(modelos) -> str:
+    """D173 — Los nombres de varios modelos empatados en una sola cadena,
+    separados por comas. Con uno solo devuelve su etiqueta y nada más."""
+    return config.SEPARADOR_EMPATE_PANEL4.join(m["etiqueta"] for m in modelos)
+
+
+def _textos_mejores_panel4(mejores, terminado: bool) -> dict:
+    """D173 — Las tres líneas de §10.2 ya compuestas: {clave: texto} con las
+    tres claves de config.ETIQUETAS_MEJOR_PANEL4.
+
+    Vive en ui.py y no en visual.py por lo mismo que _textos_panel4: lo que se
+    calcula —quién gana y con cuánto— ya está hecho en visual.mejores_panel4, y
+    aquí solo se compone el texto que se lee, con las constantes de config.py.
+
+    EL RÓTULO VA DENTRO DE LA MISMA CADENA, alineado con ljust, y no en un
+    segundo dpg.add_text: dos textos en un grupo horizontal se separarían por el
+    espaciado del tema y las tres respuestas no arrancarían en la misma columna.
+    Supone una fuente de ancho fijo, la misma suposición que _sincronizar_costos.
+
+    SIN NINGÚN CONVERGIDO dicen "esperando" —TEXTO_ROTULO_ESPERANDO, el mismo
+    texto del rótulo de una celda de Panel 1 que aún no ha recibido nada—, salvo
+    con el entrenamiento YA TERMINADO, donde dicen "ninguno convergió": ahí ya
+    no se espera a nadie y "esperando" sería falso para siempre. Las tarjetas de
+    Resumen NO cambian por esto; siguen como las dejó D166.
+
+    CON EMPATE se enseñan también varias épocas o varias sigmas, separadas por
+    las mismas comas que los nombres: dos modelos pueden empatar en accuracy y
+    haberla alcanzado en épocas distintas, y escribir solo la del primero
+    atribuiría a los dos un dato que es de uno."""
+    vacio = (config.TEXTO_NINGUNO_CONVERGIO_PANEL4 if terminado
+             else config.TEXTO_ROTULO_ESPERANDO)
+    if not mejores.acc_modelos:
+        cuerpos = {clave: vacio for clave, _ in config.ETIQUETAS_MEJOR_PANEL4}
+    else:
+        cuerpos = {
+            "acc": config.FORMATO_MEJOR_ACC_PANEL4.format(
+                modelos=_lista_etiquetas(mejores.acc_modelos),
+                acc=visual.formatear_accuracy(mejores.acc_valor),
+                epoca=config.SEPARADOR_EMPATE_PANEL4.join(
+                    str(m["epoca_final"]) for m in mejores.acc_modelos)),
+            "epoca": config.FORMATO_MEJOR_EPOCA_PANEL4.format(
+                modelos=_lista_etiquetas(mejores.epoca_modelos),
+                epoca=mejores.epoca_valor),
+            "estable": (
+                config.FORMATO_MEJOR_ESTABLE_PANEL4.format(
+                    modelos=_lista_etiquetas(mejores.estable_modelos),
+                    ventana=config.VENTANA_ESTABILIDAD_PANEL4,
+                    sigma=config.FORMATO_SIGMA_ESTABILIDAD_PANEL4.format(
+                        mejores.estable_valor))
+                if mejores.estable_modelos else vacio),
+        }
+    ancho = config.ANCHO_ROTULO_MEJOR_PANEL4
+    return {clave: f"{rotulo.ljust(ancho)}{cuerpos[clave]}"
+            for clave, rotulo in config.ETIQUETAS_MEJOR_PANEL4}
+
+
+def _sincronizar_mejores(modelos: list):
+    """D173 — Escribe las tres etiquetas de §10.2. La llama sincronizar_panel4
+    bajo la misma clave de repintado que todo lo demás de Panel 4.
+
+    La población son los CONVERGIDOS, reusando visual.modelos_convergidos: es
+    literalmente la misma regla de D165 y llamar a la misma función es lo que
+    impide que las dos se separen."""
+    mejores = visual.mejores_panel4(
+        visual.modelos_convergidos(modelos),
+        config.VENTANA_ESTABILIDAD_PANEL4)
+    terminado = estados.app.en_estado(estados.CONVERGED)
+    for clave, texto in _textos_mejores_panel4(mejores, terminado).items():
+        tag = f"txt_p4m_{clave}"
+        if _textos_mejores_pintados.get(tag) != texto:
+            dpg.set_value(tag, texto)
+            _textos_mejores_pintados[tag] = texto
+
+
+# ── La tabla de ranking (§10.4) ─────────────────────────────────────────────
+
+def _fila_ranking(celdas) -> str:
+    """Una fila de la tabla ya compuesta: cada celda rellenada al ancho de su
+    columna y alineada como diga config.COLUMNAS_RANKING_PANEL4.
+
+    Una celda MÁS LARGA que su columna se deja entera y desborda, no se trunca:
+    una etiqueta cortada a la mitad es un modelo que no se puede identificar, y
+    el desbordamiento lo ve quien mire mientras que el truncado se lee como si
+    fuera el nombre."""
+    partes = []
+    for (_, ancho, alineacion), celda in zip(config.COLUMNAS_RANKING_PANEL4,
+                                             celdas):
+        partes.append(celda.rjust(ancho) if alineacion == ">"
+                      else celda.ljust(ancho))
+    return config.SEPARADOR_COLUMNAS_RANKING_PANEL4.join(partes)
+
+
+def _celdas_ranking(puesto: int, modelo_dict) -> list:
+    """D175 — Las siete celdas de §10.4 para UN modelo terminado, en texto.
+
+    UN DIVERGENTE LLEVA GUIONES en J_train, J_test y Acc_test —no tiene esos
+    números, ver visual.finales_panel4— PERO SÍ SU COLUMNA DE ÉPOCAS, porque
+    epoca_final es un dato real: dice en qué época se rompió, y eso es
+    información. El guion es TEXTO_ACCURACY_SIN_DATOS, el mismo "-" de D156 y
+    D170, y no uno propio."""
+    f = visual.finales_panel4(modelo_dict)
+    sin = config.TEXTO_ACCURACY_SIN_DATOS
+    return [
+        str(puesto),
+        modelo_dict["etiqueta"],
+        sin if f.j_train is None else config.FORMATO_J_PANEL4.format(f.j_train),
+        sin if f.j_test is None else config.FORMATO_J_PANEL4.format(f.j_test),
+        visual.formatear_accuracy(f.accuracy_test),
+        str(modelo_dict["epoca_final"]),
+        config.TEXTOS_ESTADO_RANKING_PANEL4[modelo_dict["estado"]],
+    ]
+
+
+def _pintar_ranking(tag: str, atributo: str, valor):
+    """D95 — Escribe un atributo de una línea de la tabla solo si difiere de lo
+    último escrito. Gemela de _pintar_costo, con su propio diccionario para que
+    las dos zonas no compartan estado."""
+    if _ranking_pintado.get((tag, atributo)) == valor:
+        return
+    if atributo == "valor":
+        dpg.set_value(tag, valor)
+    else:
+        dpg.configure_item(tag, **{atributo: valor})
+    _ranking_pintado[(tag, atributo)] = valor
+
+
+def _sincronizar_ranking(modelos: list):
+    """D174 y D176 — Escribe la tabla de §10.4, o el aviso que la sustituye.
+
+    SOLO EN CONVERGED se ve la tabla; en cualquier otro estado se ve una sola
+    línea y nada más. Es lo que manda §10.4, y el motivo es que un orden a media
+    carrera se lee como definitivo cuando todavía se mueve. De ahí que
+    estados.app.estado esté en la clave de repintado (D177): sin él este cambio
+    podría no llegar a dispararse nunca.
+
+    EL ORDEN ES visual.orden_panel4, el MISMO que usa el histograma (D174), y
+    por eso lo pide en vez de ordenar por su cuenta.
+
+    UN MODELO SIN HUECO LANZA RuntimeError, como _sincronizar_costos: sería un
+    modelo sin fila, y el recorte de hardware habría dejado de acotar el
+    enjambre por debajo de MAX_MODELOS_GPU."""
+    ver_tabla = estados.app.en_estado(estados.CONVERGED)
+    _pintar_ranking("txt_p4r_aviso", "show", not ver_tabla)
+    _pintar_ranking("txt_p4r_cabecera", "show", ver_tabla)
+    _pintar_ranking("txt_p4r_regla", "show", ver_tabla)
+
+    orden = visual.orden_panel4(modelos) if ver_tabla else []
+    if len(orden) > config.FILAS_RANKING_PANEL4:
+        raise RuntimeError(
+            f"_sincronizar_ranking: el enjambre tiene {len(orden)} modelos "
+            f"terminados y la tabla solo tiene {config.FILAS_RANKING_PANEL4} "
+            f"filas (FILAS_RANKING_PANEL4 = MAX_MODELOS_GPU). El recorte de "
+            f"hardware ha dejado de acotar el enjambre.")
+
+    cabecera = _fila_ranking([r for r, _, _ in config.COLUMNAS_RANKING_PANEL4])
+    _pintar_ranking("txt_p4r_cabecera", "valor", cabecera)
+    _pintar_ranking("txt_p4r_regla", "valor",
+                    config.CARACTER_REGLA_RANKING_PANEL4 * len(cabecera))
+    for k in range(config.FILAS_RANKING_PANEL4):
+        tag = f"txt_p4r_{k}"
+        if k >= len(orden):
+            _pintar_ranking(tag, "show", False)
+            continue
+        _pintar_ranking(tag, "valor",
+                        _fila_ranking(_celdas_ranking(k + 1, orden[k])))
+        _pintar_ranking(tag, "show", True)
+
+
+# ── El histograma de accuracy_test (§10.3) ──────────────────────────────────
+
+def _medir_hist_panel4():
+    """El tamaño de la lista de dibujo del histograma, como (ancho, alto), o
+    None si todavía no se puede medir.
+
+    LAS DOS MEDIDAS SALEN DEL PANEL, con la técnica de _medir_panel2. El ALTO
+    fue una constante hasta que se vio en pantalla: 150 px no cabían en la
+    pestaña, y con no_scrollbar lo que sobra se recorta POR ABAJO Y SIN AVISO
+    —ahí están la base del eje y las etiquetas de los modelos—. Se mide como
+    allí: desde donde la lista EMPIEZA DE VERDAD, su rect_min concedido, hasta
+    el fondo del panel. Preguntar por el tamaño CONCEDIDO en vez de recalcular
+    el PEDIDO es lo que hace que esto siga solo a las tres etiquetas de encima
+    si mañana el tema les cambia el alto.
+
+    SE DESCUENTA LA ZONA DE NOTIFICACIÓN, y ahí está la diferencia con Panel 2,
+    donde no hay nada debajo. Aquí la franja de §9.4 vive en el MISMO panel, por
+    debajo de la barra de pestañas (D44, D168), así que el hueco hasta el fondo
+    la incluye; sin descontarla el histograma volvería a quedar cortado por
+    abajo en cuanto apareciera una notificación.
+
+    NO HAY BUCLE DE REALIMENTACIÓN, que es lo que hace legítimo medir así: se
+    lee el borde SUPERIOR de la lista, que depende de lo que tiene ENCIMA y no
+    de su propio alto. Configurarla no mueve la medida que decidió configurarla.
+
+    En los primeros fotogramas la lista todavía no tiene posición concedida y
+    esto devuelve None. No es un error: es el desfase de siempre, y la
+    comparación de _sincronizar_histograma_panel4 lo recoge al fotograma
+    siguiente."""
+    if not (dpg.does_item_exist(config.TAG_PANEL4)
+            and dpg.does_item_exist(TAG_DRAWLIST_HIST_PANEL4)):
+        return None
+    est_panel = dpg.get_item_state(config.TAG_PANEL4)
+    est_draw = dpg.get_item_state(TAG_DRAWLIST_HIST_PANEL4)
+    if "rect_min" not in est_draw or "rect_size" not in est_panel:
+        return None
+    ancho = (int(est_panel["rect_size"][0])
+             - config.MARGEN_IZQ_TARJETAS_PANEL4
+             - config.MARGEN_INTERIOR_PANEL2)
+    fondo_panel = est_panel["pos"][1] + est_panel["rect_size"][1]
+    alto = (int(fondo_panel - est_draw["rect_min"][1])
+            - config.RESERVA_NOTIFICACION_HIST_PANEL4
+            - config.MARGEN_INTERIOR_PANEL2)
+    if ancho <= 0 or alto <= 0:
+        return None
+    return (ancho, alto)
+
+
+def _dibujar_hist_panel4(area, orden: list):
+    """D175 y D176 — Dibuja el histograma de §10.3 dentro de `area`, que ya
+    tiene los márgenes descontados (D71).
+
+    EL EJE VERTICAL VA SIEMPRE DE 0 A 100, nunca recortado al rango observado, y
+    es la mitad de D176: con las barras entre 88 y 91 un eje ajustado convertiría
+    una diferencia de 0.05 puntos en media altura de panel. Un histograma existe
+    para que se vea cuánto se parecen los modelos, y un eje recortado enseña lo
+    contrario de eso.
+
+    LOS COLORES SON LOS DEL VOCABULARIO DE ESTADO (D85) Y NO LOS DE §10.3, que
+    pinta de rojo tanto al divergente como al no convergido: el convergido lleva
+    su color de IDENTIDAD, el mismo del borde de su celda y de su curva; el no
+    convergido, el ámbar COLOR_NO_CONVERGIDO con el texto "no conv." encima; y
+    el divergente NO LLEVA BARRA —no tiene accuracy que dibujar— sino una marca
+    corta en rojo COLOR_DIVERGENTE sobre el eje, con el texto "divergió". Un
+    hueco a ras de suelo se leería como "cero por ciento", que es un número que
+    nadie midió.
+
+    SIN NINGÚN MODELO TERMINADO se dibujan el marco y los ejes y se dice
+    "esperando" en medio, como hace _dibujar_panel2 con TEXTO_PANEL2_SIN_DATOS:
+    un panel vacío no distingue "no hay datos" de "el dibujo está roto"."""
+    dl = TAG_DRAWLIST_HIST_PANEL4
+    tam = config.TAM_TEXTO_ROTULO
+    ancho_char = config.ANCHO_CHAR_ROTULO
+    alto_linea = config.ALTO_LINEA_ROTULO
+    sep = config.SEPARACION_ETIQUETA_EJE
+    y_min, y_max = config.EJE_HIST_MIN_PANEL4, config.EJE_HIST_MAX_PANEL4
+
+    def y_px(valor):
+        t = (valor - y_min) / (y_max - y_min)
+        return area.y1 - t * (area.y1 - area.y0)
+
+    dpg.draw_rectangle((area.x0, area.y0), (area.x1, area.y1),
+                       color=config.COLOR_FONDO_GRAFICA,
+                       fill=config.COLOR_FONDO_GRAFICA, parent=dl)
+
+    # Rejilla y etiquetas del eje vertical. La marca del suelo no lleva línea
+    # de rejilla: ahí va el eje.
+    paso = (y_max - y_min) / config.DIVISIONES_EJE_HIST_PANEL4
+    for i in range(config.DIVISIONES_EJE_HIST_PANEL4 + 1):
+        valor = y_min + i * paso
+        y = y_px(valor)
+        if i > 0:
+            dpg.draw_line((area.x0, y), (area.x1, y),
+                          color=config.COLOR_REJILLA_PANEL2, parent=dl)
+        texto = f"{valor:.0f}"
+        dpg.draw_text((area.x0 - sep - len(texto) * ancho_char,
+                       y - alto_linea / 2),
+                      texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
+
+    dpg.draw_line((area.x0, area.y0), (area.x0, area.y1),
+                  color=config.COLOR_BORDE, parent=dl)
+    dpg.draw_line((area.x0, area.y1), (area.x1, area.y1),
+                  color=config.COLOR_BORDE, parent=dl)
+
+    if not orden:
+        texto = config.TEXTO_ROTULO_ESPERANDO
+        dpg.draw_text(((area.x0 + area.x1) / 2 - len(texto) * ancho_char / 2,
+                       (area.y0 + area.y1) / 2 - alto_linea / 2),
+                      texto, color=config.COLOR_ATENUADO, size=tam, parent=dl)
+        return
+
+    # El ancho de barra se reparte el área y se ACOTA por arriba: con dos o tres
+    # modelos, barras a todo lo ancho parecerían bloques de color y no barras.
+    hueco = (area.x1 - area.x0) / len(orden)
+    ancho_barra = min(hueco - config.SEPARACION_BARRAS_HIST_PANEL4,
+                      config.ANCHO_MAX_BARRA_HIST_PANEL4)
+    ancho_barra = max(ancho_barra, 1.0)
+
+    for i, modelo_dict in enumerate(orden):
+        centro = area.x0 + hueco * (i + 0.5)
+        x0, x1 = centro - ancho_barra / 2, centro + ancho_barra / 2
+        acc = visual.finales_panel4(modelo_dict).accuracy_test
+
+        if acc is None:
+            # El divergente: marca corta sobre el eje, sin barra.
+            dpg.draw_rectangle(
+                (x0, area.y1 - config.ALTO_MARCA_DIVERGENTE_HIST_PANEL4),
+                (x1, area.y1),
+                color=config.COLOR_DIVERGENTE, fill=config.COLOR_DIVERGENTE,
+                parent=dl)
+            encima, color_encima = (config.TEXTO_HIST_DIVERGIO_PANEL4,
+                                    config.COLOR_DIVERGENTE)
+            y_encima = area.y1 - config.ALTO_MARCA_DIVERGENTE_HIST_PANEL4
+        else:
+            es_no_conv = modelo_dict["estado"] == "no_convergido"
+            color = (config.COLOR_NO_CONVERGIDO if es_no_conv
+                     else tuple(modelo_dict["color"]))
+            y_barra = y_px(acc * 100.0)
+            dpg.draw_rectangle((x0, y_barra), (x1, area.y1),
+                               color=color, fill=color, parent=dl)
+            encima = (config.TEXTO_HIST_NO_CONVERGIDO_PANEL4 if es_no_conv
+                      else config.FORMATO_VALOR_HIST_PANEL4.format(acc * 100.0))
+            color_encima = (config.COLOR_NO_CONVERGIDO if es_no_conv
+                            else config.COLOR_ATENUADO)
+            y_encima = y_barra
+
+        dpg.draw_text((centro - len(encima) * ancho_char / 2,
+                       y_encima - alto_linea - 1),
+                      encima, color=color_encima, size=tam, parent=dl)
+        # La etiqueta del modelo, COMPLETA y sin truncar, bajo el eje: es el
+        # mismo criterio que RP06 para el rótulo de una celda de Panel 1 — un
+        # nombre cortado no identifica a nadie.
+        etiqueta = modelo_dict["etiqueta"]
+        dpg.draw_text((centro - len(etiqueta) * ancho_char / 2,
+                       area.y1 + sep),
+                      etiqueta, color=config.COLOR_ATENUADO, size=tam,
+                      parent=dl)
+
+
+def _sincronizar_histograma_panel4(clave):
+    """D174 — Redibuja el histograma de §10.3 cuando cambia la clave de Panel 4
+    o cuando cambia la MEDIDA de su lista.
+
+    VA FUERA DE LA GUARDA DE CLAVE de sincronizar_panel4 y lleva la suya, y la
+    razón es la de I25: el tamaño se mueve al redimensionar la ventana sin que
+    ningún modelo cambie, así que un histograma que solo mirase la clave se
+    quedaría dibujado a la anchura anterior para siempre. LA MEDIDA SE COMPARA
+    contra la que se pintó en vez de esperar a que alguien la marque, porque el
+    tamaño concedido va un fotograma por detrás del pedido.
+
+    REDIBUJA LA LISTA ENTERA y no por partes, como _sincronizar_panel2: son ocho
+    barras como mucho y unas pocas líneas de eje, y así no hay que vigilar que
+    el eje y las barras no se separen."""
+    global _medida_hist_pintada, _clave_hist_pintada
+    if not dpg.does_item_exist(TAG_DRAWLIST_HIST_PANEL4):
+        return
+    medida = _medir_hist_panel4()
+    if medida is None:
+        return                     # se reintenta al fotograma siguiente
+    if medida == _medida_hist_pintada and clave == _clave_hist_pintada:
+        return
+
+    ancho, alto = medida
+    dpg.configure_item(TAG_DRAWLIST_HIST_PANEL4, width=ancho, height=alto)
+    dpg.delete_item(TAG_DRAWLIST_HIST_PANEL4, children_only=True)
+    _medida_hist_pintada = medida
+    _clave_hist_pintada = clave
+    try:
+        area = visual.geometria_panel2(
+            ancho, alto, config.MARGEN_IZQ_HIST_PANEL4,
+            config.MARGEN_DER_HIST_PANEL4, config.MARGEN_SUP_HIST_PANEL4,
+            config.MARGEN_INF_HIST_PANEL4)
+    except RuntimeError as e:
+        # No cabe. Se avisa UNA vez por medida y no una por fotograma: lo
+        # pintado ya quedó anotado arriba. Igual que _sincronizar_panel2.
+        print(f"[panel4] el histograma no se puede dibujar: {e}")
+        return
+    _dibujar_hist_panel4(area, visual.orden_panel4(orq.motor.modelos))
+
+
 def sincronizar_panel4():
     """Escribe en las cuatro tarjetas de §10.1 lo que digan los modelos del
     motor. La llama main.py una vez por fotograma, con la disciplina de D95:
     repintado desde el estado, con caché de idempotencia.
 
-    LA CLAVE ES LA FIRMA DEL ENJAMBRE MÁS (estado, longitud del historial) DE
-    CADA MODELO, y los dos campos hacen falta:
+    LA CLAVE LA CONSTRUYE _clave_panel4(): la firma del enjambre, el (estado,
+    longitud del historial) de cada modelo y, desde D177, EL ESTADO GLOBAL. Los
+    tres campos hacen falta:
 
     - la firma (app.firma_enjambre) cambia con el módulo y con el dataset, y
       con ella cambian cuántos modelos hay y cuál es el total de la tarjeta de
@@ -3998,7 +4495,11 @@ def sincronizar_panel4():
       pasa de "activo" a "convergido" entra en los tres promedios sin que su
       historial crezca en ese mismo fotograma;
     - la LONGITUD DEL HISTORIAL, porque los valores salen de historial[-1] y
-      cambian con cada época.
+      cambian con cada época;
+    - el ESTADO GLOBAL (D177), porque la tabla de ranking solo se enseña en
+      CONVERGED y el paso a CONVERGED llega DESPUÉS de que el último modelo se
+      haya marcado terminal — para entonces los otros dos campos ya no se
+      mueven. Ver el docstring de _clave_panel4.
 
     ⚠️ LA FIRMA SOLA NO BASTA, y es la trampa que tiene: "Reiniciar" NO la
     cambia —lo dice su propio docstring— porque regenera modelos con los mismos
@@ -4009,28 +4510,37 @@ def sincronizar_panel4():
     Sin enjambre no escribe nada y las tarjetas se quedan vacías, que es como
     nacen: antes de app.arrancar() no hay nada que resumir.
 
-    D168 — ESCRIBE LAS TRES PESTAÑAS —Resumen, Tiempos y Acc y parámetros—
-    BAJO LA MISMA CLAVE. No hace falta una segunda: las tarjetas de costo salen
-    de n_params, que no cambia nunca, y del historial, cuya longitud ya está en
-    la clave. Que la clave sea más estrecha de lo que las de costo necesitarían
-    no es un riesgo —sobra información, no falta—, y una clave por pestaña sería
-    un segundo sitio que mantener a la par de éste.
+    D168 y D176 — ESCRIBE LAS CINCO PESTAÑAS —Resumen, Tiempos, Acc y
+    parámetros, Mejores y Ranking— BAJO LA MISMA CLAVE. No hace falta una
+    segunda: las tarjetas de costo salen de n_params, que no cambia nunca, y
+    del historial, cuya longitud ya está en la clave. Que la clave sea más
+    estrecha de lo que las de costo necesitarían no es un riesgo —sobra
+    información, no falta—, y una clave por pestaña sería un segundo sitio que
+    mantener a la par de éste.
 
-    ⚠️ LAS TRES SE ESCRIBEN ESTÉ CUAL ESTÉ A LA VISTA. Ver _sincronizar_costos:
+    ⚠️ LAS CINCO SE ESCRIBEN ESTÉ CUAL ESTÉ A LA VISTA. Ver _sincronizar_costos:
     un tag existe en el árbol aunque su pestaña esté inactiva."""
     global _clave_panel4_pintada
     modelos = orq.motor.modelos
-    # Las TRES pestañas, porque esta función escribe en las tres y las
-    # construyen dos llamadas distintas: con una sola guarda, un orden de
-    # construcción incompleto fallaría dentro de _sincronizar_costos y no aquí.
-    # Basta un tag de costo: construir_panel4_costos construye las dos pestañas
-    # en la misma pasada, así que o están las cuatro tarjetas o no está ninguna.
+    # Las CINCO pestañas, porque esta función escribe en las cinco y las
+    # construyen cuatro llamadas distintas: con una sola guarda, un orden de
+    # construcción incompleto fallaría dentro de _sincronizar_costos o de
+    # _sincronizar_ranking y no aquí. Basta un tag por llamada:
+    # construir_panel4_costos construye sus dos pestañas en la misma pasada,
+    # así que o están las cuatro tarjetas o no está ninguna.
     if (not modelos
             or not dpg.does_item_exist("txt_p4_convergidos_valor")
-            or not dpg.does_item_exist("txt_p4c_params_0")):
+            or not dpg.does_item_exist("txt_p4c_params_0")
+            or not dpg.does_item_exist("txt_p4m_acc")
+            or not dpg.does_item_exist("txt_p4r_cabecera")):
         return
-    clave = (orq.firma_enjambre(),
-             tuple((m["estado"], len(m["historial"])) for m in modelos))
+    # D177 — la clave sale de _clave_panel4() y no de una expresión aquí
+    # dentro, para que el arnés la pueda sustituir por la antigua.
+    clave = _clave_panel4()
+    # §10.3 — el histograma VA ANTES DE LA GUARDA y lleva la suya: su lista de
+    # dibujo también se repinta cuando cambia el TAMAÑO de la ventana, que no
+    # mueve la clave (I25).
+    _sincronizar_histograma_panel4(clave)
     if clave == _clave_panel4_pintada:
         return
     _clave_panel4_pintada = clave
@@ -4053,6 +4563,11 @@ def sincronizar_panel4():
     # legibilidad: el orden es indiferente, porque escriben tags disjuntos y
     # ninguna lee lo que la otra escribe.
     _sincronizar_costos(modelos)
+
+    # §10.2 y §10.4 — las dos pestañas nuevas, bajo esta misma clave, que desde
+    # D177 lleva el estado global. Escriben tags disjuntos de los de arriba.
+    _sincronizar_mejores(modelos)
+    _sincronizar_ranking(modelos)
 
 
 def construir_ventana_raiz() -> dict:
@@ -4117,6 +4632,10 @@ def construir_ventana_raiz() -> dict:
     # §5.6 — las pestañas "Tiempos" y "Acc y parámetros", DESPUÉS de la
     # llamada de arriba, que es la que crea la barra de pestañas.
     construir_panel4_costos()
+    # §5.7 — las pestañas "Mejores" y "Ranking", las dos últimas, también
+    # después de la llamada que crea la barra de pestañas (D176).
+    construir_panel4_mejores()
+    construir_panel4_ranking()
     construir_zona_notificacion(config.TAG_PANEL4, g["ancho_der"])
 
     dpg.set_primary_window("ventana_raiz", True)

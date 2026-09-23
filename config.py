@@ -1348,6 +1348,156 @@ FORMATO_GAP_PANEL4        = "{:+.1f}%"   # signo SIEMPRE: "+2.1%", "-8.4%"
 ANCHO_VALOR_COSTO_PANEL4 = 10      # caracteres
 
 
+# ── §10.2 Panel 4 — las tres etiquetas de "mejor modelo" ────────────────────
+# D173 — LA POBLACIÓN SON SOLO LOS CONVERGIDOS, la misma de las tarjetas de
+# Resumen (D165) y no la de las de costo (D169). Aquí se premia un final, y un
+# modelo que agotó las épocas o que divergió no tiene un final comparable.
+# Quién gana lo calcula visual.mejores_panel4; aquí solo viven los textos.
+
+# Cuántas épocas del final mira la etiqueta "Más estable". §10.2 dice cinco.
+# Va aquí y no incrustada en visual.py por la misma razón que
+# VENTANA_TIEMPO_RESTANTE, que es la constante gemela de las tarjetas de costo.
+VENTANA_ESTABILIDAD_PANEL4 = 5     # épocas
+
+TEXTO_TAB_MEJORES_PANEL4 = "Mejores"
+TEXTO_TAB_RANKING_PANEL4 = "Ranking"
+
+# Las tres etiquetas, en el orden en que §10.2 las dibuja. La clave es la mitad
+# del tag de su texto (txt_p4m_<clave>) y el rótulo es lo que se lee.
+ETIQUETAS_MEJOR_PANEL4 = (
+    ("acc",     "Mayor accuracy_test:"),
+    ("epoca",   "Convergió antes:"),
+    ("estable", "Más estable:"),
+)
+# Ancho en caracteres del rótulo, para que las tres respuestas empiecen en la
+# misma columna. "Mayor accuracy_test:" son 20, el más largo de los tres.
+# Supone una fuente de ancho fijo, como ANCHO_VALOR_COSTO_PANEL4.
+ANCHO_ROTULO_MEJOR_PANEL4 = 21     # caracteres
+
+# ⚠️ ASCII SALVO LAS TILDES, por lo mismo que los textos de Resumen (I17, D77):
+# "sigma" escrito con letras y no con la sigma griega (U+03C3) que dibuja §10.2.
+# El signo "×" de las etiquetas de modelo —"kernel 5×7"— sí se ve en pantalla,
+# así que las respuestas lo llevan sin tocar.
+FORMATO_MEJOR_ACC_PANEL4     = "{modelos} (acc = {acc}, época {epoca})"
+FORMATO_MEJOR_EPOCA_PANEL4   = "{modelos} (época {epoca})"
+# ⚠️ ABREVIADO DESPUÉS DE VERLO EN PANTALLA: la forma larga —"sigma J_train
+# últimas 5 épocas"— se salía de Panel 4 por la derecha y el número quedaba
+# cortado en "= 0.014", que es el dígito que distingue a un modelo estable de
+# otro. El {ventana} lo pone VENTANA_ESTABILIDAD_PANEL4 y no está escrito a
+# mano: cambiar la ventana sin que el texto lo siga sería una etiqueta que
+# miente sobre lo que mide.
+FORMATO_MEJOR_ESTABLE_PANEL4 = "{modelos} (sigma J_train {ventana} ép. = {sigma})"
+# Cuatro decimales: §10.2 escribe "0.0012", y con tres ese valor sería "0.001"
+# y dos modelos estables distintos se leerían iguales.
+FORMATO_SIGMA_ESTABILIDAD_PANEL4 = "{:.4f}"
+# D173 — CON EMPATE SE LISTAN TODOS, separados por comas, y no se desempata por
+# id: un desempate inventado diría que uno es mejor que otro cuando la cifra
+# que se está comparando dice que son iguales.
+SEPARADOR_EMPATE_PANEL4 = ", "
+# Sin ningún convergido las tres dicen TEXTO_ROTULO_ESPERANDO, salvo con el
+# entrenamiento ya terminado: entonces ya no se espera a nadie, y decir
+# "esperando" para siempre sería falso. Las tarjetas de Resumen NO cambian.
+TEXTO_NINGUNO_CONVERGIO_PANEL4 = "ninguno convergió"
+
+
+# ── §10.3 Panel 4 — el histograma de accuracy_test final ────────────────────
+# D174 y D175 — entran los modelos TERMINADOS, en el orden que devuelve
+# visual.orden_panel4, que es el mismo que usa la tabla de ranking.
+#
+# ⚠️ ESTO SE APARTA DE §10.3, que pinta de rojo tanto a los divergentes como a
+# los no convergidos. Manda el vocabulario de estado (D85): el rojo
+# COLOR_DIVERGENTE es del que divergió y el ámbar COLOR_NO_CONVERGIDO del que
+# agotó las épocas, y juntarlos en un color borraría una distinción que la
+# barra de estado de cada celda de Panel 1 sí hace.
+
+# ⚠️ EL ALTO NO ES UNA CONSTANTE, y lo fue hasta que se vio en pantalla: con
+# ALTO_LISTA_HIST_PANEL4 = 150 px la lista no cabía en la pestaña y Dear PyGui
+# la recortaba POR ABAJO Y SIN AVISO, que es justo donde viven la base del eje
+# y las etiquetas de los modelos. Ahora lo mide ui._medir_hist_panel4 con la
+# técnica de _medir_panel2 — el espacio que queda hasta el fondo del panel—, y
+# lo único que queda aquí es lo que hay que RESERVAR ahí abajo.
+#
+# La zona de notificación de §9.4 va DEBAJO de la barra de pestañas y dentro
+# del mismo panel (D44, D168), así que el hueco hasta el fondo del panel la
+# incluye y hay que descontarla. Son los 32 px de su child_window más un par de
+# píxeles de aire. Sin esto, el histograma volvería a quedar cortado por abajo
+# cada vez que apareciera una notificación, que es el fallo que se acaba de
+# arreglar y con otra causa.
+RESERVA_NOTIFICACION_HIST_PANEL4 = 36   # px
+# Márgenes dentro de la lista, como los de Panel 2: a la izquierda caben las
+# etiquetas del eje vertical ("100" son 3 caracteres más la separación del
+# eje), y abajo el nombre del modelo más el aire que lo despega del eje.
+MARGEN_IZQ_HIST_PANEL4 = 30        # px
+MARGEN_DER_HIST_PANEL4 = 8         # px
+MARGEN_SUP_HIST_PANEL4 = 16        # px, el aire del valor encima de la barra
+MARGEN_INF_HIST_PANEL4 = 20        # px, la etiqueta del modelo bajo el eje
+
+# Eje vertical SIEMPRE de 0 a 100, nunca recortado al rango observado (D176):
+# con las cuatro barras entre 88 y 91 un eje ajustado convertiría 0.05 puntos
+# en media altura de panel, que es exactamente la lectura falsa que este
+# histograma existe para no producir.
+EJE_HIST_MIN_PANEL4 = 0.0          # %
+EJE_HIST_MAX_PANEL4 = 100.0        # %
+DIVISIONES_EJE_HIST_PANEL4 = 5     # marcas cada 20 puntos
+
+SEPARACION_BARRAS_HIST_PANEL4 = 6  # px entre dos barras contiguas
+ANCHO_MAX_BARRA_HIST_PANEL4 = 46   # px; con pocos modelos las barras no se
+                                   # estiran hasta parecer bloques
+# La marca del divergente: no tiene barra que dibujar —no tiene accuracy— y en
+# su lugar va un trazo corto sobre el eje, para que su hueco no se lea como
+# "cero por ciento", que sería un número que nadie midió.
+ALTO_MARCA_DIVERGENTE_HIST_PANEL4 = 3   # px
+FORMATO_VALOR_HIST_PANEL4 = "{:.1f}"    # el valor encima de cada barra
+TEXTO_HIST_DIVERGIO_PANEL4 = "divergió"
+TEXTO_HIST_NO_CONVERGIDO_PANEL4 = "no conv."
+
+
+# ── §10.4 Panel 4 — la tabla de ranking ─────────────────────────────────────
+# D176 — LÍNEAS DE TEXTO EN FUENTE DE ANCHO FIJO, no dpg.add_table: los huecos
+# se construyen una sola vez (MAX_MODELOS_GPU filas más la cabecera) y solo se
+# les hace set_value, que es lo que D124 obliga desde I26 y D109. Una tabla de
+# Dear PyGui haría añadir y borrar filas.
+
+# Las siete columnas de §10.4: rótulo, ancho en caracteres y alineación. El
+# ancho total son 56 caracteres más seis separadores de uno: 62, que a
+# ANCHO_CHAR_ROTULO = 7 px son 434 px y caben en los 440 de Panel 4 en la
+# ventana mínima de 1100x720.
+COLUMNAS_RANKING_PANEL4 = (
+    ("#",        3, ">"),
+    ("Modelo",  12, "<"),
+    ("J_train",  7, ">"),
+    ("J_test",   7, ">"),
+    ("Acc_test", 8, ">"),
+    ("Épocas",   6, ">"),
+    ("Estado",  13, "<"),   # "no convergido" son 13, el más largo
+)
+SEPARADOR_COLUMNAS_RANKING_PANEL4 = " "
+# La regla bajo la cabecera, como la dibuja §10.4. Se compone con este carácter
+# repetido hasta el ancho de la tabla; es ASCII y no la raya de caja (U+2500)
+# que dibuja la especificación, por I17.
+CARACTER_REGLA_RANKING_PANEL4 = "-"
+
+# Una fila por hueco, MAX_MODELOS_GPU y no len(modelos): aquí todavía no hay
+# enjambre, y su tamaño cambia con el módulo y con la selección de Panel 3.
+# Misma razón y mismo valor que LINEAS_TARJETA_COSTO_PANEL4.
+FILAS_RANKING_PANEL4 = MAX_MODELOS_GPU
+ALTO_LISTA_RANKING_PANEL4 = 150    # px; la lista lleva su propio scroll
+
+# Cómo se escribe cada estado en la columna "Estado". No se reusan las claves
+# de enjambre.py —"no_convergido" con guion bajo— porque esto se lee en
+# pantalla; el guion bajo es del código.
+TEXTOS_ESTADO_RANKING_PANEL4 = {
+    "convergido":    "convergido",
+    "no_convergido": "no convergido",
+    "divergente":    "divergente",
+}
+# D176 — SOLO VISIBLE EN CONVERGED, como manda §10.4. En cualquier otro estado
+# la pestaña enseña esta línea y nada más: una tabla de ranking a media carrera
+# invitaría a leer como definitivo un orden que aún se mueve.
+TEXTO_RANKING_NO_DISPONIBLE_PANEL4 = (
+    "La tabla aparece al terminar el entrenamiento.")
+
+
 # ── Recorte del train (§3.6, sobre datos de §3.5 Fase 4.3) ──────────────────
 N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # 10000 da ×3.17 en CPU por 4.7 pp de accuracy (0.889 → 0.842 a 3 épocas).
