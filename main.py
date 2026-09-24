@@ -76,9 +76,32 @@ def main():
     # respecto al resto del frame.
     #
     # D56 — dentro del primer tiempo el orden también está fijado:
+    #   procesar_cambio_dataset()   atiende el cambio de conjunto de datos que
+    #                               el desplegable de la barra global dejó
+    #                               anotado en el fotograma ANTERIOR (D178).
+    #                               VA LA PRIMERA, POR DELANTE INCLUSO DE
+    #                               run_callbacks(), y ese orden es el que hace
+    #                               visible el aviso de carga. Cargar un
+    #                               conjunto tarda unos diez segundos con
+    #                               EMNIST-Letters y congela la ventana, porque
+    #                               los callbacks corren en este mismo hilo
+    #                               (D118). La secuencia es: en el fotograma N
+    #                               run_callbacks() ejecuta el clic, que solo
+    #                               anota la petición y notifica; el resto del
+    #                               fotograma N se dibuja y se presenta CON el
+    #                               aviso en pantalla; al principio del N+1
+    #                               esta línea carga y congela. Si estuviera
+    #                               detrás de run_callbacks(), el clic y la
+    #                               carga caerían en el MISMO fotograma y la
+    #                               ventana se congelaría sin haber llegado a
+    #                               dibujar el aviso: el alumno vería diez
+    #                               segundos de interfaz muerta sin saber por
+    #                               qué;
     #   run_callbacks()             ejecuta lo que el usuario pulsó desde la
-    #                               última vuelta (D118). Va la PRIMERA porque
-    #                               los callbacks MUEVEN ESTADO —arrancan,
+    #                               última vuelta (D118). Va por delante de
+    #                               todo lo que PINTA —era la primera de la
+    #                               lista hasta D178— porque los callbacks
+    #                               MUEVEN ESTADO —arrancan,
     #                               detienen, reinician el enjambre, mueven el
     #                               deslizador temporal—, y ponerla aquí hace
     #                               que ESTE fotograma pinte su efecto en vez
@@ -96,6 +119,7 @@ def main():
     # que se aplica o lo que se publica, que es la clase de error que nadie
     # encuentra mirando la pantalla.
     while dpg.is_dearpygui_running():
+        app.procesar_cambio_dataset()    # D178 — antes que nada: ver arriba
         dpg.run_callbacks(dpg.get_callback_queue())
         estados.actualizar_notificacion()
         app.procesar_eventos()

@@ -177,3 +177,14 @@ MSG_VISUAL_DETENIDA   = "Visualización detenida · ver consola"
 # recorte del dispositivo y {disp} su nombre en config.ETIQUETAS_DISPOSITIVO.
 MSG_MINIMO_MODELOS    = "Mínimo dos modelos activos"
 MSG_MAXIMO_MODELOS    = "Máximo {n} modelos en {disp}"
+# D178 — el aviso que se dibuja ANTES de congelarse al cambiar de conjunto de
+# datos. Cargar uno tarda unos diez segundos con EMNIST-Letters —el escaneo del
+# carrete (I10), la carga y el arranque de los procesos de carga (D172)— y los
+# callbacks corren en el hilo del bucle de dibujo (D118), así que la ventana se
+# queda quieta todo ese rato. El aviso sale un fotograma antes para que el
+# alumno vea POR QUÉ se congela; el orden que lo garantiza está en main.py.
+#
+# TRES PUNTOS Y NO EL CARÁCTER DE PUNTOS SUSPENSIVOS: el de un solo carácter no
+# está comprobado en la fuente de la ventana (I17), y un aviso que se dibuja una
+# vez y desaparece es el peor sitio para descubrir que sale un cuadrado.
+MSG_CARGANDO_DATASET  = "Cargando {nombre}..."

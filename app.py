@@ -92,6 +92,16 @@ class EstadoMotor:
             clave: enjambre.seleccion_defecto(clave, estados.app.dispositivo)
             for clave in config.MODULOS_DISPONIBLES}
 
+        # D178 — el conjunto de datos que el alumno pidió en el desplegable de
+        # la barra global y todavía no se ha cargado, o None si no hay ninguno
+        # pendiente. Lo escribe pedir_dataset y lo consume
+        # procesar_cambio_dataset, en el fotograma siguiente; entre los dos se
+        # dibuja un fotograma con el aviso de carga (MSG_CARGANDO_DATASET).
+        # NO es una segunda fuente de verdad sobre cuál es el conjunto activo:
+        # ese sigue siendo estados.app.dataset, y este campo vuelve a None en
+        # cuanto la petición se atiende.
+        self.dataset_pendiente = None
+
         # Hilo de entrenamiento (D19) y su señal de parada cooperativa.
         self.hilo = None
         self.evento_parada = None
@@ -182,10 +192,11 @@ def cargar_dataset():
     # D171 — LOS CARGADORES ANTERIORES SE CIERRAN ANTES DE PERDERLOS. Con
     # persistent_workers sus procesos de carga siguen vivos mientras exista el
     # cargador, y las tres asignaciones de más abajo son la última referencia
-    # que queda a los de antes. Hoy esta función se llama una sola vez, desde
-    # arrancar(), así que no hay nada que cerrar; el día que el selector de
-    # conjunto de datos deje de estar inerte (I28) habrá ocho procesos que
-    # cerrar en cada cambio, y este es el sitio donde se sabe cuáles.
+    # que queda a los de antes. D178 — ESE DÍA LLEGÓ: desde que el selector de
+    # conjunto de datos funciona, procesar_cambio_dataset llama aquí en cada
+    # cambio, y este es el sitio donde se sabe qué cargadores se están
+    # perdiendo. Son ocho procesos, o doce si el módulo activo es Variantes o
+    # se pasó por él, porque entonces el cargador aumentado también está vivo.
     _cerrar_cargadores()
 
     necesita_aug = motor.modulo_activo == "variantes"
@@ -414,6 +425,107 @@ def cambiar_modulo(clave: str):
 
     if habia_epocas:
         estados.notificar(estados.MSG_MODULO_CAMBIADO)
+
+
+# ── Cambio de conjunto de datos (§3.1 — D178) ───────────────────────────────
+
+def pedir_dataset(nombre: str):
+    """D178 — ANOTA la petición del desplegable de conjunto de datos y avisa;
+    NO carga nada. La carga la hace procesar_cambio_dataset en el fotograma
+    siguiente.
+
+    POR QUÉ EN DOS TIEMPOS. Cargar un conjunto tarda unos diez segundos con
+    EMNIST-Letters: el escaneo del carrete (3,05 s, I10), la carga y el
+    arranque de los procesos de carga (D172). Desde D118 los callbacks corren
+    en el hilo del bucle de dibujo, así que hacerlo aquí congelaría la ventana
+    SIN QUE NADA EN PANTALLA DIGA POR QUÉ: el alumno vería la interfaz muerta
+    diez segundos y pensaría que el programa se colgó. Anotando la petición y
+    avisando, el fotograma en curso termina de dibujarse CON el aviso puesto, y
+    la congelación empieza después, ya explicada.
+
+    NO TOCA ESTADOS, NI EL TOKEN VISUAL, NI LOS HILOS, NI LOS CARGADORES. Todo
+    eso es trabajo de procesar_cambio_dataset. Esta función solo escribe un
+    campo y una notificación, que es lo que un callback puede permitirse hacer.
+
+    PEDIR EL QUE YA ESTÁ CARGADO NO ES UN ERROR y no avisa: el desplegable
+    puede reabrirse y volver a elegir lo mismo, y eso no debe tirar el
+    enjambre ni sacar un aviso de carga que no va a ocurrir. Deja el campo en
+    None para no dejar pendiente una petición vacía.
+    """
+    # RuntimeError y no assert: es una guarda, y un assert desaparece con -O.
+    # La lista de nombres vive en config y no se repite aquí.
+    if nombre not in config.DATASETS_DISPONIBLES:
+        raise RuntimeError(
+            f"Conjunto de datos desconocido: {nombre!r}. "
+            f"Opciones: {list(config.DATASETS_DISPONIBLES)}")
+
+    if nombre == estados.app.dataset:
+        motor.dataset_pendiente = None
+        return
+
+    motor.dataset_pendiente = nombre
+    estados.notificar(estados.MSG_CARGANDO_DATASET.format(nombre=nombre))
+
+
+def procesar_cambio_dataset():
+    """D178 — Atiende la petición que pedir_dataset dejó anotada: carga el
+    conjunto, regenera el enjambre y reinicia el estado. La llama main.py como
+    PRIMERA línea del bucle, antes de run_callbacks, para que entre el clic y
+    la carga se haya dibujado un fotograma entero con el aviso.
+
+    EL CAMPO SE VACÍA ANTES DE HACER NADA MÁS, y es deliberado: si la carga
+    falla, la excepción sube con la petición ya consumida. Vaciándolo después,
+    un conjunto que reviente al cargarse lo volvería a intentar en CADA
+    fotograma, y lo que el alumno vería sería una catarata de trazas idénticas
+    en vez de una.
+
+    LA MECÁNICA DE PARADA ES LA DE cambiar_modulo (D120), por los mismos
+    motivos: parar se delega en detener(), que drena la cola de eventos, para
+    que un fin de época publicado justo antes de morir no se aplique sobre el
+    enjambre nuevo. detener() no devuelve nada, así que mirar motor.hilo es la
+    única forma de saber si la parada funcionó.
+
+    SIN RECUPERACIÓN ANTE UN FALLO DE CARGA, y es decisión tomada, no olvido:
+    la excepción se propaga con su traza y tumba el programa. Los cuatro
+    conjuntos se comprobaron en disco, así que un fallo aquí no es "el alumno
+    eligió mal", es que algo de la instalación se rompió, y esconderlo detrás
+    de un aviso dejaría la aplicación en un estado medio cargado —el nombre
+    escrito y los cargadores del conjunto anterior— que es peor que la traza.
+
+    EL AVISO DE ÉPOCAS PERDIDAS ES EL MISMO CRITERIO DE D120: sale siempre que
+    el cambio tire épocas entrenadas, en RUNNING, en PAUSED o en CONVERGED,
+    porque lo que el alumno pierde es lo mismo en los tres — el enjambre que
+    estaba mirando. Por eso la condición se lee de la época y no del estado.
+    """
+    if motor.dataset_pendiente is None:
+        return
+
+    nombre = motor.dataset_pendiente
+    motor.dataset_pendiente = None
+
+    if estados.app.en_estado(estados.RUNNING):
+        detener()
+        # Si el hilo sigue vivo no se cambia nada y se sale en silencio: el
+        # aviso ya lo dio detener() y repetirlo pisaría su notificación.
+        if motor.hilo is not None and motor.hilo.is_alive():
+            return
+    elif motor.hilo is not None and motor.hilo.is_alive():
+        # Fuera de RUNNING el hilo debería estar muerto; si no lo está,
+        # queremos verlo y no regenerar los modelos bajo sus pies.
+        estados.notificar(estados.MSG_HILO_OCUPADO)
+        return
+
+    # Se lee ANTES de tocar nada: estados.resetear() pone la época a cero, y a
+    # partir de ahí ya no hay forma de saber si el cambio tiró algo entrenado.
+    habia_epocas = estados.app.epoca > 0
+
+    estados.app.dataset = nombre
+    cargar_dataset()
+    regenerar_enjambre()
+    estados.resetear()
+
+    if habia_epocas:
+        estados.notificar(estados.MSG_BARRA_DETENIDA)
 
 
 # ── Hilo de entrenamiento (§4.0.c — D19, D30, D31) ──────────────────────────
@@ -731,7 +843,7 @@ def firma_enjambre():
     que **reconstruirse** —rehacer texturas y rectángulos—, frente a cuándo
     basta con **repintar**, que es lo que decide la clave triple de D73.
 
-    Los cinco campos, y para qué sirve cada uno:
+    Los seis campos, y para qué sirve cada uno:
 
     - **módulo activo**. Entra aunque dos módulos puedan tener el mismo número
       de modelos: el color de cada celda sale del esquema de §11, que es POR
@@ -756,6 +868,25 @@ def firma_enjambre():
       sin este campo la firma no cambiaría y la cuarta celda se quedaría con
       el color de V4. Va el QUINTO y no antes porque ui.py lee el lado por
       posición.
+    - **conjunto de datos** (D178). Va el SEXTO, al final, por el mismo motivo
+      que la tupla de variantes fue la quinta: el único sitio que lee la firma
+      por posición es el lado, y añadir al final no lo mueve.
+
+      ⚠️ EL CASO QUE LO EXIGE ES UN FALLO MUDO, y no está en la rejilla sino en
+      Panel 4. Pasar de Fashion-MNIST a EMNIST-Letters en el MISMO módulo y en
+      IDLE no cambiaba ninguno de los cinco campos anteriores: mismo módulo,
+      mismos modelos, mismos ids, mismas variantes, y lado 28 los dos. La
+      clave de repintado de Panel 4 (D177) se construye sobre esta firma, así
+      que no se movía, y la pestaña de accuracy y parámetros se quedaba
+      enseñando los de Fashion-MNIST —10 salidas y FC(64)— con EMNIST cargado,
+      que tiene 26 y FC(128). Números plausibles, del modelo equivocado, sin
+      ningún error que mirar.
+
+      EFECTO ACEPTADO: la rejilla del enjambre se rehace en CADA cambio de
+      conjunto, aunque el lado no cambie. Es trabajo de más —texturas y
+      rectángulos nuevos— por el camino que los cinco botones de módulo ya
+      ejercitan desde D124, y el conjunto no cambia sesenta veces por segundo:
+      cambia cuando el alumno lo elige, y esa operación ya tarda segundos.
 
     El lado se toma de la PRIMERA entrada NO None del carrete, no de la activa:
     la activa puede ser None por D52, y la firma no puede depender de qué
@@ -782,7 +913,8 @@ def firma_enjambre():
             len(motor.modelos),
             tuple(m["id"] for m in motor.modelos),
             lado,
-            tuple(m["variante"] for m in motor.modelos))
+            tuple(m["variante"] for m in motor.modelos),
+            estados.app.dataset)
 
 
 # ── Petición visual (§4.2.c.2 — D47(d), D48, D51, D52) ──────────────────────

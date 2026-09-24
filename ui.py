@@ -435,6 +435,108 @@ def _sincronizar_casillas_modulo():
             _recuentos_pintados[clave] = texto
 
 
+# D180 — el nombre del conjunto con cuyos números se escribieron los textos
+# que dependen de él: la notación de la barra global y las etiquetas y
+# notaciones de los cinco juegos de casillas de Panel 3. None = todavía
+# ninguno. Es la caché de idempotencia de D95, y basta con el nombre porque
+# todo lo que estos textos leen sale de config.ARQUITECTURA_BASE_POR_DATASET,
+# que está indexada por él.
+_textos_dataset_pintados = None
+
+
+def _sincronizar_textos_dataset():
+    """D180 — Reescribe los textos que dependen del conjunto de datos cuando el
+    conjunto cambia (D178). La llama sincronizar_controles una vez por
+    fotograma, con caché sobre el nombre del conjunto (D95).
+
+    QUÉ SE REESCRIBE, y por qué estos y no otros:
+
+    - LA NOTACIÓN DE LA BARRA GLOBAL (txt_arquitectura). Cambian el número de
+      clases y el tamaño de la capa FC: Fashion-MNIST termina en FC(64)->10 y
+      EMNIST-Letters en FC(128)->26.
+    - LAS ETIQUETAS DE LAS CASILLAS DE PANEL 3 y el texto a la derecha de cada
+      fila. Los números salen de la Base del conjunto ACTIVO (D96): con SVHN,
+      Filtros ×1 son 16/32 y no 8/16, y las seis notaciones de Profundidad
+      cambian enteras.
+
+    LOS CINCO JUEGOS SE RECORREN, TAMBIÉN LOS CUATRO OCULTOS, y es deliberado:
+    un grupo oculto conserva lo que tenía pintado, así que dejar fuera los
+    ocultos significaría que volver a un módulo que no estaba visible al
+    cambiar de conjunto enseñaría los números del conjunto anterior — números
+    plausibles, del conjunto equivocado, sin nada que delate el desfase. Es el
+    mismo razonamiento por el que la caché de las casillas es por módulo.
+
+    ⚠️ SOLO CAMBIAN TEXTO Y ETIQUETA; LOS WIDGETS NO SE RECONSTRUYEN (D101). El
+    número de filas de cada módulo no depende del conjunto de datos —sale de
+    config, no de la Base— así que las filas que hay son las mismas y basta con
+    reescribir lo que dicen. Reconstruirlos volvería a abrir el fallo MUDO que
+    D101 cerró: un widget recreado nace con su valor por defecto mientras la
+    caché de idempotencia sigue creyendo haber pintado el anterior.
+
+    LA GUARDA DE LONGITUD ES LA MISMA DE construir_controles_modulo, y hace
+    falta aquí por el mismo motivo: si _filas_modulo devolviera de pronto otro
+    número de filas, esto escribiría sobre tags que no existen o dejaría filas
+    sin tocar, y en el segundo caso sin ningún error.
+    """
+    global _textos_dataset_pintados
+
+    dataset = estados.app.dataset
+    if dataset == _textos_dataset_pintados:
+        return
+    if not dpg.does_item_exist("txt_arquitectura"):
+        return                     # la barra global todavía no existe
+
+    dpg.set_value("txt_arquitectura", notacion_arquitectura(dataset))
+
+    base = config.ARQUITECTURA_BASE_POR_DATASET[dataset]
+    for clave in config.MODULOS_DISPONIBLES:
+        if not dpg.does_item_exist(f"chk_{clave}_0"):
+            return                 # construir_controles_modulo no ha corrido
+        filas, _, _ = _filas_modulo(clave, base)
+        if len(filas) != len(orq.motor.seleccion_modulo[clave]):
+            raise RuntimeError(
+                f"_sincronizar_textos_dataset: {clave!r} tiene {len(filas)} "
+                f"filas con el conjunto {dataset!r} y "
+                f"{len(orq.motor.seleccion_modulo[clave])} entradas de "
+                f"selección en enjambre.py. El número de filas de un módulo "
+                f"no debe depender del conjunto de datos.")
+        for i, (etiqueta, derecha) in enumerate(filas):
+            dpg.configure_item(f"chk_{clave}_{i}", label=etiqueta)
+            tag_der = f"txt_der_{clave}_{i}"
+            if derecha is not None and dpg.does_item_exist(tag_der):
+                dpg.set_value(tag_der, derecha)
+
+    _textos_dataset_pintados = dataset
+
+
+def _sincronizar_combo_dataset():
+    """D178 — Refleja en el desplegable de la barra global cuál es el conjunto
+    de datos vigente. La llama sincronizar_controles una vez por fotograma.
+
+    EL VALOR A MOSTRAR ES EL PENDIENTE SI LO HAY, Y SI NO EL CARGADO. Durante
+    el fotograma que va entre el clic y la carga, estados.app.dataset todavía
+    dice el anterior; escribirlo devolvería el desplegable a su valor viejo
+    justo en el fotograma en que el alumno acaba de elegir, y lo que vería es
+    su elección deshaciéndose sola un instante antes de que la ventana se
+    congele.
+
+    SE COMPARA CONTRA EL WIDGET, con dpg.get_value, Y NO CONTRA UNA CACHÉ.
+    Mismo motivo que las casillas de Panel 3 (D162): quien cambia el widget es
+    la mano del alumno, no este código, así que una caché sobre el estado no se
+    entera de un cambio que el estado no llegó a registrar. El caso concreto:
+    elegir el conjunto que YA está cargado. pedir_dataset no anota nada y no
+    hay estado que cambie, pero el widget sí cambió si venía mostrando otra
+    cosa; sin comparar contra él, se quedaría mintiendo.
+
+    La razón de D150 para no comparar contra el widget —no pelear con la mano
+    del alumno mientras arrastra— no aplica: un desplegable no se arrastra."""
+    if not dpg.does_item_exist("combo_dataset"):
+        return
+    valor = orq.motor.dataset_pendiente or estados.app.dataset
+    if dpg.get_value("combo_dataset") != valor:
+        dpg.set_value("combo_dataset", valor)
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -470,10 +572,14 @@ def sincronizar_controles():
     (D123): se conectaron en D122 y con ellos se mueven el resaltado y el juego
     de casillas de Panel 3. LAS CASILLAS DE ESE JUEGO TAMBIÉN, desde D161, por
     _sincronizar_casillas_modulo, con una excepción a la caché que explica su
-    docstring (D162). Los CUATRO controles restantes del armazón —los de la
-    barra global— siguen fuera, y es correcto: están deshabilitados y sus
-    valores no cambian, así que no hay nada que repintar. Entran en esta función
-    en cuanto alguno se conecte."""
+    docstring (D162). EL DESPLEGABLE DE CONJUNTO DE DATOS, desde D178, por
+    _sincronizar_combo_dataset, y con él los textos que dependen del conjunto
+    (D180): la notación de la barra global y las etiquetas de Panel 3.
+
+    LOS TRES CONTROLES QUE QUEDAN DEL ARMAZÓN —la barra de tamaño de conjunto,
+    la semilla y su dado— siguen fuera, y es correcto: están deshabilitados y
+    sus valores no cambian, así que no hay nada que repintar. Entran en esta
+    función en cuanto alguno se conecte."""
     global _ultima_etiqueta_btn, _ultimo_show_reiniciar
 
     # El espaciador del logo, que depende del ancho REAL de los controles de la
@@ -495,6 +601,10 @@ def sincronizar_controles():
     _sincronizar_tiempo_restante()
     # Las miniaturas de modelo de los controles de módulo (D155-D157).
     _sincronizar_miniaturas()
+    # El desplegable de conjunto de datos de la barra global (D178).
+    _sincronizar_combo_dataset()
+    # Los textos que dependen del conjunto de datos (D180).
+    _sincronizar_textos_dataset()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -791,7 +901,13 @@ def construir_controles_modulo():
                                      tag=f"txt_acc_{clave}_{i}")
                     if derecha is not None:
                         dpg.add_spacer(width=8)
-                        dpg.add_text(derecha, color=config.COLOR_ATENUADO)
+                        # D180 — CON TAG, que hasta ahora no tenía: este texto
+                        # es la notación de la variante y depende del conjunto
+                        # de datos, así que hay que poder reescribirlo. Solo lo
+                        # llevan las filas que tienen texto a la derecha; las
+                        # de Kernel y Pooling no lo tienen y no lo necesitan.
+                        dpg.add_text(derecha, tag=f"txt_der_{clave}_{i}",
+                                     color=config.COLOR_ATENUADO)
                     # D162 — el recuento nace vacío; lo escribe
                     # _sincronizar_casillas_modulo.
                     if i == 0 and recuento and recuento_en_fila:
@@ -1239,9 +1355,14 @@ def notacion_arquitectura(dataset: str) -> str:
     con GPU: aparece en clase, en la de otro. Se lee de `estados.app`, que es
     quien detectó el dispositivo al arrancar.
 
-    Se escribe UNA VEZ al construir la barra y no pasa por
-    `sincronizar_controles`: el dispositivo no cambia durante la sesión, así que
-    no hay nada que repintar.
+    ⚠️ ESTO DECÍA QUE SE ESCRIBE UNA VEZ Y NO PASA POR `sincronizar_controles`,
+    porque el dispositivo no cambia durante la sesión. LO QUE NO CAMBIA EN LA
+    SESIÓN ES EL DISPOSITIVO, NO EL CONJUNTO DE DATOS, y este texto depende de
+    los dos: el número de clases y el tamaño de la capa FC salen de
+    ARQUITECTURA_BASE_POR_DATASET. Desde D178 el conjunto sí cambia, así que
+    desde D180 este texto se repinta por fotograma desde el estado, en
+    `_sincronizar_textos_dataset`, con caché sobre el nombre del conjunto
+    (D95).
     """
     base = config.ARQUITECTURA_BASE_POR_DATASET[dataset]
     f = config.FLECHA_NOTACION
@@ -1254,9 +1375,27 @@ def notacion_arquitectura(dataset: str) -> str:
     return f.join(partes) + f" · {config.OPTIMIZADOR_NOMBRE} · {disp}"
 
 
+def _cb_combo_dataset(sender, app_data, user_data):
+    """D178 — El desplegable de conjunto de datos de la barra global. app_data
+    es el nombre elegido. Llama al motor directamente, que desde D118 es lo
+    permitido: los callbacks corren en el hilo del bucle de dibujo.
+
+    NO HACE LA BARRERA DE ESTADO QUE HACEN LAS CASILLAS (D161), y es
+    deliberado: cambiar de conjunto de datos SÍ está permitido en RUNNING, y lo
+    que hace entonces es detener el entrenamiento y avisar, igual que cambiar
+    de módulo (D120). La barrera de las casillas existía porque el motor
+    lanzaría; aquí no hay nada que lanzar.
+
+    Tampoco carga nada: pedir_dataset solo anota y notifica. Un callback que
+    tardara diez segundos congelaría la ventana desde dentro del propio
+    fotograma, sin haber llegado a presentar el aviso."""
+    orq.pedir_dataset(app_data)
+
+
 def _controles_barra_global():
-    """Los cuatro controles de §3.1, TODOS INERTES: se dibujan y se
-    deshabilitan. Van dentro de `grp_barra_izquierda`, que es el grupo que
+    """Los cuatro controles de §3.1. EL DESPLEGABLE DE CONJUNTO DE DATOS
+    FUNCIONA desde D178; los otros tres siguen inertes, dibujados y
+    deshabilitados. Van dentro de `grp_barra_izquierda`, que es el grupo que
     `_ajustar_spacer_barra` mide para empujar el logo a la derecha — así que
     ensanchar esto no descoloca el logo, solo le deja menos sitio.
 
@@ -1282,10 +1421,15 @@ def _controles_barra_global():
     §3.1 dice "Entero visible, no editable", y quien la cambia es el botón del
     dado.
     """
+    # D178 — EL DESPLEGABLE DE CONJUNTO DE DATOS YA NO ES INERTE: nace
+    # HABILITADO y con callback. Su callback no carga nada, solo anota la
+    # petición; la carga ocurre al principio del fotograma siguiente, para que
+    # el aviso llegue a dibujarse antes de que la ventana se congele. Ver
+    # app.pedir_dataset y el comentario del orden del bucle en main.py.
     dpg.add_combo(config.DATASETS_DISPONIBLES,
                   tag="combo_dataset",
                   default_value=estados.app.dataset,
-                  width=150, enabled=False)
+                  width=150, callback=_cb_combo_dataset)
     dpg.add_spacer(width=12)
     # D100 — EL REPARTO ES UN TEXTO CON LOS TAMAÑOS REALES, NO UN DESLIZADOR.
     # Nace VACÍO y lo rellena `_sincronizar_reparto` en cuanto los conjuntos
@@ -2723,6 +2867,14 @@ def _sincronizar_deslizador():
 
 _clases_pobladas = None            # nº de clases con que se pobló el carrete;
                                    # None = todavía sin poblar
+_dataset_poblado = None            # D179 — NOMBRE del conjunto con que se
+                                   # pobló. Es el disparador del repoblado, y
+                                   # el nº de clases NO SERVIRÍA: Fashion-MNIST
+                                   # y MNIST tienen diez las dos, así que pasar
+                                   # de uno a otro dejaría el carrete con las
+                                   # miniaturas del anterior — diez imágenes
+                                   # perfectamente plausibles, del conjunto
+                                   # equivocado.
 _clases_con_imagen = frozenset()   # índices que tienen textura; el resto son
                                    # clases sin imagen (D52) y su clic se ignora
 _rejilla_carrete = None            # RejillaCeldas vigente, o None si no cabe
@@ -2752,16 +2904,25 @@ def construir_contenedor_carrete():
 
     ⚠️ LO QUE ESTO NO CUBRE. Si la lista de dibujo del enjambre se recreara con
     la galería ya montada, `before` la pondría justo encima del deslizador, es
-    decir DEBAJO de la galería. Hoy no ocurre: la lista solo se recrea al
-    cambiar la firma del enjambre, y ningún control cambia todavía de módulo
-    ni de conjunto de datos. Ese día habrá que decidirlo.
+    decir DEBAJO de la galería. ESE DÍA LLEGÓ —los botones de módulo desde
+    D122 y el desplegable de conjunto desde D178 cambian la firma cuantas veces
+    se quiera— y la respuesta fue D124: la lista de dibujo del enjambre NO se
+    recrea, solo se le borran los hijos. La del carrete hace lo mismo desde
+    D179, por este mismo motivo.
     """
     dpg.add_group(tag=config.TAG_CONTENEDOR_CARRETE, parent=config.TAG_PANEL1)
 
 
 def _poblar_carrete():
-    """D110 — crea UNA textura ESTÁTICA por clase con imagen, la lista de
-    dibujo del carrete y su manejador de clic. UNA SOLA VEZ por sesión.
+    """D110 y D179 — crea UNA textura ESTÁTICA por clase con imagen, la lista
+    de dibujo del carrete y su manejador de clic. UNA VEZ POR CONJUNTO DE
+    DATOS: al arrancar, y otra vez cada vez que el conjunto cambia.
+
+    ⚠️ ESTO DECÍA "UNA SOLA VEZ POR SESIÓN", y D179 lo cambió. Valía mientras
+    el desplegable de conjunto de datos era inerte; desde D178 el alumno puede
+    cambiar de conjunto cuantas veces quiera, y con cada cambio las imágenes
+    del carrete son otras, y pueden ser otras tantas — veintiséis con
+    EMNIST-Letters frente a diez con los otros tres.
 
     POR QUÉ NO AL CONSTRUIR LA VENTANA: las imágenes del carrete todavía no
     existen. main.py llama a app.arrancar() después de
@@ -2770,9 +2931,21 @@ def _poblar_carrete():
     contenedor nace vacío y esto corre en el primer fotograma en que el
     carrete existe.
 
-    NADA DE LO QUE SE CREA AQUÍ SE DESTRUYE NI SE RECREA, así que el alias que
-    no se libera (I26) no puede darse. Estáticas y no dinámicas porque una
-    imagen del carrete no cambia en toda la sesión.
+    QUÉ SOBREVIVE Y QUÉ NO, que es el patrón de la rejilla (D124): la LISTA DE
+    DIBUJO y su REGISTRO DE MANEJADORES se crean una vez y sobreviven a todos
+    los cambios, porque ninguno de los dos depende del conjunto —el tamaño de
+    la lista lo fija el bloque de geometría en cada redibujado, y el manejador
+    es UNO para toda la lista, no uno por miniatura—; las TEXTURAS y su
+    REGISTRO sí se borran y se rehacen, porque son las imágenes.
+
+    ⚠️ Y POR ESO ESTA FUNCIÓN YA NO ESTÁ A SALVO DEL ALIAS QUE NO SE LIBERA
+    (I26). Las texturas `tex_carrete_{i}` y el registro se recrean con el MISMO
+    tag en la MISMA pasada, que es exactamente lo que revienta con "Alias
+    already exists". De ahí que _liberar_alias vaya DESPUÉS del borrado y nunca
+    antes: delete_item no suelta el alias en el acto.
+
+    Estáticas y no dinámicas porque una imagen del carrete no cambia mientras
+    el conjunto sea el mismo, y cuando cambia se rehacen todas.
 
     NO HAY ARITMÉTICA NUEVA. El fondo sale de app.fondo_imagen_carrete, y el
     RGBA de visual.rgba_celda con el mapa a None y calculado=True, que compone
@@ -2784,7 +2957,22 @@ def _poblar_carrete():
     Las clases sin imagen (D52) no tienen textura y su índice queda FUERA de
     _clases_con_imagen, que es lo que consulta el manejador de clic.
     """
-    global _clases_pobladas, _clases_con_imagen
+    global _clases_pobladas, _clases_con_imagen, _dataset_poblado
+
+    # D179 — las texturas del conjunto anterior, si las había. Los tags a
+    # liberar se anotan ANTES de borrar nada, porque después _clases_con_imagen
+    # queda vacío y ya no habría de dónde sacarlos; el registro entra en la
+    # lista por derecho propio, porque también se recrea con su mismo tag.
+    if _dataset_poblado is not None:
+        tags_alias = [f"tex_carrete_{i}" for i in sorted(_clases_con_imagen)]
+        tags_alias.append(TAG_REGISTRO_CARRETE)
+        if dpg.does_item_exist(TAG_REGISTRO_CARRETE):
+            dpg.delete_item(TAG_REGISTRO_CARRETE)
+        _liberar_alias(tags_alias)
+        # Las miniaturas y el borde son hijos de la lista de dibujo, que
+        # sobrevive; sus primitivas no, porque apuntan a texturas ya muertas.
+        if dpg.does_item_exist(TAG_DRAWLIST_CARRETE):
+            dpg.delete_item(TAG_DRAWLIST_CARRETE, children_only=True)
 
     n = len(orq.motor.imagenes_carrete)
     lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
@@ -2800,16 +2988,25 @@ def _poblar_carrete():
             dpg.add_static_texture(ancho, alto, rgba, tag=f"tex_carrete_{i}")
             con_imagen.add(i)
 
-    dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_CARRETE,
-                     parent=config.TAG_CONTENEDOR_CARRETE)
-    # El clic va sobre la lista de dibujo ENTERA, igual que en el enjambre: las
-    # miniaturas son primitivas de dibujo y no tienen manejadores propios.
-    with dpg.item_handler_registry(tag=TAG_HANDLERS_CARRETE):
-        dpg.add_item_clicked_handler(callback=_cb_clic_carrete)
-    dpg.bind_item_handler_registry(TAG_DRAWLIST_CARRETE, TAG_HANDLERS_CARRETE)
+    # D179 — LA LISTA DE DIBUJO Y EL MANEJADOR, SOLO LA PRIMERA VEZ. Rehacerlos
+    # en cada cambio de conjunto costaría las dos cosas que D124 midió en la
+    # rejilla: el contenedor del carrete fija el orden de Panel 1 (D109) y una
+    # lista recreada aterrizaría en otro sitio, y los dos tags volverían a
+    # chocar con el alias que no se libera.
+    if not dpg.does_item_exist(TAG_DRAWLIST_CARRETE):
+        dpg.add_drawlist(width=1, height=1, tag=TAG_DRAWLIST_CARRETE,
+                         parent=config.TAG_CONTENEDOR_CARRETE)
+        # El clic va sobre la lista de dibujo ENTERA, igual que en el enjambre:
+        # las miniaturas son primitivas de dibujo y no tienen manejadores
+        # propios.
+        with dpg.item_handler_registry(tag=TAG_HANDLERS_CARRETE):
+            dpg.add_item_clicked_handler(callback=_cb_clic_carrete)
+        dpg.bind_item_handler_registry(TAG_DRAWLIST_CARRETE,
+                                       TAG_HANDLERS_CARRETE)
 
     _clases_con_imagen = frozenset(con_imagen)
     _clases_pobladas = n
+    _dataset_poblado = estados.app.dataset
 
 
 def _cb_clic_carrete(sender, app_data, user_data):
@@ -2846,7 +3043,12 @@ def _sincronizar_carrete():
 
     Tres motivos para hacer algo, separados porque cuestan cosas distintas:
 
-    - el carrete existe y todavía no está poblado → se puebla, una vez.
+    - el carrete existe y todavía no está poblado, o el conjunto de datos ya
+      no es el que se pobló (D179) → se puebla. Lo segundo invalida además las
+      tres cachés de geometría y borde, para que el fotograma vuelva a
+      calcular los rectángulos y a redibujarlo todo: el número de clases pudo
+      cambiar —veintiséis con EMNIST-Letters frente a diez—, así que la
+      rejilla anterior ya no describe nada.
     - cambió el ancho CONCEDIDO de Panel 1 → se recalculan los rectángulos y
       se redibujan las miniaturas. Se compara contra la medida pintada, con el
       mismo recurso que el bloque (2-ter) de _sincronizar_rejilla (I25).
@@ -2861,9 +3063,15 @@ def _sincronizar_carrete():
     if orq.motor.imagenes_carrete is None:
         return
 
-    # (1) Poblado único.
-    if _clases_pobladas is None:
+    # (1) Poblado inicial, y repoblado al cambiar de conjunto (D179). El
+    # disparador es el NOMBRE y no el número de clases: ver _dataset_poblado.
+    if _clases_pobladas is None or _dataset_poblado != estados.app.dataset:
         _poblar_carrete()
+        # Las tres cachés dejan de ser verdad a la vez: los rectángulos son de
+        # otra cantidad de miniaturas y el borde se fue con las primitivas.
+        _rejilla_carrete = None
+        _medida_carrete_pintada = None
+        _activa_pintada = None
 
     # (2) Geometría. El ancho útil es el de la franja del enjambre y se pide a
     # la misma función, para que el descuento del margen del panel viva en un
