@@ -222,7 +222,14 @@ accuracy_test y la tabla de ranking—, y con ella PANEL 4 ESTÁ COMPLETO**: sus
 cinco pestañas son Resumen, Tiempos, Acc y parámetros, Mejores y Ranking. La
 disposición de las dos últimas es PROVISIONAL (D176), la tabla solo se ve en
 CONVERGED, y los colores del histograma siguen el vocabulario de estado (D85)
-y no §10.3. **Lo siguiente, por decidir.** Las
+y no §10.3. **EL SELECTOR DE CONJUNTO DE DATOS ESTÁ CONECTADO, en `1ef9425`
+(D178–D182)**: el cambio se pide en un fotograma y se hace al principio del
+siguiente, con un aviso de carga dibujado en medio (D178); el carrete se
+repuebla (D179); la notación de la barra y los textos de Panel 3 se repintan
+(D180); y el conjunto de datos es el sexto campo de la firma del enjambre
+(D181). El carrete de veintiséis clases de EMNIST-Letters **ya se ha visto** y
+se queda sin scroll (D182). **Del armazón de controles solo sigue inerte el
+botón del dado de la semilla.** **Lo siguiente, por decidir.** Las
 cuatro subtareas de Panel 2: (a) marco, ejes y curva de J_train, en `83ccc2b` y
 `5d86ffd` (D125–D134); (b) curvas de test y su casilla, en `e8ca99d`
 (D137–D139); (c) la línea de la época inspeccionada y J*, en `0ab5c63`
@@ -258,22 +265,17 @@ nacer desde D137), el deslizador de épocas máximas (D149–D151) y, desde §5.
 **las casillas por módulo de Panel 3** (D158–D163): un clic cambia qué modelos
 se construyen. La selección de cada módulo dura toda la sesión y vive en
 `motor.seleccion_modulo` (D158); las reglas están en `enjambre.py` (D159), no
-copiadas en la interfaz. **Sigue inerte la barra global** (D94–D100), con el
-aviso del recorte por hardware (D103–D105, I31). Las miniaturas de modelo de
+copiadas en la interfaz. **De la barra global ya solo sigue inerte el dado de
+la semilla** (D94–D100), con el aviso del recorte por hardware (D103–D105,
+I31). Las miniaturas de modelo de
 Panel 3, aplazadas por D106, **se hicieron** en `ca00711` (D155), y desde D160
 se emparejan por el campo `"variante"` de cada modelo, no por su id.
 
-⚠️ **UNA COSA SE PAGA EL DÍA QUE SE CONECTE EL SELECTOR DE CONJUNTO DE DATOS**,
-y no avisa antes: el carrete de veintiséis clases de EMNIST-Letters, que **no se
-ha visto nunca** (D110). Las otras tres que este aviso enumeraba se pagaron al
-conectar los módulos y están resueltas: el alias que no se libera en la rejilla
-(I26) y la rejilla debajo de la galería (D109), las dos por D124, y el cargador
-aumentado (I32), por D121.
-
-⚠️ **UNA INCIDENCIA VIVA de la primera tanda del armazón, con la causa sin
-establecer**: el desplegable de conjunto de datos **sigue mostrando un solo
-elemento** (I28), con el cableado comprobado. La del botón del módulo activo que
-no se distinguía (I29) está **cerrada por síntoma y no por causa**.
+**Dos incidencias del armazón están CERRADAS POR SÍNTOMA Y NO POR CAUSA**, y
+conviene saberlo antes de fiarse de ellas: la del desplegable que mostraba un
+solo elemento (I28), porque habilitándolo salen los cuatro conjuntos pero qué
+hacía Dear PyGui con él deshabilitado no está establecido; y la del botón del
+módulo activo que no se distinguía (I29).
 
 Lo que quedó **fuera de §4.4 y es subtarea propia, no deuda**: el sub-panel del
 autoencoder, porque el paquete visual no transporta la reconstrucción, y el
