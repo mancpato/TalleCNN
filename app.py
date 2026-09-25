@@ -11,6 +11,7 @@ nada de aquí; quien ensambla la petición es este archivo.
 """
 
 import queue
+import random
 import threading
 import time
 
@@ -101,6 +102,11 @@ class EstadoMotor:
         # ese sigue siendo estados.app.dataset, y este campo vuelve a None en
         # cuanto la petición se atiende.
         self.dataset_pendiente = None
+        # D187 — lo mismo para el dado de la semilla: la semilla que eligió
+        # pedir_semilla y todavía no se ha aplicado, o None. La consume
+        # procesar_cambio_semilla en el fotograma siguiente. La semilla vigente
+        # sigue siendo self.semilla.
+        self.semilla_pendiente = None
 
         # Hilo de entrenamiento (D19) y su señal de parada cooperativa.
         self.hilo = None
@@ -211,30 +217,10 @@ def cargar_dataset(entre_fases=None):
     motor.mu = mu
     motor.sigma = sigma
 
-    # D171 — LOS CARGADORES ANTERIORES SE CIERRAN ANTES DE PERDERLOS. Con
-    # persistent_workers sus procesos de carga siguen vivos mientras exista el
-    # cargador, y las tres asignaciones de más abajo son la última referencia
-    # que queda a los de antes. D178 — ESE DÍA LLEGÓ: desde que el selector de
-    # conjunto de datos funciona, procesar_cambio_dataset llama aquí en cada
-    # cambio, y este es el sitio donde se sabe qué cargadores se están
-    # perdiendo. Son ocho procesos, o doce si el módulo activo es Variantes o
-    # se pasó por él, porque entonces el cargador aumentado también está vivo.
-    _cerrar_cargadores()
-
-    necesita_aug = motor.modulo_activo == "variantes"
-    loader_train, loader_train_aug, loader_test = datos.preparar_loaders(
-        nombre, motor.semilla,
-        batch_size=config.BATCH_SIZE_DEFECTO,
-        necesita_aug=necesita_aug,
-        dispositivo=dispositivo,
-        n_train=config.N_TRAIN_DEFECTO,
-    )
-    motor.loader_train = loader_train
-    motor.loader_train_aug = loader_train_aug
-    motor.loader_test = loader_test
-    motor.dataset_test = loader_test.dataset
-    if entre_fases is not None:
-        entre_fases()                    # D185
+    # D187 — los cargadores, en su propia función para que el dado de la
+    # semilla los rehaga sin repetir el resto de la carga. Mismo punto y mismo
+    # entre_fases que cuando el tramo vivía aquí.
+    _preparar_cargadores(entre_fases)
 
     # D167 — se construye DESDE loader_train.dataset, que es el Subset ya
     # recortado a N_TRAIN_DEFECTO, y no desde el nombre del conjunto de datos:
@@ -251,8 +237,14 @@ def cargar_dataset(entre_fases=None):
     # LA PASADA CUESTA ~0.3 s Y SE PAGA AQUÍ, UNA VEZ, en el arranque que ya
     # bloquea unos segundos: a cambio desaparecen las cuatro por época que
     # costaba reconstruirla. Ver datos.crear_lotes_medicion.
+    #
+    # D188 — CON SEMILLA_DEFECTO Y NO CON motor.semilla, como ya decía el
+    # comentario de D167 en config.py. Es el instrumento de medida: si cambiara
+    # con el dado, parte de la diferencia entre dos corridas vendría de medir
+    # con otras imágenes y no de lo que aprendieron los modelos.
     motor.lotes_medicion = datos.crear_lotes_medicion(
-        loader_train.dataset, config.BATCH_SIZE_DEFECTO, motor.semilla)
+        motor.loader_train.dataset, config.BATCH_SIZE_DEFECTO,
+        config.SEMILLA_DEFECTO)
     if entre_fases is not None:
         entre_fases()                    # D185
 
@@ -286,6 +278,45 @@ def cargar_dataset(entre_fases=None):
     # segundos por su cuenta, y añadirle unos más donde el usuario ya espera no
     # cambia nada de lo que ve. Ver datos.calentar_cargador.
     _calentar_cargadores(entre_fases)
+
+
+def _preparar_cargadores(entre_fases=None):
+    """D187 — Cierra los cargadores anteriores, construye los nuevos con
+    motor.semilla para el conjunto de datos activo y los deja en el motor.
+    Después llama a entre_fases (D185).
+
+    SALE DE cargar_dataset PARA QUE EL DADO LA USE SOLA. La semilla fija el
+    barajado de loader_train (datos.crear_dataloaders), así que una semilla
+    nueva pide cargadores nuevos; pero no un carrete ni unos lotes de medición
+    nuevos, que siguen en cargar_dataset. Allí se llama en el mismo punto donde
+    estaba este tramo, así que la carga no cambia de orden.
+
+    En Variantes, datos.preparar_loaders reconstruye también el cargador
+    aumentado, con la misma semilla."""
+    # D171 — LOS CARGADORES ANTERIORES SE CIERRAN ANTES DE PERDERLOS. Con
+    # persistent_workers sus procesos de carga siguen vivos mientras exista el
+    # cargador, y las tres asignaciones de más abajo son la última referencia
+    # que queda a los de antes. D178 — ESE DÍA LLEGÓ: desde que el selector de
+    # conjunto de datos funciona, procesar_cambio_dataset llama aquí en cada
+    # cambio, y este es el sitio donde se sabe qué cargadores se están
+    # perdiendo. Son ocho procesos, o doce si el módulo activo es Variantes o
+    # se pasó por él, porque entonces el cargador aumentado también está vivo.
+    _cerrar_cargadores()
+
+    necesita_aug = motor.modulo_activo == "variantes"
+    loader_train, loader_train_aug, loader_test = datos.preparar_loaders(
+        estados.app.dataset, motor.semilla,
+        batch_size=config.BATCH_SIZE_DEFECTO,
+        necesita_aug=necesita_aug,
+        dispositivo=estados.app.dispositivo,
+        n_train=config.N_TRAIN_DEFECTO,
+    )
+    motor.loader_train = loader_train
+    motor.loader_train_aug = loader_train_aug
+    motor.loader_test = loader_test
+    motor.dataset_test = loader_test.dataset
+    if entre_fases is not None:
+        entre_fases()                    # D185
 
 
 def _calentar_cargadores(entre_fases=None):
@@ -561,6 +592,77 @@ def procesar_cambio_dataset(entre_fases=None):
 
     if habia_epocas:
         estados.notificar(estados.MSG_BARRA_DETENIDA)
+
+
+# ── El dado de la semilla (§3.1 — D187) ─────────────────────────────────────
+
+def pedir_semilla():
+    """D187 — ANOTA una semilla nueva para el dado de la barra global y avisa;
+    NO rehace nada. Lo hace procesar_cambio_semilla en el fotograma siguiente,
+    por lo mismo que pedir_dataset (D178): rehacer los cargadores tarda unos
+    segundos, y el aviso tiene que llegar a dibujarse antes.
+
+    SOLO EN IDLE. Fuera de IDLE no hace nada: cambiar la semilla a mitad de un
+    experimento tiraría lo entrenado, y para cambiarla después de uno se
+    reinicia primero. El botón está deshabilitado fuera de IDLE, pero
+    deshabilitar no bloquea la interacción en Dear PyGui (I27), así que la
+    barrera es esta. Tampoco hace nada si el hilo de entrenamiento sigue vivo.
+
+    LA SEMILLA SALE DE random, EL DE PYTHON, Y NO DE torch: elegirla no debe
+    consumir el generador global de torch, que es el estado que la semilla
+    existe para fijar. Se repite hasta que sea distinta de la actual, para que
+    el clic siempre cambie algo."""
+    if not estados.app.en_estado(estados.IDLE):
+        return
+    if motor.hilo is not None and motor.hilo.is_alive():
+        return
+    nueva = motor.semilla
+    while nueva == motor.semilla:
+        nueva = random.randint(config.SEMILLA_MIN, config.SEMILLA_MAX)
+    motor.semilla_pendiente = nueva
+    estados.notificar(estados.MSG_SEMILLA_NUEVA.format(semilla=nueva))
+
+
+def procesar_cambio_semilla(entre_fases=None):
+    """D187 — Atiende la semilla que pedir_semilla dejó anotada: la escribe,
+    rehace los cargadores y regenera el enjambre. La llama main.py al principio
+    del bucle, justo detrás de procesar_cambio_dataset y antes de
+    run_callbacks, por lo mismo que aquélla: entre el clic y el trabajo se ha
+    dibujado un fotograma con el aviso.
+
+    EL CAMPO SE VACÍA ANTES DE NADA, como en procesar_cambio_dataset: si algo
+    falla, la petición no se reintenta en cada fotograma.
+
+    SI YA NO ESTAMOS EN IDLE, O EL HILO SIGUE VIVO, SE DESCARTA Y SE AVISA. El
+    caso es pulsar el dado y Entrenar dentro del mismo fotograma: run_callbacks
+    ejecuta los dos, el segundo arranca el entrenamiento, y regenerar ahora
+    tiraría el enjambre bajo los pies del hilo.
+
+    QUÉ SE REHACE Y QUÉ NO. La semilla fija la inicialización de los modelos
+    (generar_enjambre la siembra) y el barajado de loader_train
+    (datos.crear_dataloaders): por eso se rehacen los cargadores —en Variantes
+    también el aumentado, que datos.preparar_loaders reconstruye con la semilla
+    nueva— y el enjambre. NO se rehacen el carrete, que no depende de la
+    semilla, ni los lotes de medición, que usan siempre SEMILLA_DEFECTO
+    (D188)."""
+    if motor.semilla_pendiente is None:
+        return
+
+    nueva = motor.semilla_pendiente
+    motor.semilla_pendiente = None
+
+    if (not estados.app.en_estado(estados.IDLE)
+            or (motor.hilo is not None and motor.hilo.is_alive())):
+        estados.notificar(estados.MSG_CAMBIO_IGNORADO)
+        return
+
+    anterior = motor.semilla
+    motor.semilla = nueva
+    _preparar_cargadores(entre_fases)
+    _calentar_cargadores(entre_fases)
+    regenerar_enjambre()
+    estados.resetear()
+    print(f"[semilla] {anterior} → {nueva}")
 
 
 # ── Hilo de entrenamiento (§4.0.c — D19, D30, D31) ──────────────────────────

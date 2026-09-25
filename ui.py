@@ -136,6 +136,10 @@ _texto_tiempo_restante = None
 # _sincronizar_casillas_modulo.
 _casillas_enabled_pintado = {}
 _recuentos_pintados = {}
+# D187 — lo último aplicado al dado de la semilla (si está habilitado) y al
+# texto de la semilla (el valor escrito). None = todavía nada.
+_ultimo_enabled_semilla = None
+_ultima_semilla_pintada = None
 
 # Ancho de `grp_barra_izquierda` con el que se calculó por última vez el
 # espaciador que empuja el logo a la derecha. None = todavía ninguno.
@@ -537,6 +541,38 @@ def _sincronizar_combo_dataset():
         dpg.set_value("combo_dataset", valor)
 
 
+def _texto_semilla(semilla: int) -> str:
+    """El texto de la semilla en la barra global. Un solo sitio para el
+    formato, que usan la construcción y _sincronizar_semilla."""
+    return f"semilla: {semilla}"
+
+
+def _sincronizar_semilla():
+    """D187 — Refleja en la barra global la semilla vigente y si el dado está
+    habilitado. La llama sincronizar_controles una vez por fotograma, con la
+    disciplina de D95: repintar desde el estado, con caché.
+
+    - EL DADO SE HABILITA SOLO EN IDLE, con caché sobre el booleano, como el
+      deslizador de épocas máximas (D150). Deshabilitarlo no es la barrera,
+      porque no bloquea la interacción (I27): la barrera está en
+      app.pedir_semilla.
+    - EL TEXTO SE ESCRIBE DESDE orq.motor.semilla, con caché sobre el valor y
+      sin reconstruir el widget. Aquí no hace falta comparar contra el widget
+      como en el desplegable (D178): el texto no lo cambia la mano del alumno,
+      solo este código."""
+    global _ultimo_enabled_semilla, _ultima_semilla_pintada
+    if dpg.does_item_exist("btn_semilla"):
+        habilitado = estados.app.en_estado(estados.IDLE)
+        if habilitado != _ultimo_enabled_semilla:
+            dpg.configure_item("btn_semilla", enabled=habilitado)
+            _ultimo_enabled_semilla = habilitado
+    if dpg.does_item_exist("txt_semilla"):
+        semilla = orq.motor.semilla
+        if semilla != _ultima_semilla_pintada:
+            dpg.set_value("txt_semilla", _texto_semilla(semilla))
+            _ultima_semilla_pintada = semilla
+
+
 def sincronizar_controles():
     """Refleja estados.app.estado en los dos botones de Panel 3 (D44): la
     etiqueta del botón principal y la visibilidad del secundario 'Reiniciar'
@@ -574,12 +610,11 @@ def sincronizar_controles():
     _sincronizar_casillas_modulo, con una excepción a la caché que explica su
     docstring (D162). EL DESPLEGABLE DE CONJUNTO DE DATOS, desde D178, por
     _sincronizar_combo_dataset, y con él los textos que dependen del conjunto
-    (D180): la notación de la barra global y las etiquetas de Panel 3.
+    (D180): la notación de la barra global y las etiquetas de Panel 3. EL DADO
+    Y EL TEXTO DE LA SEMILLA, desde D187, por _sincronizar_semilla.
 
-    LOS TRES CONTROLES QUE QUEDAN DEL ARMAZÓN —la barra de tamaño de conjunto,
-    la semilla y su dado— siguen fuera, y es correcto: están deshabilitados y
-    sus valores no cambian, así que no hay nada que repintar. Entran en esta
-    función en cuanto alguno se conecte."""
+    El reparto de la barra global es un texto (D100) y lo escribe
+    _sincronizar_reparto, justo abajo."""
     global _ultima_etiqueta_btn, _ultimo_show_reiniciar
 
     # El espaciador del logo, que depende del ancho REAL de los controles de la
@@ -605,6 +640,8 @@ def sincronizar_controles():
     _sincronizar_combo_dataset()
     # Los textos que dependen del conjunto de datos (D180).
     _sincronizar_textos_dataset()
+    # El dado y el texto de la semilla (D187).
+    _sincronizar_semilla()
 
     etiqueta = estados.ETIQUETA_BOTON[estados.app.estado]
     if etiqueta != _ultima_etiqueta_btn:
@@ -1392,10 +1429,19 @@ def _cb_combo_dataset(sender, app_data, user_data):
     orq.pedir_dataset(app_data)
 
 
+def _cb_dado(sender, app_data, user_data):
+    """D187 — El dado de la semilla de la barra global. Solo llama a
+    app.pedir_semilla, que anota la semilla nueva y avisa; la carga la hace
+    app.procesar_cambio_semilla al principio del fotograma siguiente. La
+    barrera de estado también está allí, porque el botón deshabilitado todavía
+    puede recibir el clic (I27)."""
+    orq.pedir_semilla()
+
+
 def _controles_barra_global():
     """Los cuatro controles de §3.1. EL DESPLEGABLE DE CONJUNTO DE DATOS
-    FUNCIONA desde D178; los otros tres siguen inertes, dibujados y
-    deshabilitados. Van dentro de `grp_barra_izquierda`, que es el grupo que
+    FUNCIONA desde D178, y EL DADO DE LA SEMILLA desde D187; el reparto es un
+    texto (D100). Van dentro de `grp_barra_izquierda`, que es el grupo que
     `_ajustar_spacer_barra` mide para empujar el logo a la derecha — así que
     ensanchar esto no descoloca el logo, solo le deja menos sitio.
 
@@ -1417,7 +1463,7 @@ def _controles_barra_global():
     coincidir en cuanto alguien cambie una constante.
 
     La semilla se LEE del motor por la frontera ui → app, que es la permitida.
-    Es un texto y no un campo editable, y lo seguirá siendo cuando se conecte:
+    Es un texto y no un campo editable, y lo sigue siendo con el dado conectado:
     §3.1 dice "Entero visible, no editable", y quien la cambia es el botón del
     dado.
     """
@@ -1436,13 +1482,15 @@ def _controles_barra_global():
     # estén cargados; ver allí el porqué de las dos cosas.
     dpg.add_text("", tag="txt_reparto", color=config.COLOR_TEXTO)
     dpg.add_spacer(width=12)
-    dpg.add_text(f"semilla: {orq.motor.semilla}", tag="txt_semilla",
+    dpg.add_text(_texto_semilla(orq.motor.semilla), tag="txt_semilla",
                  color=config.COLOR_TEXTO)
     dpg.add_spacer(width=6)
-    # El dado de §3.1. Sin `callback=`: no hay nada que llamar todavía, y
-    # dejarlo sin conectar es más honesto que apuntarlo a una función vacía.
+    # D187 — el dado de §3.1, CONECTADO. Nace deshabilitado y lo habilita
+    # _sincronizar_semilla en IDLE; su callback solo anota la semilla nueva, y
+    # la carga ocurre al principio del fotograma siguiente, como en el
+    # desplegable. Ver app.pedir_semilla.
     dpg.add_button(tag="btn_semilla", label="Dado", width=52, height=22,
-                   enabled=False)
+                   enabled=False, callback=_cb_dado)
     dpg.add_spacer(width=12)
     dpg.add_text(notacion_arquitectura(estados.app.dataset),
                  tag="txt_arquitectura", color=config.COLOR_ATENUADO)

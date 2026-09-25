@@ -188,3 +188,7 @@ MSG_MAXIMO_MODELOS    = "Máximo {n} modelos en {disp}"
 # está comprobado en la fuente de la ventana (I17), y un aviso que se dibuja una
 # vez y desaparece es el peor sitio para descubrir que sale un cuadrado.
 MSG_CARGANDO_DATASET  = "Cargando {nombre}..."
+# D187 — el aviso del dado de la barra global, un fotograma antes de rehacer
+# los cargadores y regenerar el enjambre, por lo mismo que el de arriba. Tres
+# puntos ASCII por la misma razón (I17).
+MSG_SEMILLA_NUEVA     = "Semilla {semilla} · preparando los datos..."

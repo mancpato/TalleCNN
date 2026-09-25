@@ -19,8 +19,9 @@ import app
 def _fotograma_intermedio():
     """I36, D185 — dibuja UN fotograma entre fase y fase de la carga del
     conjunto de datos, para que la ventana conteste a GNOME mientras carga. Es
-    la función que main() pasa a app.arrancar y a app.procesar_cambio_dataset;
-    el porqué y las cifras están en app.cargar_dataset.
+    la función que main() pasa a app.arrancar, a app.procesar_cambio_dataset
+    y a app.procesar_cambio_semilla (D187); el porqué y las cifras están en
+    app.cargar_dataset.
 
     SOLO DIBUJA: no llama a dpg.run_callbacks ni a ninguna sincronización de
     ui.py. Con la gestión manual de callbacks (D118), los clics que el usuario
@@ -121,6 +122,9 @@ def main():
     #                               dibujar el aviso: el alumno vería diez
     #                               segundos de interfaz muerta sin saber por
     #                               qué;
+    #   procesar_cambio_semilla()   D187 — lo mismo para el dado de la semilla,
+    #                               justo detrás y también antes de
+    #                               run_callbacks(), por el mismo motivo;
     #   run_callbacks()             ejecuta lo que el usuario pulsó desde la
     #                               última vuelta (D118). Va por delante de
     #                               todo lo que PINTA —era la primera de la
@@ -145,6 +149,8 @@ def main():
     while dpg.is_dearpygui_running():
         # D178 — antes que nada: ver arriba. D185 — con fotogramas entre fases.
         app.procesar_cambio_dataset(entre_fases=_fotograma_intermedio)
+        # D187 — el dado de la semilla, con el mismo esquema.
+        app.procesar_cambio_semilla(entre_fases=_fotograma_intermedio)
         dpg.run_callbacks(dpg.get_callback_queue())
         estados.actualizar_notificacion()
         app.procesar_eventos()

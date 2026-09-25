@@ -1506,6 +1506,10 @@ N_TRAIN_DEFECTO = 10000   # subconjunto del train. None = train completo.
 # de operación de cierre de Milestone 3 — no queda pendiente de revisión.
 
 SEMILLA_DEFECTO = 42      # semilla global por defecto del motor (§14 spec)
+# D187 — el rango del que el dado de la barra global elige una semilla nueva,
+# con los dos extremos incluidos (random.randint).
+SEMILLA_MIN = 0
+SEMILLA_MAX = 9999
 
 # D167 — CUÁNTAS IMÁGENES MIDE accuracy_train. Un subconjunto FIJO del train
 # que el modelo ya entrena, elegido una vez por enjambre con SEMILLA_DEFECTO y
