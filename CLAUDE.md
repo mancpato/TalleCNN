@@ -211,6 +211,7 @@ y una falta de memoria en `a2f02a4`, la imagen del mapa de Panel 1 en `972e56c`
 historial de la Etapa 5 está allí y no se repite aquí. Del armazón de controles
 solo sigue inerte el botón del dado de la semilla.
 
-**Lo siguiente es I36**, abierta: al arrancar, GNOME dice "TalleCNN no responde"
-con la ventana negra. Primero se mide cada fase de `app.arrancar()`; si ninguna
-pasa de 5 s, el arranque se parte en fases con un fotograma entre ellas.
+**I36 está cerrada en `f240d0b` (D185)**: GNOME ya no da la ventana por colgada
+al arrancar, porque la carga dibuja un fotograma entre fase y fase.
+
+**Lo siguiente, por decidir.**
