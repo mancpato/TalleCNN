@@ -13,6 +13,7 @@ import numpy as np
 import torch
 import torchvision
 import torchvision.transforms as T
+from PIL import Image
 from torch.utils.data import DataLoader, Subset
 
 import config
@@ -155,6 +156,30 @@ def _target_emnist(y):
     return y - 1
 
 
+def _trasponer_emnist(img):
+    """I35, D184 — EMNIST guarda cada imagen TRASPUESTA respecto a MNIST, y
+    torchvision la entrega tal cual: sin esto, las letras del carrete, de las
+    celdas y de la galería salen giradas 90° y en espejo. Recibe la imagen PIL
+    que construye torchvision.datasets.EMNIST y la devuelve traspuesta.
+
+    SE TRASPONE AL CARGAR Y NO AL DIBUJAR. Va la primera en el transform de
+    la rama de EMNIST-Letters de _cargar_torchvision, antes de cualquier otra
+    transformación —también antes del aumento—, así que el entrenamiento, el
+    carrete, los mapas y la galería ven la misma letra derecha con un cambio en
+    un solo sitio. Trasponer al dibujar obligaría a acordarse en cada sitio
+    que pinta, y un Grad-CAM calculado sobre la imagen traspuesta tendría que
+    trasponerse igual que su fondo.
+
+    norm_cache.json SIGUE VALIENDO: trasponer permuta los píxeles de cada
+    imagen sin cambiar sus valores, así que la media y la sigma por canal son
+    las mismas.
+
+    Función de módulo y no lambda, igual que _target_emnist: los cargadores
+    usan procesos forkserver (D171) y el transform viaja serializado.
+    """
+    return img.transpose(Image.Transpose.TRANSPOSE)
+
+
 def nombres_clase(nombre: str) -> list:
     """Devuelve los nombres de clase del dataset, en orden de índice, tras
     comprobar que son tantos como clases declara la tabla de arquitectura.
@@ -221,6 +246,8 @@ def _cargar_torchvision(nombre: str, transform):
                                                    transform=transform)
     elif nombre == "EMNIST-Letters":
         # target_transform desplaza 1..26 → 0..25 (ver _target_emnist).
+        # D184 — la trasposición va delante de todo (ver _trasponer_emnist).
+        transform = T.Compose([T.Lambda(_trasponer_emnist), transform])
         train = torchvision.datasets.EMNIST(ruta, split="letters", train=True,
                                              download=True, transform=transform,
                                              target_transform=_target_emnist)
