@@ -16,6 +16,7 @@ que ejecutarla para saber qué produjo.
 """
 
 import os
+import sys
 from pathlib import Path
 
 # ── Rutas ────────────────────────────────────────────────────────────────────
@@ -1569,7 +1570,13 @@ N_TEST_DEFECTO = None     # el test NO se recorta — decisión firme.
 # que llaman a datos.preparar_loaders, también, salvo
 # verificar_d20_bn_hilo_visual.py, que entrena en CPU y por tanto no crea
 # ninguno (num_workers_recomendado da 0).
-CONTEXTO_PROCESOS_CARGA = "forkserver"
+#
+# D186 — EN WINDOWS, "spawn". forkserver no existe en Windows, y spawn es el
+# único contexto disponible allí. Con spawn cada proceso de carga es un
+# intérprete nuevo que vuelve a importar el módulo principal, y con él lo que
+# main.py importa; con forkserver eso ocurre una vez, en el proceso servidor.
+# WSL2 se identifica como linux y sigue con forkserver.
+CONTEXTO_PROCESOS_CARGA = "spawn" if sys.platform == "win32" else "forkserver"
 
 
 def num_workers_recomendado(dispositivo: str) -> int:
