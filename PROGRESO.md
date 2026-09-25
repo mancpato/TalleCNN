@@ -5345,6 +5345,92 @@ traza.
 Los textos de Panel 3 con SVHN y la ventana mínima, y el recuento de 12 procesos
 de carga con el módulo Variantes.
 
+### Cierre del Milestone 5 ✅ (2026-09-25)
+
+El sistema completo, verificado en pantalla. Tres commits de código: el lanzador
+`experimentos/provocar_m5.py` en `a2f02a4`, la imagen del mapa de Panel 1 en
+`972e56c` (I34, D183) y la trasposición de EMNIST-Letters en `94ee360` (I35,
+D184).
+
+#### Verificación en pantalla
+
+**Observado por Miguel**, con Fashion-MNIST y el módulo Kernel, salvo el gap de
+accuracy, que se mira en Profundidad. Se cumplen: los conmutadores de pérdida y
+accuracy y la casilla de curvas de test cambian Panel 2 sin reiniciar; el hover
+cruzado entre Panel 1 y Panel 2 funciona en los dos sentidos; las tarjetas de
+costo enseñan los parámetros antes de entrenar y el tiempo por época tras la
+primera; el gap de accuracy es positivo en A5 (+7.1 %); la tabla de ranking sale
+solo en CONVERGED y desaparece al reiniciar; en PAUSED y CONVERGED el Grad-CAM
+de una época es visiblemente distinto al de otra; la línea vertical de Panel 2
+sigue al deslizador temporal; y las notificaciones salen donde deben.
+
+#### El divergente y la falta de memoria
+
+La interfaz no permite provocar ninguno de los dos, así que se provocaron con el
+lanzador `experimentos/provocar_m5.py` (`a2f02a4`), que sustituye en tiempo de
+ejecución `generar_enjambre` y `paso_modelo` sin tocar el código de la
+aplicación. En el módulo Kernel, el modelo 5×7 con Adam a lr=10 divergió en la
+época 1 (J_train ≈ 1.4e8 en la consola), y el 1×1 se quedó sin memoria de CUDA
+al empezar la época 3, con el error real del asignador.
+
+**Observado por Miguel**: la barra inferior de las dos celdas sale roja —es la
+primera vez que se ve el rojo del vocabulario de estado—; Resumen dice
+"2 / 4 (2 excluidos)"; el histograma lleva dos marcas "divergió"; el ranking
+pone guiones en los dos; y los dos modelos sanos siguieron hasta converger.
+
+**Decisión sin identificador.** El modelo que muere por falta de memoria queda
+fuera del rango del eje de Panel 2, como cualquier divergente (D132), aunque
+sus valores sean sanos, y su curva sale recortada. Se deja así.
+
+#### I34 y D183 — el mapa de Panel 1 se pinta con la imagen con la que se calculó
+
+**I34.** En PAUSED o CONVERGED, al pulsar otra imagen del carrete, las celdas
+cambiaban al fondo nuevo pero conservaban el mapa y el rótulo de la imagen
+anterior, y solo se corregían al pasar el ratón por la rejilla; la galería ni
+así. La causa: las claves de repintado de la celda y de la galería llevaban la
+imagen **activa** del carrete, que cambia en el fotograma del clic, mientras
+que el mapa nuevo llega un paquete después. La celda se repintaba con el fondo
+nuevo y el mapa viejo, y al llegar el mapa nuevo ningún campo de la clave
+cambiaba.
+
+**D183** (`972e56c`). El diccionario de modelo gana `imagen_visual_idx`, la
+imagen con la que se calculó lo último aplicado del canal visual, que escribe
+`app._aplicar_paquete`. Las dos claves y el fondo de cada celda la usan en
+lugar de la activa: tras un clic, cada celda sigue con la imagen vieja y su
+mapa hasta que llega el paquete, y entonces cambia entera.
+
+**Observado por Miguel**: el fallo, antes del arreglo, y el arreglo, en
+pantalla.
+
+#### I35 y D184 — EMNIST-Letters se traspone al cargar
+
+**I35.** Con EMNIST-Letters, las letras del carrete, de las celdas y de la
+galería salían giradas 90° y en espejo: EMNIST guarda cada imagen traspuesta
+respecto a MNIST, y torchvision la entrega tal cual.
+
+**D184** (`94ee360`). La rama de EMNIST-Letters de
+`datos._cargar_torchvision` antepone `datos._trasponer_emnist` a su transform,
+así que el entrenamiento y todo lo que se dibuja ven la letra derecha, con un
+cambio en un solo sitio. `norm_cache.json` sigue valiendo, porque trasponer no
+cambia la media ni la sigma.
+
+**Observado por Miguel**, antes y después del arreglo.
+
+#### I36 — "TalleCNN no responde" al arrancar, ABIERTA
+
+Desde el 2026-09-24, al arrancar, GNOME muestra "TalleCNN no responde" con la
+ventana negra. **Inferido, no medido**: `app.arrancar()` bloquea el bucle de
+dibujo antes del primer fotograma, y ahora tarda más de unos 5 s, que es cuando
+GNOME avisa. Se decide después del cierre: primero se mide cada fase de
+`arrancar()`; si ninguna pasa de 5 s, el arranque se parte en fases con un
+fotograma entre ellas.
+
+#### Queda sin ejercitar
+
+El aviso "Descargando…", que solo sale la primera vez que se descarga un
+conjunto de datos. Usa el carácter único de puntos suspensivos, y no está
+comprobado que la fuente lo tenga (I17).
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ✅ **[§3.2] CERRADA en `c716ac7`.** El docstring de
@@ -6128,6 +6214,9 @@ mano—. Una observación pendiente se escribe como pendiente o no se escribe. E
 hermana de **A9**: aquélla cuida que el mensaje describa el diff, y ésta que
 describa lo que de verdad se observó.
 
+**Desde el 2026-09-25 los mensajes de commit no llevan párrafo de evidencia**:
+dicen qué cambió y por qué, y lo observado va a PROGRESO.md.
+
 ---
 
 ### A14 — una comprobación contra disco que sale VACÍA no demuestra ausencia
@@ -6323,6 +6412,7 @@ tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvi�
 | I18 | **Citas `archivo:línea` stale en documentación y en comentarios de producción.** **Quince ocurrencias** de la forma `app.py:NNN` en `app.py`, `PROGRESO.md` y `TalleCNNspec.md`, cuyos números **no corresponden ya** a lo que citan. **ANCLADAS POR SÍMBOLO, no por línea** (ver la nota de §4.3.b al final de esta entrada): **(a)** la **AUTOCITA** del comentario de la copia del índice de snapshots, dentro de `app.solicitar_visual`, cita `app.py:242`; su ancla real es la línea `del modelo_dict["snapshots"][e]` de `app._revertir_epoca_abortada`. Verificado: en `51c6503`, cuando se escribió el comentario, `app.py:242` **SÍ era** esa línea. **(b)** tres sitios —dos en `PROGRESO.md` y el bloque ⚠️ de D35 en `TalleCNNspec.md` §7.2— citan `app.py:91` para la asignación `motor.etiquetas_carrete = list(range(n_clases))`, dentro de `app.regenerar_enjambre`. **(c)** tres sitios de `PROGRESO.md` citan `app.py:65` para la llamada a `datos.obtener_dataset` dentro de `app.cargar_dataset`. **(d)** un sitio cita `app.py:89-90` para la asignación de `motor.mu` y `motor.sigma`, también en `app.cargar_dataset`. **(e)** un sitio cita `app.py:80`. **⚠️ DISTINCIÓN QUE NO SE PUEDE PERDER**: **seis de las quince ocurrencias — las del punto 3 de la observación de §4.1.b, el mapeo viejo→nuevo (`app.py:91`→`:108`, `app.py:65`→`:79`…)— NO SON CITAS VIVAS.** Son el **registro histórico** de aquel episodio de deriva, sus números **son el dato**, y **renumerarlas o simbolizarlas falsearía el registro**. Cualquier corrección futura tiene que **distinguir cita viva de número histórico**, y un buscar-y-reemplazar **las trata igual**. **POR QUÉ ES UNA INCIDENCIA Y NO OTRA NOTA**: la **observación 3 de §4.1.b** ya declaró esta corrección "pendiente, registrada aquí" y ya fijó la convención de **anclar por SÍMBOLO**; sesiones después las citas seguían sin corregir y habían acumulado **más deriva**. El mecanismo de "pendiente en un párrafo" **no recogió la deuda**, y por eso lleva número. Es la familia de **I06**: información correcta en un sitio que ya no dice lo que decía. **⚠️ ACTUALIZACIÓN §4.3.b — ESTA ENTRADA SE PUDRIÓ A SÍ MISMA EN DOS COMMITS.** Nació en `ca26348` registrando las derivas con números concretos, y esos números dejaron de valer casi de inmediato. **`f5f7f49`** retiró `import visual` de `app.py` y desplazó **una línea** todo lo posterior: la autocita pasó de la 479 a la 478, su ancla de la 281 a la 280, `etiquetas_carrete` de la 163 a la 162 y `obtener_dataset` de la 134 a la 133. Y el propio **`ca26348`**, al insertar la entrada de §4.3.a, movió sus referencias a `PROGRESO.md` y a la spec. Una entrada **sobre citas podridas** que **se pudre en dos commits** es la evidencia más limpia que esta incidencia va a tener, y por eso sus anclas **pasan a ser simbólicas**: un nombre de función no se desplaza porque entre o salga un import. Lo que queda por hacer es **lo mismo en los quince sitios citados**, que siguen con su número; esta entrada ya no. **CORRECCIÓN PROPUESTA cuando se toque**: sustituir cada **cita viva** por su ancla de **símbolo**, y reservar `archivo:línea` para **evidencia fechada contra un commit** concreto —donde el número es parte del dato, como en las seis históricas. **⚠️ AMPLIACIÓN §4.3.c — UNA CITA VIVA MÁS, encontrada al auditar el alcance de un commit de documentación y registrada aquí SIN corregirla.** La §14 de `TalleCNNspec.md` cita `estados.EstadoApp` (`estados.py:28-39`) y afirma que tiene **7 campos**. **Las dos cosas son falsas hoy**: esas líneas son la constante `CONVERGED`, el diccionario `ETIQUETA_BOTON` y, en la última, el `class EstadoApp:`; la clase empieza después y tiene **9 campos**. **NO ES UNA DE LAS SEIS HISTÓRICAS** —las seis son `app.py:NNN` y viven en este archivo—, así que **no está protegida y SÍ se corrige** cuando se aborde I18, anclando **por símbolo** (`estados.EstadoApp`, sin números) y arreglando también el recuento de campos. **POR QUÉ SE REGISTRA AQUÍ EN VEZ DE ARREGLARSE ALLÍ**: el commit que la encontró tocaba la §14 por otra deuda (I22), y colar la corrección de una deuda ajena en el commit de otra cosa **esconde su procedencia** — es exactamente lo que I22 dice por escrito que no se haga. Pero dejarla sin anotar la habría perdido hasta un commit futuro que puede no llegar, así que **registrar la deuda sí entra**: eso es lo que esta entrada hace. |
 | I33 | **Los números en GPU no son bit a bit reproducibles entre corridas.** Dos corridas idénticas dan el **primer modelo igual** y los demás distintos, del orden de **1e-5** en `J_train`. **NO LA INTRODUCE D171**, y está comprobado por las tres vías: el **orden de lotes es el mismo** en las dos corridas —huella del primer lote de cada recorrido—, la diferencia **aparece igual con `num_workers=0`**, sin forkserver ni procesos persistentes, y **desaparece** con `torch.backends.cudnn.deterministic = True`. En **CPU la reproducción es exacta**. La causa es la elección de algoritmos de cuDNN, que no es determinista por defecto. **NO SE ARREGLA**: fijarla cuesta velocidad, y 1e-5 no cambia ninguna lectura de la suite —las diferencias que los módulos enseñan son de 1 a 3 puntos porcentuales. **Lo que sí exige** es no atribuir a un cambio de código diferencias de ese orden: para comparar dos versiones en GPU hay que mirar milésimas, no cienmilésimas. Medida por Claude Code al comprobar el cambio de barajado de D172. |
 | I21 | **No hay REINTENTO cuando la parada del hilo de entrenamiento agota su plazo.** Cuando `app.detener()` no logra parar el hilo dentro de `TIMEOUT_JOIN_HILO_S`, **vuelve SIN transicionar** y el estado se queda en **RUNNING**. **Eso es correcto y deliberado**, y su propio comentario lo dice: refleja **la realidad**, porque el hilo **sigue vivo**. Lo que **NO existe** es el **camino de vuelta** para cuando el hilo muere **un instante después**: **nadie vuelve a comprobarlo**, el bucle de render **no consulta si sigue vivo**, y el programa se queda en **RUNNING con un hilo muerto** hasta que el usuario **pulsa por segunda vez**. **Ese segundo clic es el ÚNICO mecanismo de recuperación que hay**, y no está documentado en ninguna parte de la interfaz. **⚠️ DISTINTA DE I12, y la distinción importa**: **I12** es que el hilo **tarde más del plazo** —no determinista, sin patrón, causa sin confirmar—; **I21** es que, **cuando eso pasa, no hay reintento**. La una **destapa** a la otra, pero se **arreglan por separado**: registrarlas juntas ataría el arreglo de I21 —local y acotado— a resolver antes I12, que lleva **meses abierta** y exige instrumentar el `join`. **Observada en la PCU durante §4.3.b**; en la misma sesión hubo **cuatro paradas rápidas y una lenta**, el mismo reparto que I12 registra. **POR QUÉ NO SE ACOMETE AQUÍ**: el arreglo natural —que el bucle de render compruebe si el hilo murió y **complete la transición**— toca la **máquina de estados**, que es lo más delicado del programa y lo que D31 y D44 dejaron con una dirección de dependencia estricta. No es una línea, y no va dentro de una subtarea de dibujo. **⚠️ ACTUALIZACIÓN §4.4 — CONFIRMADA POR LECTURA, con la cita delante.** La transición a PAUSED **cuelga del éxito de la espera**, y está en `app.detener()`: `if not detener_hilo(): estados.notificar(...); return` — `estados.detener()`, que es la única línea que hace RUNNING → PAUSED, queda **después de ese `return`**. Por eso el botón sigue diciendo «Detener»: `ui.sincronizar_controles` lo repinta desde `estados.ETIQUETA_BOTON`, y el estado no se movió. Y por eso el **segundo clic es inmediato**: para entonces el hilo ya murió y `detener_hilo` sale por su primera rama, sin `join`. **LO QUE ESTO AÑADE**: el segundo clic no completa la parada anterior — **funciona porque el hilo ya se murió solo**. Entre el `return False` y ese clic, `motor.modelos` estuvo siendo escrito por un hilo que la aplicación creía detenido. **Sigue ABIERTA y sigue siendo distinta de I12**: I12 es que el hilo tarde de más, I21 es que cuando eso pasa no haya reintento. **NO SE ARREGLA AHORA**, por proporción y por la misma razón que ya registraba esta entrada: toca la máquina de estados. |
+| I36 | **"TalleCNN no responde" al arrancar.** Desde el 2026-09-24, GNOME lo muestra con la ventana negra. **Inferido, no medido**: `app.arrancar()` bloquea el bucle de dibujo antes del primer fotograma durante más de unos 5 s. Primero se mide cada fase de `arrancar()`; si ninguna pasa de 5 s, el arranque se parte en fases con un fotograma entre ellas. Ver "Cierre del Milestone 5". |
 
 
 > ✅ **LAS CUATRO COSAS QUE SE COBRABAN EL MISMO DÍA YA ESTÁN COBRADAS.** Esta
