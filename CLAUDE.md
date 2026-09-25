@@ -208,10 +208,15 @@ actualizar al cerrar cada subtarea.
 `PROGRESO.md`, "Cierre del Milestone 5": el lanzador que provoca un divergente
 y una falta de memoria en `a2f02a4`, la imagen del mapa de Panel 1 en `972e56c`
 (I34, D183) y la trasposición de EMNIST-Letters en `94ee360` (I35, D184). El
-historial de la Etapa 5 está allí y no se repite aquí. Del armazón de controles
-solo sigue inerte el botón del dado de la semilla.
+historial de la Etapa 5 está allí y no se repite aquí.
 
 **I36 está cerrada en `f240d0b` (D185)**: GNOME ya no da la ventana por colgada
 al arrancar, porque la carga dibuja un fotograma entre fase y fase.
 
-**Lo siguiente, por decidir.**
+**LA ETAPA 6 EMPEZÓ CON TRES COMMITS**: `environment.yml` fijado a las
+versiones de la PCU en `d4618fa`; los procesos de carga con spawn en Windows
+(D186) en `8b1d564`, sin probar todavía en Windows; y el dado de la semilla
+(D187, D188) en `9e1ae8e`. Ya no queda ningún control inerte en el armazón.
+
+**Lo siguiente** es la prueba en la PCU con Windows nativo; después, §6.1 y
+§6.2 en la PCU, usando el dado para repetir cada fenómeno con varias semillas.

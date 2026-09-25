@@ -5469,6 +5469,40 @@ una máquina más lenta, el margen de unos 1.8 s podría no bastar; la
 alternativa, descartada por ahora, es calentar los cargadores en un hilo
 aparte.
 
+### Etapa 6 — el dado de la semilla (D187–D188) ✅ CERRADA en `9e1ae8e`
+
+#### D187 — el dado solo actúa en IDLE
+
+En IDLE elige una semilla nueva entre `SEMILLA_MIN` y `SEMILLA_MAX`, rehace y
+calienta los cargadores y regenera el enjambre: cambian la inicialización y el
+orden de los lotes. La semilla sirve para planear experimentos, no para
+cambiarla a mitad de uno: fuera de IDLE el dado se dibuja deshabilitado y el
+callback no hace nada (I27). Tras un experimento se pulsa "Reiniciar" y luego
+el dado. La carga va un fotograma después del clic, como el cambio de conjunto
+de datos (D178), y no rehace el carrete ni los lotes de medición, que no
+dependen de la semilla. La parte de los cargadores salió de `cargar_dataset` a
+`_preparar_cargadores`.
+
+#### D188 — el subconjunto de medición no depende de la semilla
+
+`crear_lotes_medicion` recibe siempre `SEMILLA_DEFECTO`, como ya decía el
+comentario de D167; el código le pasaba `motor.semilla`. Es el instrumento de
+medida: si cambiara con el dado, parte de la diferencia entre dos corridas
+vendría de medir con otras imágenes.
+
+#### Lo observado
+
+**Miguel, en pantalla**: al pulsar el dado sale el aviso de carga, y el dado
+solo está habilitado cuando no hay ejecución.
+
+**Claude Code**, con un arnés de un solo uso en CPU, sin versionar: con una
+semilla nueva cambian las etiquetas del primer lote; con la misma semilla,
+control negativo, no cambian.
+
+#### Queda sin ejercitar
+
+El dado con el módulo Variantes, donde se calientan tres cargadores.
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ✅ **[§3.2] CERRADA en `c716ac7`.** El docstring de
