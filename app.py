@@ -771,9 +771,10 @@ def fondo_imagen_carrete(idx: int):
     activa: desnormalizado y recortado a [0,1], listo para `visual.rgba_celda`.
     Devuelve None, sin lanzar, si esa entrada del carrete es None (D52).
 
-    SIN CACHÉ, a propósito. La llama ui.py una vez por clase al poblar el
-    carrete, una sola vez por sesión, y una caché de un espacio recorrida con
-    diez índices distintos solo acabaría guardando el último.
+    La llama ui.py en dos sitios: al poblar el carrete, una vez por clase, y
+    en cada celda de la rejilla que se repinta, con la imagen de su mapa
+    (D183). SIGUE SIN CACHÉ porque solo corre cuando una celda se repinta y la
+    imagen es pequeña.
 
     ⚠️ ES EL ÚNICO SITIO DE ESTE ARCHIVO QUE DESNORMALIZA. `fondo_carrete`
     delega aquí y se queda solo con su caché y sus guardas. Dos llamadas
@@ -1633,6 +1634,12 @@ def _aplicar_paquete(paquete):
         # nada", que es la lectura contraria a la verdadera. V6 de
         # experimentos/verificar_43b_motor.py existe contra eso.
         modelo_dict["grad_cam_recibido"] = True
+        # (b-ter) I34, D183 — la imagen con la que se calculó este paquete, por
+        # la misma razón y en el mismo sitio que la marca de arriba: que el
+        # paquete llegó con esa imagen es un hecho aunque la celda fallara. Las
+        # claves de repintado de ui.py y el fondo de cada celda leen esto, y no
+        # la imagen activa, que cambia un paquete antes que el mapa.
+        modelo_dict["imagen_visual_idx"] = paquete.imagen_idx
 
         # (c) feature maps SOLO en el modelo seleccionado.
         if r.id == paquete.modelo_seleccionado:

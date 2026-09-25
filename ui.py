@@ -1840,8 +1840,16 @@ def _clave_celda(modelo_dict):
     (2) grad_cam_epoca — EL AVANCE. Es la época EFECTIVA de ESE modelo (D51),
         no la del enjambre: un modelo terminado se queda congelado en su última
         época sana mientras los demás avanzan.
-    (3) imagen_activa_idx — LA IMAGEN DEL CARRETE. Un clic en el carrete no
-        mueve ni el token ni la época, y el mapa entero cambia.
+    (3) imagen_visual_idx — LA IMAGEN CON LA QUE SE CALCULÓ EL MAPA (D183).
+        Un clic en el carrete no mueve ni el token ni la época, y el mapa
+        entero cambia. Antes este campo era la imagen ACTIVA, y fallaba (I34):
+        la activa cambia en el fotograma del clic y el mapa un paquete
+        después, así que la celda se repintaba con el fondo nuevo y el mapa
+        viejo, la clave quedaba guardada con el índice nuevo, y al llegar el
+        mapa nuevo ningún campo cambiaba y no se volvía a repintar. Con la
+        imagen del mapa, la celda sigue enseñando la imagen vieja con su mapa
+        hasta que llega el paquete, y entonces cambia entera. Nunca se pinta
+        un mapa sobre una imagen para la que no se calculó.
     (4) grad_cam_recibido — ¿HA LLEGADO ALGO? NO se deduce de la época: esa
         época vale 0 al nacer el modelo, y una celda que FALLA en la época 0 la
         deja también en 0. Los dos casos darían el mismo número y son cosas
@@ -1895,7 +1903,7 @@ def _clave_celda(modelo_dict):
     """
     return (estados.app.token_visual,
             modelo_dict["grad_cam_epoca"],
-            orq.motor.imagen_activa_idx,
+            modelo_dict["imagen_visual_idx"],
             modelo_dict["grad_cam_recibido"],
             modelo_dict["grad_cam_actual"] is None,
             modelo_dict["estado"])
@@ -2264,11 +2272,16 @@ def _sincronizar_rejilla():
     if _rejilla_actual is None:
         return
 
-    # (4) El fondo. None es D52 —carrete sin imagen en el índice activo— y no
-    # un error: no hay nada que pintar y se vuelve.
-    fondo = orq.fondo_carrete()
-    if fondo is None:
-        return
+    # (4) El fondo YA NO SE CALCULA AQUÍ UNA VEZ PARA TODAS: va por celda,
+    # dentro del bucle de (5) y después de comprobar la clave, así que solo se
+    # calcula para las celdas que se repintan. Es la imagen con la que se
+    # calculó el mapa de esa celda (imagen_visual_idx, D183), no la activa:
+    # tras un clic en el carrete cada celda sigue con la imagen vieja y su
+    # mapa hasta que llega su paquete (I34). Sin paquete todavía, el índice es
+    # None y se usa la activa, que da igual porque la celda se pinta en negro.
+    # Un fondo None es D52 —carrete sin imagen en ese índice— y no un error:
+    # esa celda se salta sin guardar su clave, que es lo que antes hacía aquí
+    # un return temprano para todas.
 
     lut = visual.LUTS_DISPONIBLES[config.LUT_CAM]
 
@@ -2288,6 +2301,15 @@ def _sincronizar_rejilla():
         modelo_id = modelo_dict["id"]
         clave = _clave_celda(modelo_dict)
         if _claves_pintadas.get(modelo_id) == clave:
+            continue
+
+        # (4) El fondo de ESTA celda — ver el comentario de (4) arriba.
+        idx_visual = modelo_dict["imagen_visual_idx"]
+        if idx_visual is None:
+            fondo = orq.fondo_carrete()
+        else:
+            fondo = orq.fondo_imagen_carrete(idx_visual)
+        if fondo is None:
             continue
 
         # ⚠️ TRAMPA: `grad_cam_actual` NO es el array del mapa, es el
@@ -2370,10 +2392,16 @@ def _clave_galeria(modelo_dict):
         mismo en el diccionario, que es la EFECTIVA de ese modelo (D51) y no la
         del enjambre: un modelo terminado se queda congelado en su última época
         sana mientras los demás avanzan.
-    (3) imagen_activa_idx — LA IMAGEN DEL CARRETE. No mueve ni el token ni la
-        época, y los mapas cambian enteros. Hoy nadie lo escribe —el carrete de
-        §7.4 no existe— y entra igualmente, por la misma razón que entra en
-        _clave_celda: el día que exista, la galería ya está lista.
+    (3) imagen_visual_idx — LA IMAGEN CON LA QUE SE CALCULARON LOS MAPAS
+        (D183). Cambiar de imagen no mueve ni el token ni la época, y los mapas
+        cambian enteros. Antes este campo era la imagen ACTIVA, y fallaba
+        (I34): en el fotograma del clic la clave cambiaba, la galería se
+        repintaba con los mapas viejos y la clave quedaba guardada con el
+        índice nuevo; al llegar los mapas nuevos ningún campo cambiaba y la
+        galería se quedaba con la imagen anterior. Pasar el ratón por la
+        rejilla no la arreglaba, porque eso solo vacía las claves de la
+        rejilla. Con la imagen de los mapas, la clave cambia cuando cambian
+        ellos.
     (4) modelo_seleccionado — QUÉ MODELO SE MIRA. Éste es el que más se parece
         a un campo deducible, así que conviene decir por qué no lo es. Hoy,
         cuando se selecciona otro modelo, app._aplicar_paquete deja su
@@ -2397,7 +2425,7 @@ def _clave_galeria(modelo_dict):
     """
     return (estados.app.token_visual,
             modelo_dict["feature_maps_epoca"],
-            orq.motor.imagen_activa_idx,
+            modelo_dict["imagen_visual_idx"],
             orq.motor.modelo_seleccionado,
             modelo_dict["feature_maps"] is None)
 

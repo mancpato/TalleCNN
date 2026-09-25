@@ -85,6 +85,19 @@ def _crear_modelo(id_modelo: int, etiqueta: str, color, arquitectura: dict,
         # Es cambio de ESQUEMA del diccionario de modelo: la §14 de
         # TalleCNNspec.md lo registra en el commit de documentación de §4.3.b.
         "grad_cam_recibido": False,
+        # I34, D183 — índice del carrete con el que se calculó lo último que el
+        # canal visual aplicó a este modelo: el mapa, y los feature maps si los
+        # hay. None = no ha llegado ningún paquete. Lo escribe
+        # app._aplicar_paquete, junto a grad_cam_recibido.
+        #
+        # NO BASTA LA IMAGEN ACTIVA (motor.imagen_activa_idx), y por eso existe.
+        # La activa cambia en el acto con el clic en el carrete; el mapa, un
+        # paquete después. Con la activa en la clave de repintado, la celda se
+        # repintaba con el fondo nuevo y el mapa viejo, y al llegar el mapa
+        # nuevo la clave ya no cambiaba y nadie repintaba (I34). Las claves de
+        # ui.py y el fondo de cada celda leen este campo: un mapa se pinta
+        # siempre sobre la imagen para la que se calculó.
+        "imagen_visual_idx": None,
         # D43: lista de longitud variable — el número de bloques Conv va de 1 a
         # 3 según la arquitectura (D26), no siempre 2. feature_maps_epoca es el
         # hermano de grad_cam_epoca: sin él, al rebobinar con el slider temporal
