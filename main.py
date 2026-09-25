@@ -16,6 +16,23 @@ import estados
 import app
 
 
+def _fotograma_intermedio():
+    """I36, D185 — dibuja UN fotograma entre fase y fase de la carga del
+    conjunto de datos, para que la ventana conteste a GNOME mientras carga. Es
+    la función que main() pasa a app.arrancar y a app.procesar_cambio_dataset;
+    el porqué y las cifras están en app.cargar_dataset.
+
+    SOLO DIBUJA: no llama a dpg.run_callbacks ni a ninguna sincronización de
+    ui.py. Con la gestión manual de callbacks (D118), los clics que el usuario
+    haga durante la carga se quedan en la cola y se ejecutan en la primera
+    vuelta del bucle, cuando la carga ya terminó. Ejecutarlos aquí dejaría que
+    un callback tocara el motor a media carga —Entrenar con los cargadores a
+    medio poner, u otro cambio de conjunto dentro de este—, que es la carrera
+    que D118 cerró. Tampoco sincroniza la interfaz: el fotograma repite lo que
+    ya había en pantalla, y basta con que se dibuje."""
+    dpg.render_dearpygui_frame()
+
+
 def main():
     dpg.create_context()
 
@@ -56,8 +73,10 @@ def main():
     dpg.show_viewport()
 
     # El motor arranca con la ventana ya visible: carga el dataset, prepara
-    # los loaders y genera el enjambre. Bloquea unos segundos la primera vez.
-    app.arrancar()
+    # los loaders y genera el enjambre. Bloquea unos segundos la primera vez;
+    # D185 — entre fase y fase dibuja un fotograma, para que GNOME no dé la
+    # ventana por colgada (I36). Ver _fotograma_intermedio.
+    app.arrancar(entre_fases=_fotograma_intermedio)
 
     # Render loop manual: en cada frame se actualiza la notificación y se
     # drena cola_eventos con lo que el hilo de entrenamiento haya publicado.
@@ -83,9 +102,14 @@ def main():
     #                               run_callbacks(), y ese orden es el que hace
     #                               visible el aviso de carga. Cargar un
     #                               conjunto tarda unos diez segundos con
-    #                               EMNIST-Letters y congela la ventana, porque
+    #                               EMNIST-Letters y bloquea el bucle, porque
     #                               los callbacks corren en este mismo hilo
-    #                               (D118). La secuencia es: en el fotograma N
+    #                               (D118). Desde D185 la ventana no se congela
+    #                               entera: se dibuja un fotograma entre fase y
+    #                               fase (_fotograma_intermedio), aunque la de
+    #                               obtener el conjunto de datos, con
+    #                               EMNIST-Letters, sigue sin medir. La
+    #                               secuencia es: en el fotograma N
     #                               run_callbacks() ejecuta el clic, que solo
     #                               anota la petición y notifica; el resto del
     #                               fotograma N se dibuja y se presenta CON el
@@ -119,7 +143,8 @@ def main():
     # que se aplica o lo que se publica, que es la clase de error que nadie
     # encuentra mirando la pantalla.
     while dpg.is_dearpygui_running():
-        app.procesar_cambio_dataset()    # D178 — antes que nada: ver arriba
+        # D178 — antes que nada: ver arriba. D185 — con fotogramas entre fases.
+        app.procesar_cambio_dataset(entre_fases=_fotograma_intermedio)
         dpg.run_callbacks(dpg.get_callback_queue())
         estados.actualizar_notificacion()
         app.procesar_eventos()

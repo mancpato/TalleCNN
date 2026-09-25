@@ -167,10 +167,32 @@ _paquetes_superados = 0
 _paquetes_incompletos = 0
 
 
-def cargar_dataset():
+def cargar_dataset(entre_fases=None):
     """Obtiene el dataset activo (estados.app.dataset), guarda su mu/sigma,
     prepara los tres loaders y genera el carrete a partir de
-    loader_test.dataset."""
+    loader_test.dataset.
+
+    I36, D185 — entre_fases ES UNA FUNCIÓN SIN ARGUMENTOS que se llama entre
+    fase y fase de la carga: después de preparar los cargadores, de construir
+    los lotes de medición, de generar el carrete y de calentar cada cargador.
+    main.py pasa una que dibuja un fotograma; con None la conducta es la de
+    siempre, y así siguen el bloque __main__ de este archivo y los arneses de
+    experimentos/. Este archivo no importa Dear PyGui: solo llama a lo que le
+    pasan.
+
+    Existe porque GNOME daba la ventana por colgada al arrancar ("TalleCNN no
+    responde", con la ventana negra, I36). Dear PyGui solo le contesta cuando
+    dibuja un fotograma, y hasta D185 no se dibujaba ninguno hasta que
+    terminaba app.arrancar(). MEDIDO con un arnés el 2026-09-25: el plazo de
+    GNOME es de 5000 ms (org.gnome.mutter check-alive-timeout); calentar los
+    cargadores tardaba entre 5.2 y 6.3 s según la sesión, repartidos en dos de
+    unos 3 s cada uno (loader_train 2.95-3.14 s, loader_test 3.09-3.17 s); y
+    todo lo demás del arranque sumaba menos de 1 s.
+
+    EL MARGEN ES CORTO: con un fotograma entre cargador y cargador, el tramo
+    más largo sin contestar queda en unos 3.2 s en esta PC, frente a los 5 s
+    del plazo. En una máquina más lenta podría no bastar; la alternativa, que
+    por ahora se descarta, es calentar los cargadores en un hilo aparte."""
     nombre = estados.app.dataset
     dispositivo = estados.app.dispositivo
 
@@ -211,6 +233,8 @@ def cargar_dataset():
     motor.loader_train_aug = loader_train_aug
     motor.loader_test = loader_test
     motor.dataset_test = loader_test.dataset
+    if entre_fases is not None:
+        entre_fases()                    # D185
 
     # D167 — se construye DESDE loader_train.dataset, que es el Subset ya
     # recortado a N_TRAIN_DEFECTO, y no desde el nombre del conjunto de datos:
@@ -229,6 +253,8 @@ def cargar_dataset():
     # costaba reconstruirla. Ver datos.crear_lotes_medicion.
     motor.lotes_medicion = datos.crear_lotes_medicion(
         loader_train.dataset, config.BATCH_SIZE_DEFECTO, motor.semilla)
+    if entre_fases is not None:
+        entre_fases()                    # D185
 
     n_clases = config.ARQUITECTURA_BASE_POR_DATASET[nombre]["n_clases"]
     # red_base=None: la vía por centroide en espacio de features (§2.3,
@@ -236,6 +262,8 @@ def cargar_dataset():
     # a centroide en píxeles crudos.
     carrete = datos.generar_carrete(motor.dataset_test, n_clases, red_base=None,
                                     dispositivo=dispositivo)
+    if entre_fases is not None:
+        entre_fases()                    # D185
     # Clonado explícito: generar_carrete devuelve vistas de un stack mayor
     # (datos.py:274, sin .clone()) que mantendrían vivo el stack entero de los
     # 50 candidatos de esa clase durante toda la sesión si no se clonan aquí.
@@ -257,10 +285,10 @@ def cargar_dataset():
     # final y no antes porque el resto de esta función ya bloquea varios
     # segundos por su cuenta, y añadirle unos más donde el usuario ya espera no
     # cambia nada de lo que ve. Ver datos.calentar_cargador.
-    _calentar_cargadores()
+    _calentar_cargadores(entre_fases)
 
 
-def _calentar_cargadores():
+def _calentar_cargadores(entre_fases=None):
     """D172 — Arranca los procesos de carga de los cargadores que el motor
     tenga puestos, para que ese costo no caiga dentro de una época medida.
     Idempotente: un cargador ya calentado no se vuelve a tocar, así que
@@ -268,11 +296,18 @@ def _calentar_cargadores():
 
     Imprime lo que tardó, y no solo cuántos: es el único sitio donde ese costo
     es visible, y sin el número nadie sabría que el arranque lleva dentro tres
-    segundos de procesos de carga."""
+    segundos de procesos de carga.
+
+    D185 — entre_fases se llama después de cada cargador que de verdad se
+    calentó, porque cada uno cuesta unos 3 s y los dos seguidos pasaban del
+    plazo de GNOME. Ver cargar_dataset."""
     t0 = time.perf_counter()
-    calentados = sum(1 for campo in ("loader_train", "loader_train_aug",
-                                     "loader_test")
-                     if datos.calentar_cargador(getattr(motor, campo)))
+    calentados = 0
+    for campo in ("loader_train", "loader_train_aug", "loader_test"):
+        if datos.calentar_cargador(getattr(motor, campo)):
+            calentados += 1
+            if entre_fases is not None:
+                entre_fases()
     if calentados:
         print(f"[D171] {calentados} cargador(es) con sus procesos ya en pie, "
               f"en {time.perf_counter() - t0:.2f} s")
@@ -467,7 +502,7 @@ def pedir_dataset(nombre: str):
     estados.notificar(estados.MSG_CARGANDO_DATASET.format(nombre=nombre))
 
 
-def procesar_cambio_dataset():
+def procesar_cambio_dataset(entre_fases=None):
     """D178 — Atiende la petición que pedir_dataset dejó anotada: carga el
     conjunto, regenera el enjambre y reinicia el estado. La llama main.py como
     PRIMERA línea del bucle, antes de run_callbacks, para que entre el clic y
@@ -520,7 +555,7 @@ def procesar_cambio_dataset():
     habia_epocas = estados.app.epoca > 0
 
     estados.app.dataset = nombre
-    cargar_dataset()
+    cargar_dataset(entre_fases)          # D185 — ver cargar_dataset
     regenerar_enjambre()
     estados.resetear()
 
@@ -1747,7 +1782,7 @@ def cerrar():
               "proceso principal.")
 
 
-def arrancar():
+def arrancar(entre_fases=None):
     """Punto de entrada único de arranque del motor: carga el dataset, genera
     el enjambre y arranca el hilo visual. La llama main.py tras show_viewport().
 
@@ -1770,7 +1805,7 @@ def arrancar():
             "ÚNICO por sesión — si hace falta rearrancar el motor, la vía es "
             "cerrar() y un proceso nuevo, no una segunda llamada aquí.")
 
-    cargar_dataset()
+    cargar_dataset(entre_fases)          # D185 — ver cargar_dataset
     regenerar_enjambre()
     visualizador.arrancar_hilo_visual()
     _visual_activo = True
