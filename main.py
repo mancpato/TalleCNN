@@ -6,14 +6,33 @@ render loop manual — el mismo patrón verificado en experimentos/04_hilo.py.
 El loop no entrena: drena en cada frame los eventos que publica el hilo de
 entrenamiento de app.py (D19/D31) y los paquetes que publica el hilo visual
 (§4.2.c.3.1), y pide una petición visual nueva cuando la clave cambia (D54).
+
+D189 — antes de abrir la ventana comprueba lo que el programa necesita: los
+paquetes de la ventana (requisitos.py), que la GPU calcula (_probar_gpu) y en
+qué situación está cada conjunto de datos (_elegir_dataset_inicial).
 """
 
-import dearpygui.dearpygui as dpg
+import multiprocessing
+import sys
+import warnings
 
 import config
-import ui
-import estados
-import app
+import requisitos
+
+# D189 — DEAR PYGUI Y LOS MÓDULOS DE LA APLICACIÓN SE IMPORTAN DENTRO DE main(),
+# que los deja en estos cuatro nombres, y no aquí arriba. Por dos motivos:
+# requisitos.comprobar_ventana tiene que correr antes de importarlos —si falta
+# dearpygui, un import aquí arriba cerraría con la traza de siempre antes de
+# poder decir nada—, y _probar_gpu tiene que correr antes de importar app. Y
+# ninguna de las dos cosas puede ocurrir al importar este archivo, porque lo
+# reimportan el servidor de forkserver en Linux (D171) y cada proceso de carga
+# con spawn en Windows (D186). Esa reimportación ejecuta solo lo que hay al
+# nivel del módulo: los imports de arriba, que son de la biblioteca estándar y
+# de dos archivos que no importan nada de fuera, y las definiciones.
+dpg = None
+estados = None
+app = None
+ui = None
 
 
 def _fotograma_intermedio():
@@ -34,7 +53,135 @@ def _fotograma_intermedio():
     dpg.render_dearpygui_frame()
 
 
+def _probar_gpu():
+    """D189 — Comprueba que la GPU CALCULA, no solo que está. Si
+    estados.app.dispositivo, que es lo que dio config.detectar_dispositivo()
+    al construir estados.app, es "cuda", crea un tensor pequeño en la GPU,
+    opera con él y lee el resultado con .item(). Si algo de eso lanza, lo
+    explica en la consola sin traza, pasa estados.app a la CPU —el dispositivo
+    y el tope de modelos— y avisa con MSG_GPU_NO_UTILIZABLE.
+
+    POR QUÉ UNA PRUEBA REAL. torch.cuda.is_available(), que es lo que mira
+    detectar_dispositivo, dice que hay controlador y tarjeta, pero no que torch
+    pueda calcular en ella: esos fallos salen en el primer cálculo, y sin esta
+    prueba el primer cálculo es el de la primera época, con la ventana abierta
+    y el enjambre entrenando. El .item() obliga a esperar el resultado: los
+    cálculos en la GPU son asíncronos, y un error suyo puede no aparecer hasta
+    la siguiente sincronización.
+
+    POR QUÉ NO AL NIVEL DEL MÓDULO. Crear un tensor en la GPU crea un contexto
+    de CUDA en el proceso que lo hace, con memoria reservada en la tarjeta. Los
+    procesos de carga reimportan este archivo, y una prueba al nivel del módulo
+    crearía un contexto en cada uno. Dentro de main() corre una vez, en el
+    proceso principal.
+
+    VA ANTES DE import app, y no solo antes de create_context: al importarse,
+    app construye su EstadoMotor, cuya selección de casillas por módulo depende
+    del dispositivo (enjambre.seleccion_defecto). Pasar a CPU después dejaría a
+    Profundidad con las seis casillas de la GPU marcadas y un tope de cuatro."""
+    if estados.app.dispositivo != "cuda":
+        return
+    import torch
+    try:
+        x = torch.arange(8, dtype=torch.float32, device="cuda")
+        (x * x).sum().item()
+    except Exception as e:
+        estados.app.dispositivo = "cpu"
+        estados.app.max_modelos = config.max_modelos_enjambre("cpu")
+        print(config.TEXTO_CONSOLA_GPU_NO_CALCULA.format(
+            n=estados.app.max_modelos,
+            detalle=requisitos.detalle_en_una_linea(e)))
+        estados.notificar(estados.MSG_GPU_NO_UTILIZABLE)
+
+
+def _elegir_dataset_inicial():
+    """D189 — Clasifica cada conjunto de datos con datos.disponibilidad,
+    imprime una línea por conjunto, detrás un bloque por cada paquete que
+    falte (datos.avisar_paquete_que_falta), y decide con cuál se arranca.
+    Devuelve los que están listos, en el orden de config.DATASETS_DISPONIBLES,
+    para que app.arrancar tenga a cuál pasar si la descarga del de arranque
+    falla.
+
+    Si el de por defecto no está listo ni se puede descargar, se arranca con el
+    primero listo y se avisa con MSG_DATASET_SUSTITUIDO. Si no hay ninguno
+    listo al que pasar, se dice en la consola y se termina con sys.exit(1),
+    antes de abrir la ventana."""
+    import datos
+    situacion = {}
+    faltan = []
+    for nombre in config.DATASETS_DISPONIBLES:
+        estado, paquete = datos.disponibilidad(nombre)
+        situacion[nombre] = estado
+        texto = config.TEXTO_CONSOLA_ESTADO_DATASET[estado]
+        # El de arranque se descarga al arrancar, no al elegirlo.
+        # estados.app.dataset sigue siendo aquí el de por defecto.
+        if estado == "descargable" and nombre == estados.app.dataset:
+            texto = config.TEXTO_CONSOLA_DESCARGA_AHORA
+        print(config.TEXTO_CONSOLA_RESUMEN_DATASET.format(
+            nombre=nombre, estado=texto.format(paquete=paquete)))
+        if paquete is not None:
+            faltan.append((nombre, paquete))
+    for nombre, paquete in faltan:
+        print()
+        datos.avisar_paquete_que_falta(nombre, paquete)
+    listos = [n for n in config.DATASETS_DISPONIBLES
+              if situacion[n] == "listo"]
+
+    defecto = estados.app.dataset
+    if situacion[defecto] in ("listo", "descargable"):
+        return listos
+    if not listos:
+        print(config.TEXTO_CONSOLA_SIN_DATASET.format(defecto=defecto))
+        sys.exit(1)
+    estados.app.dataset = listos[0]
+    estados.notificar(estados.MSG_DATASET_SUSTITUIDO.format(
+        defecto=defecto, nombre=listos[0]))
+    print(config.TEXTO_CONSOLA_DATASET_SUSTITUIDO.format(
+        defecto=defecto, nombre=listos[0]))
+    return listos
+
+
 def main():
+    global dpg, estados, app, ui
+
+    # D189 — LO PRIMERO: la versión de Python y los paquetes de la ventana,
+    # buscados sin importarlos. Si falta algo, el programa termina aquí.
+    requisitos.comprobar_ventana()
+
+    # D189 — EL AVISO "Can't initialize NVML" DE TORCH SE SILENCIA, Y SOLO ÉL,
+    # por su texto. Sale cuando la biblioteca de NVML no coincide con el
+    # controlador; torch calcula igual, y quien decide si la GPU sirve es la
+    # prueba real de _probar_gpu. Va antes de import estados, que hace la
+    # primera llamada a torch.cuda del proceso (detectar_dispositivo, al
+    # construir estados.app). Ningún otro aviso se silencia.
+    warnings.filterwarnings("ignore", message="Can't initialize NVML",
+                            category=UserWarning)
+
+    import dearpygui.dearpygui as dpg
+    import estados
+    # D189 — entre import estados, que decide el dispositivo al construir
+    # estados.app, e import app, que lo lee al construir su motor. Ver
+    # _probar_gpu.
+    _probar_gpu()
+    listos = _elegir_dataset_inicial()
+    import app
+    import ui
+
+    # D189 — EL SERVIDOR DE forkserver PRECARGA datos ADEMÁS DE ESTE ARCHIVO.
+    # Por defecto importa solo el módulo principal, y hasta D189 eso le traía
+    # torch y torchvision, que los procesos de carga heredaban al bifurcarse de
+    # él. Con los imports dentro de main(), este archivo ya no los trae, y cada
+    # proceso de carga importaría torch por su cuenta. MEDIDO por Claude Code
+    # el 2026-09-26 en la laptop (RTX 3050): import datos en un intérprete
+    # nuevo, 1.45 s, frente a un calentamiento de unos 3 s por cargador y un
+    # plazo de GNOME de 5 s (I36, D185). "__main__" sigue en la lista: sin él,
+    # cada proceso de carga reimportaría este archivo por su cuenta
+    # (multiprocessing.spawn._fixup_main_from_path). Con spawn, en Windows, no
+    # hay servidor y esto no aplica. Va antes del primer cargador con procesos,
+    # que nace en app.arrancar.
+    if config.CONTEXTO_PROCESOS_CARGA == "forkserver":
+        multiprocessing.set_forkserver_preload(["__main__", "datos"])
+
     dpg.create_context()
 
     # D118 — GESTIÓN MANUAL DE CALLBACKS, para que los callbacks corran en el
@@ -76,8 +223,9 @@ def main():
     # El motor arranca con la ventana ya visible: carga el dataset, prepara
     # los loaders y genera el enjambre. Bloquea unos segundos la primera vez;
     # D185 — entre fase y fase dibuja un fotograma, para que GNOME no dé la
-    # ventana por colgada (I36). Ver _fotograma_intermedio.
-    app.arrancar(entre_fases=_fotograma_intermedio)
+    # ventana por colgada (I36). Ver _fotograma_intermedio. D189 — con los
+    # conjuntos listos, por si la descarga del de arranque falla.
+    app.arrancar(entre_fases=_fotograma_intermedio, sustitutos=listos)
 
     # Render loop manual: en cada frame se actualiza la notificación y se
     # drena cola_eventos con lo que el hilo de entrenamiento haya publicado.

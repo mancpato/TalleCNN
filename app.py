@@ -12,6 +12,7 @@ nada de aquí; quien ensambla la petición es este archivo.
 
 import queue
 import random
+import sys
 import threading
 import time
 
@@ -19,6 +20,7 @@ import config
 import datos
 import enjambre
 import estados
+import requisitos
 import visual
 import visualizador
 
@@ -517,6 +519,13 @@ def pedir_dataset(nombre: str):
     puede reabrirse y volver a elegir lo mismo, y eso no debe tirar el
     enjambre ni sacar un aviso de carga que no va a ocurrir. Deja el campo en
     None para no dejar pendiente una petición vacía.
+
+    D189 — PEDIR UNO AL QUE LE FALTA UN PAQUETE NO ANOTA NADA: avisa con
+    MSG_DATASET_NO_DISPONIBLE, escribe en la consola el paquete y el comando
+    que lo instala, y vuelve, sin aviso de carga. El desplegable vuelve solo
+    al conjunto vigente, porque ui._sincronizar_combo_dataset compara contra el
+    widget. Se usa datos.paquete_que_falta y no datos.disponibilidad, que
+    construye el conjunto y tardaría dentro del callback.
     """
     # RuntimeError y no assert: es una guarda, y un assert desaparece con -O.
     # La lista de nombres vive en config y no se repite aquí.
@@ -527,6 +536,13 @@ def pedir_dataset(nombre: str):
 
     if nombre == estados.app.dataset:
         motor.dataset_pendiente = None
+        return
+
+    paquete = datos.paquete_que_falta(nombre)            # D189
+    if paquete is not None:
+        estados.notificar(estados.MSG_DATASET_NO_DISPONIBLE.format(
+            nombre=nombre, paquete=paquete))
+        datos.avisar_paquete_que_falta(nombre, paquete)
         return
 
     motor.dataset_pendiente = nombre
@@ -551,12 +567,24 @@ def procesar_cambio_dataset(entre_fases=None):
     enjambre nuevo. detener() no devuelve nada, así que mirar motor.hilo es la
     única forma de saber si la parada funcionó.
 
-    SIN RECUPERACIÓN ANTE UN FALLO DE CARGA, y es decisión tomada, no olvido:
-    la excepción se propaga con su traza y tumba el programa. Los cuatro
-    conjuntos se comprobaron en disco, así que un fallo aquí no es "el alumno
-    eligió mal", es que algo de la instalación se rompió, y esconderlo detrás
-    de un aviso dejaría la aplicación en un estado medio cargado —el nombre
-    escrito y los cargadores del conjunto anterior— que es peor que la traza.
+    D189 — OBTENER EL CONJUNTO VA LO PRIMERO, Y SI FALLA SE AVISA EN VEZ DE
+    CERRAR. D178 dejaba que la excepción cerrara el programa con su traza
+    porque un fallo de carga dejaba la aplicación a medias: el nombre nuevo
+    escrito en estados.app.dataset y los cargadores del conjunto anterior.
+    D189 lo evita obteniendo el conjunto, con su descarga si hace falta, antes
+    de tocar nada: antes de detener el entrenamiento, de escribir el nombre y
+    de cerrar los cargadores. SOLO ESA LLAMADA VA PROTEGIDA, Y SOLO CUANDO
+    DESCARGA: si los archivos del conjunto no estaban en disco (datos.en_disco)
+    y la llamada lanza, es una descarga fallida, que se explica en la consola
+    sin traza, se avisa con MSG_DATASET_SIN_DESCARGA y deja la aplicación como
+    estaba. Si estaban y aun así lanza, no es un fallo previsto: la excepción
+    sube y cierra con la traza, como en D178, igual que cualquier fallo de todo
+    lo demás. El precio es construir el conjunto una vez más, porque
+    cargar_dataset vuelve a llamar a obtener_dataset.
+
+    D189 — DETRÁS DE LA OBTENCIÓN SE DIBUJA UN FOTOGRAMA (entre_fases, D185),
+    antes del primero de cargar_dataset: obtener el conjunto tarda segundos en
+    SVHN y minutos si hay que descargarlo.
 
     EL AVISO DE ÉPOCAS PERDIDAS ES EL MISMO CRITERIO DE D120: sale siempre que
     el cambio tire épocas entrenadas, en RUNNING, en PAUSED o en CONVERGED,
@@ -568,6 +596,23 @@ def procesar_cambio_dataset(entre_fases=None):
 
     nombre = motor.dataset_pendiente
     motor.dataset_pendiente = None
+
+    # D189 — LO PRIMERO, antes de detener, de escribir el nombre y de cerrar
+    # cargadores; ver el docstring. Solo esta llamada va protegida, y solo si
+    # descarga.
+    descarga = not datos.en_disco(nombre)
+    try:
+        datos.obtener_dataset(nombre, notificar_descarga=estados.notificar)
+    except Exception as e:
+        if not descarga:
+            raise
+        print(config.TEXTO_CONSOLA_DESCARGA_FALLIDA.format(
+            nombre=nombre, detalle=requisitos.detalle_en_una_linea(e)))
+        estados.notificar(
+            estados.MSG_DATASET_SIN_DESCARGA.format(nombre=nombre))
+        return
+    if entre_fases is not None:
+        entre_fases()                    # D185, D189
 
     if estados.app.en_estado(estados.RUNNING):
         detener()
@@ -1884,9 +1929,17 @@ def cerrar():
               "proceso principal.")
 
 
-def arrancar(entre_fases=None):
+def arrancar(entre_fases=None, sustitutos=()):
     """Punto de entrada único de arranque del motor: carga el dataset, genera
     el enjambre y arranca el hilo visual. La llama main.py tras show_viewport().
+
+    D189 — sustitutos son los conjuntos de datos que main.py encontró listos en
+    disco, en el orden de config.DATASETS_DISPONIBLES. Si la descarga del
+    conjunto de arranque falla, se explica en la consola sin traza, se arranca
+    con el primero de ellos y se avisa con MSG_DATASET_SUSTITUIDO. Si no hay
+    ninguno, se dice en la consola y se termina con sys.exit(1). Como en
+    procesar_cambio_dataset, solo esa llamada va protegida, y solo cuando
+    descarga: con los archivos ya en disco, un fallo sube con su traza.
 
     D59 — el hilo visual se arranca AQUÍ, al final, y nunca desde main.py: la
     dirección de dependencia del proyecto es ui → app → estados, y main.py no
@@ -1906,6 +1959,25 @@ def arrancar(entre_fases=None):
             "app.arrancar(): el hilo visual ya está activo. D49 fija arranque "
             "ÚNICO por sesión — si hace falta rearrancar el motor, la vía es "
             "cerrar() y un proceso nuevo, no una segunda llamada aquí.")
+
+    defecto = estados.app.dataset
+    descarga = not datos.en_disco(defecto)
+    try:
+        datos.obtener_dataset(defecto, notificar_descarga=estados.notificar)
+    except Exception as e:
+        if not descarga:
+            raise
+        print(config.TEXTO_CONSOLA_DESCARGA_FALLIDA.format(
+            nombre=defecto, detalle=requisitos.detalle_en_una_linea(e)))
+        alternativas = [n for n in sustitutos if n != defecto]
+        if not alternativas:
+            print(config.TEXTO_CONSOLA_SIN_DATASET.format(defecto=defecto))
+            sys.exit(1)
+        estados.app.dataset = alternativas[0]
+        estados.notificar(estados.MSG_DATASET_SUSTITUIDO.format(
+            defecto=defecto, nombre=alternativas[0]))
+        print(config.TEXTO_CONSOLA_DATASET_SUSTITUIDO.format(
+            defecto=defecto, nombre=alternativas[0]))
 
     cargar_dataset(entre_fases)          # D185 — ver cargar_dataset
     regenerar_enjambre()

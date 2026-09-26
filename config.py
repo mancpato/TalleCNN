@@ -772,9 +772,104 @@ PALETA_VARIANTES    = [COLOR_VAR_V0, COLOR_VAR_V1, COLOR_VAR_V2, COLOR_VAR_V3,
 ETIQUETAS_VARIANTES = ["V0 base", "V1 AE", "V2 BN", "V3 Aug",
                         "V4 AE+BN", "V5 AE+Aug", "V6 BN+Aug", "V7 AE+BN+Aug"]
 
+# ── Requisitos de arranque (D189) ───────────────────────────────────────────
+# Lo que requisitos.comprobar_ventana busca antes de importar nada de la
+# aplicación: sin esto no hay ventana. Son NOMBRES DE MÓDULO, los que se
+# escriben en un import, y no de paquete: Pillow se importa como PIL.
+VERSION_PYTHON   = (3, 11)
+PAQUETES_VENTANA = ("torch", "torchvision", "numpy", "PIL", "dearpygui")
+# El comando que se imprime en la consola cuando falta algo.
+COMANDO_ACTUALIZAR_ENTORNO = "conda env update -n tallecnn -f environment.yml"
+
+# ── Mensajes de consola para el usuario (D189) ──────────────────────────────
+# Lo que la consola le dice a una persona cuando falta algo: español llano, sin
+# rutas, sin identificadores internos y sin trazas. Las líneas de diagnóstico
+# ([D171], [estado], [semilla], [cierre]) no son de aquí.
+#
+# VIVEN AQUÍ, CON LOS TEXTO_ DE LA INTERFAZ, Y NO EN estados.py CON LOS MSG_ DE
+# LA NOTIFICACIÓN, porque requisitos.py solo puede importar config: importar
+# estados construye estados.app, que llama a detectar_dispositivo e importa
+# torch, justo lo que requisitos.py comprueba antes de que se importe.
+TEXTO_CONSOLA_RESUMEN_DATASET = "[datos] {nombre}: {estado}"
+TEXTO_CONSOLA_ESTADO_DATASET = {
+    "listo":         "listo",
+    "descargable":   "se descargará la primera vez que lo elijas",
+    "no_disponible": "no disponible (falta {paquete})",
+}
+# El conjunto de arranque, si es "descargable", no espera a que lo elijan: se
+# descarga al arrancar (app.arrancar). Su línea del resumen dice esto en vez
+# del texto de "descargable" de arriba.
+TEXTO_CONSOLA_DESCARGA_AHORA = "se descargará ahora"
+TEXTO_CONSOLA_FALTA_PAQUETE_DATASET = (
+    "{nombre} necesita el paquete {paquete}, que no está instalado. Para "
+    "instalarlo, desde la raíz del proyecto:\n  {comando}")
+TEXTO_CONSOLA_FALTA_PAQUETE_VENTANA = (
+    "Falta el paquete {paquete}, sin el que el programa no puede abrirse. Para "
+    "instalarlo, desde la raíz del proyecto:\n  {comando}")
+TEXTO_CONSOLA_VERSION_PYTHON = (
+    "El programa necesita Python {necesaria} y se está ejecutando con Python "
+    "{actual}. Ejecútalo con el entorno tallecnn activado:\n"
+    "  conda activate tallecnn")
+TEXTO_CONSOLA_DESCARGA_FALLIDA = (
+    "No se pudo descargar {nombre}. Revisa la conexión a internet y vuelve a "
+    "elegirlo.\n  Detalle: {detalle}")
+TEXTO_CONSOLA_GPU_NO_CALCULA = (
+    "La GPU no respondió a una prueba de cálculo. El programa sigue en la CPU, "
+    "con un máximo de {n} modelos.\n  Detalle: {detalle}")
+TEXTO_CONSOLA_DATASET_SUSTITUIDO = (
+    "{defecto} no está disponible. El programa arranca con {nombre}.")
+TEXTO_CONSOLA_SIN_DATASET = (
+    "{defecto} no está disponible y no hay otro conjunto de datos en el disco, "
+    "así que el programa no puede arrancar.")
+
 # ── Datasets disponibles (§ Plan) ───────────────────────────────────────────
 DATASETS_DISPONIBLES = ["Fashion-MNIST", "MNIST", "EMNIST-Letters", "SVHN"]
 DATASET_DEFECTO      = "Fashion-MNIST"
+
+# D189 — los módulos que cada conjunto de datos necesita ADEMÁS de los de la
+# ventana (PAQUETES_VENTANA). Hoy solo SVHN: torchvision lee sus .mat con scipy,
+# que importa dentro del constructor y no al importarse, así que su falta no se
+# nota hasta construir el conjunto. Los busca datos.paquete_que_falta, sin
+# importarlos. Mismas claves que DATASETS_DISPONIBLES.
+PAQUETES_POR_DATASET = {
+    "Fashion-MNIST":  (),
+    "MNIST":          (),
+    "EMNIST-Letters": (),
+    "SVHN":           ("scipy",),
+}
+
+# D189 — los archivos que torchvision necesita en disco para construir cada
+# conjunto sin descargar nada, relativos a RUTA_DATOS. datos.en_disco mira que
+# existan, sin abrirlos. Salen del código de torchvision 0.20.1: en MNIST y
+# FashionMNIST, _check_exists busca en root/<clase>/raw los nombres de
+# `resources` sin el .gz; en EMNIST, images_file y labels_file de su split,
+# para train y para test; en SVHN, _check_integrity busca en root el
+# `filename` de split_list, uno por split. Mismas claves que
+# DATASETS_DISPONIBLES.
+ARCHIVOS_POR_DATASET = {
+    "Fashion-MNIST": (
+        "FashionMNIST/raw/train-images-idx3-ubyte",
+        "FashionMNIST/raw/train-labels-idx1-ubyte",
+        "FashionMNIST/raw/t10k-images-idx3-ubyte",
+        "FashionMNIST/raw/t10k-labels-idx1-ubyte",
+    ),
+    "MNIST": (
+        "MNIST/raw/train-images-idx3-ubyte",
+        "MNIST/raw/train-labels-idx1-ubyte",
+        "MNIST/raw/t10k-images-idx3-ubyte",
+        "MNIST/raw/t10k-labels-idx1-ubyte",
+    ),
+    "EMNIST-Letters": (
+        "EMNIST/raw/emnist-letters-train-images-idx3-ubyte",
+        "EMNIST/raw/emnist-letters-train-labels-idx1-ubyte",
+        "EMNIST/raw/emnist-letters-test-images-idx3-ubyte",
+        "EMNIST/raw/emnist-letters-test-labels-idx1-ubyte",
+    ),
+    "SVHN": (
+        "train_32x32.mat",
+        "test_32x32.mat",
+    ),
+}
 
 # ── Arquitectura base por dataset (§2.2–2.3 spec) ────────────────────────────
 # Parámetros de la arquitectura Base de cada dataset. Los cinco módulos del

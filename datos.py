@@ -7,6 +7,7 @@ Sin lógica de modelos ni de UI — solo datos.
 """
 
 import functools
+import importlib.util
 import json
 
 import numpy as np
@@ -106,10 +107,10 @@ def obtener_dataset(nombre: str, notificar_descarga=None):
     # Primero cargamos sin normalizar para poder calcular mu/sigma si hace
     # falta (EMNIST/SVHN) — y para detectar si ya estaba en caché localmente.
     transform_base = T.ToTensor()
-    ya_en_cache = _dataset_en_cache(nombre)
+    ya_en_cache = en_disco(nombre)       # D189 — ver en_disco
 
     if not ya_en_cache and notificar_descarga is not None:
-        notificar_descarga(f"Descargando {nombre}…")
+        notificar_descarga(f"Descargando {nombre}...")    # I17
 
     train_raw, test_raw = _cargar_torchvision(nombre, transform_base)
 
@@ -125,9 +126,84 @@ def obtener_dataset(nombre: str, notificar_descarga=None):
     return dataset_train, dataset_test, mu, sigma
 
 
+def paquete_que_falta(nombre: str):
+    """D189 — El primer módulo de config.PAQUETES_POR_DATASET[nombre] que no se
+    encuentra, o None si están todos. Solo los BUSCA, con find_spec y sin
+    importarlos, así que no tarda: la llama el callback del desplegable
+    (app.pedir_dataset) sin congelar el fotograma.
+
+    RuntimeError y no assert si el nombre no está en la tabla: un conjunto sin
+    entrada pasaría por "no le falta nada" sin que nadie lo hubiera decidido."""
+    if nombre not in config.PAQUETES_POR_DATASET:
+        raise RuntimeError(
+            f"paquete_que_falta: {nombre!r} no está en PAQUETES_POR_DATASET. "
+            f"Conocidos: {sorted(config.PAQUETES_POR_DATASET)}.")
+    for modulo in config.PAQUETES_POR_DATASET[nombre]:
+        if importlib.util.find_spec(modulo) is None:
+            return modulo
+    return None
+
+
+def avisar_paquete_que_falta(nombre: str, paquete: str):
+    """D189 — Escribe en la consola que al conjunto `nombre` le falta
+    `paquete` y el comando que lo instala. Es la ÚNICA que lo escribe: la usan
+    el resumen del arranque (main._elegir_dataset_inicial) y el desplegable
+    (app.pedir_dataset), y con una sola función los dos sitios no pueden decir
+    cosas distintas."""
+    print(config.TEXTO_CONSOLA_FALTA_PAQUETE_DATASET.format(
+        nombre=nombre, paquete=paquete,
+        comando=config.COMANDO_ACTUALIZAR_ENTORNO))
+
+
+def en_disco(nombre: str) -> bool:
+    """D189 — True si están en disco todos los archivos que torchvision
+    necesita para construir el conjunto sin descargar nada
+    (config.ARCHIVOS_POR_DATASET). Solo mira que existan: no los abre, no
+    calcula el md5 de SVHN y no toca la red, así que no tarda.
+
+    DECIDE TAMBIÉN EL AVISO DE DESCARGA de obtener_dataset, que antes decidía
+    _dataset_en_cache. Aquella mira la carpeta, o en SVHN solo el .mat de
+    entrenamiento, así que con solo ese archivo en disco SVHN descargaba el de
+    prueba sin avisar. _dataset_en_cache se queda solo porque la usan los
+    arneses de experimentos/.
+
+    RuntimeError y no assert si el nombre no está en la tabla, por lo mismo que
+    paquete_que_falta."""
+    if nombre not in config.ARCHIVOS_POR_DATASET:
+        raise RuntimeError(
+            f"en_disco: {nombre!r} no está en ARCHIVOS_POR_DATASET. "
+            f"Conocidos: {sorted(config.ARCHIVOS_POR_DATASET)}.")
+    return all((config.RUTA_DATOS / archivo).is_file()
+               for archivo in config.ARCHIVOS_POR_DATASET[nombre])
+
+
+def disponibilidad(nombre: str):
+    """D189 — En qué situación está un conjunto de datos, sin construirlo y
+    sin tocar la red. Devuelve una pareja (estado, paquete):
+    - ("no_disponible", paquete) si le falta un módulo (paquete_que_falta);
+    - ("listo", None) si sus archivos están en disco (en_disco);
+    - ("descargable", None) si no lo están, y obtener_dataset lo descargaría.
+
+    LOS PAQUETES VAN PRIMERO: un conjunto al que le falta un módulo no se
+    puede usar, esté o no en disco.
+
+    NO CONSTRUYE EL CONJUNTO. Construirlo en SVHN, con scipy instalado, calcula
+    el md5 del .mat y lo carga entero, y eso caería en el arranque, que es
+    donde main.py llama a esta función."""
+    paquete = paquete_que_falta(nombre)
+    if paquete is not None:
+        return "no_disponible", paquete
+    if en_disco(nombre):
+        return "listo", None
+    return "descargable", None
+
+
 def _dataset_en_cache(nombre: str) -> bool:
     """Heurística simple: True si la carpeta de caché de torchvision para
-    ese dataset ya existe y no está vacía."""
+    ese dataset ya existe y no está vacía.
+
+    D189 — LA APLICACIÓN YA NO LA USA: el aviso de descarga de obtener_dataset
+    lo decide en_disco. Se queda porque la usan los arneses de experimentos/."""
     carpetas = {
         "MNIST":          config.RUTA_DATOS / "MNIST",
         "Fashion-MNIST":  config.RUTA_DATOS / "FashionMNIST",

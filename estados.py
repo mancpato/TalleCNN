@@ -192,3 +192,10 @@ MSG_CARGANDO_DATASET  = "Cargando {nombre}..."
 # los cargadores y regenerar el enjambre, por lo mismo que el de arriba. Tres
 # puntos ASCII por la misma razón (I17).
 MSG_SEMILLA_NUEVA     = "Semilla {semilla} · preparando los datos..."
+# D189 — los avisos de la comprobación de lo que el programa necesita. El
+# detalle —el paquete y el comando, o la traza— va a la consola, y por eso
+# "ver consola". Sin el carácter único de puntos suspensivos (I17).
+MSG_DATASET_NO_DISPONIBLE = "{nombre} no disponible · necesita {paquete} · ver consola"
+MSG_DATASET_SIN_DESCARGA = "No se pudo descargar {nombre} · ver consola"
+MSG_DATASET_SUSTITUIDO = "{defecto} no disponible · se usa {nombre}"
+MSG_GPU_NO_UTILIZABLE = "GPU no utilizable · se usa CPU · ver consola"
