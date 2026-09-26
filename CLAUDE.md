@@ -218,5 +218,10 @@ versiones de la PCU en `d4618fa`; los procesos de carga con spawn en Windows
 (D186) en `8b1d564`, sin probar todavía en Windows; y el dado de la semilla
 (D187, D188) en `9e1ae8e`. Ya no queda ningún control inerte en el armazón.
 
+**D189 está en `9905b8d` y scipy en `61defa6`**, probados en la Victus con
+Linux: al arrancar el programa comprueba los paquetes, la GPU y los conjuntos
+de datos, y avisa de lo que falta en vez de cerrarse. **Pendiente en la PCU**:
+`pip install scipy==1.17.1`, para igualar `environment.yml`.
+
 **Lo siguiente** es la prueba en la PCU con Windows nativo; después, §6.1 y
 §6.2 en la PCU, usando el dado para repetir cada fenómeno con varias semillas.

@@ -5503,6 +5503,79 @@ control negativo, no cambian.
 
 El dado con el módulo Variantes, donde se calientan tres cargadores.
 
+### Etapa 6 — el programa comprueba lo que necesita (D189) ✅ en `9905b8d`; scipy en `61defa6`
+
+#### D189 — correr con lo que hay y avisar de lo que falta
+
+Antes de abrir la ventana, `main.main()` comprueba la versión de Python y los
+paquetes sin los que no hay interfaz (`requisitos.py`, sin importarlos),
+prueba la GPU con un cálculo real y cae a la CPU si falla, y clasifica cada
+conjunto de datos por sus archivos en disco en listo, descargable o no
+disponible (`datos.disponibilidad`, sin construirlo). Si el conjunto de
+arranque no se puede cargar, se arranca con el primero que esté listo. Al
+elegir en el desplegable un conjunto al que le falta un paquete, o cuya
+descarga falla, se avisa y la aplicación queda como estaba.
+
+Modifica D178: el conjunto se obtiene antes de detener el entrenamiento, de
+escribir su nombre y de cerrar los cargadores, así que un fallo ya no deja la
+aplicación a medias. Los fallos no previstos, también el de un conjunto que ya
+estaba en disco, siguen cerrando con la traza.
+
+La consola habla al usuario en español llano y sin trazas (los
+`TEXTO_CONSOLA_*` de `config.py`). El aviso "Can't initialize NVML" de torch se
+silencia porque la prueba real de la GPU ya decide. Las líneas de diagnóstico
+([D171], [estado], [semilla], [cierre]) se quedan; un modo de diagnóstico
+aparte queda para una versión posterior.
+
+Como `main.py` ya no importa torch al nivel del módulo —sus imports pasan
+dentro de `main()`—, el servidor de forkserver precarga `datos`, para que los
+procesos de carga no importen torch cada uno.
+
+#### Lo observado, en la Victus con Linux
+
+**Miguel, en pantalla y en la consola**:
+
+- Sin scipy: el resumen de la consola dice que SVHN no está disponible y da el
+  comando; al elegirlo sale el aviso, el desplegable vuelve al conjunto que
+  había y se sigue entrenando.
+- Sin red y sin `test_32x32.mat`: "No se pudo descargar SVHN · ver consola", la
+  aplicación como estaba, y en la consola la explicación con el error en una
+  línea.
+- Con red: "Descargando SVHN..." (tres puntos ASCII, I17) y la carga termina
+  bien.
+- Calentamiento de los dos cargadores al arrancar, con la precarga: 1.46–1.50
+  s.
+- scipy faltaba en `environment.yml` desde siempre; en la PCU se había
+  instalado a mano.
+
+#### Queda sin ejercitar
+
+La caída a CPU cuando la GPU no calcula, la sustitución del conjunto de
+arranque y todo D189 en Windows.
+
+### Etapa 6 — la Victus con Linux (§6.3, primera plataforma)
+
+**Miguel, en pantalla y en la consola**:
+
+- Entorno recreado desde `environment.yml` fijado: torch 2.5.1+cu121 por pip,
+  scipy 1.17.1.
+- `nvidia-smi` falla ("Driver/library version mismatch") y torch avisa "Can't
+  initialize NVML", pero la GPU calcula: con SVHN y el módulo Kernel —cuatro
+  modelos, 1×1, 3×3, 5×5 y 5×7—, tres épocas, 1.2–1.4 s por época y modelo en
+  GPU y 5.4–7.6 s con `CUDA_VISIBLE_DEVICES=""`. Una época de cuatro modelos en
+  CPU suma unos 26 s, lejos del umbral de 3 minutos de §6.5 del plan.
+- Con la misma semilla, GPU y CPU no dan el mismo resultado: el 1×1 llegó a
+  29.6 % en GPU y a 35.3 % en CPU tras tres épocas; los demás difieren en menos
+  de un punto. La semilla fija la inicialización y el orden de los lotes, no el
+  orden de las operaciones en coma flotante de cada dispositivo.
+- SVHN, Kernel 3×3 y 5×5, 30 épocas: J_train baja a 0.001 y 0.028; J_test tiene
+  su mínimo hacia la época 5 (≈0.68) y sube hasta 1.63 y 1.84, mientras
+  acc_test se queda en 82.4 % y 82.2 %. Los dos terminan "no convergido"
+  porque J_test nunca cruza J*. Es sobreajuste visible con 10 000 imágenes de
+  entrenamiento, y una muestra de que la pérdida mide confianza y la accuracy
+  solo acierto. Posible riesgo pedagógico: "no convergido" con 82 % puede
+  leerse como "falló". Sin identificador hasta que Miguel decida.
+
 ## NOTAS DIFERIDAS (afectan a Etapas 4–5)
 
 - ✅ **[§3.2] CERRADA en `c716ac7`.** El docstring de
@@ -6431,32 +6504,21 @@ Ver `TalleCNN_Plan.md` para detalle completo.
 
 ## ENTORNO
 
-**Dos máquinas, las dos con Linux.** La Victus dejó de ser "Windows,
-cross-platform pendiente": corre Linux con Miniconda y el entorno `tallecnn`
-creado desde `environment.yml`.
+**Dos máquinas, las dos con Linux, y las dos crean el entorno `tallecnn` desde
+`environment.yml` fijado** (`d4618fa`, y scipy desde `61defa6`).
 
 - **PCU (primaria)**: Pop!\_OS — RTX 3060, 32 GB RAM. CUDA confirmado.
 - **Victus (secundaria)**: Linux — RTX 3050 Laptop 6 GB, 16 GB RAM. Entorno
   `tallecnn` con **torch 2.5.1** y **torchvision 0.20.1**.
-- **Conda env** `tallecnn`: Python 3.11, PyTorch + cu121, torchvision, numpy,
-  Pillow, y `dearpygui` **por pip** (`environment.yml` pide `>=1.11`, no
-  `2.3.1` por conda). **`scipy` no está**: ni en `environment.yml` ni
-  importado por ningún `.py` del proyecto —verificado con
-  `grep -rn "scipy" --include=*.py .` → 0 líneas—, así que la mención
-  anterior era deriva de la documentación, no del entorno.
+- **Conda env** `tallecnn`: Python 3.11 y Pillow por conda; torch y
+  torchvision **por pip, con el índice cu121 de PyTorch**; numpy, scipy y
+  `dearpygui` 2.3.1 también por pip. Todo con versión exacta.
 
-**Limitación de la Victus, con modo de fallo que la app no distingue.**
-`nvidia-smi` falla ahí con `Driver/library version mismatch` (NVML 595.84)
-**mientras `torch.cuda.is_available()` devuelve `True` y ve la tarjeta**. Es
-un estado **a medias**: NVML roto, API de CUDA respondiendo. Se registra
-porque `config.detectar_dispositivo()` no separa este caso de una CUDA sana —
-pregunta a torch, y torch dice que sí.
-
-**Pendiente al volver a la PCU**: `conda env export --from-history` y
-commitear el resultado. El `environment.yml` actual tiene rangos abiertos
-(`pytorch>=2.0`, `torchvision>=0.15`, `numpy>=1.24`, `pillow>=9.0`) y por
-tanto reproduce la **intención**, no el entorno — de hecho la Victus resolvió
-**torch 2.5.1**, que probablemente no es el de la PCU.
+**En la Victus `nvidia-smi` falla, pero torch usa la GPU.** `nvidia-smi` sale
+con `Driver/library version mismatch` (NVML 595.84) y torch avisa "Can't
+initialize NVML", mientras `torch.cuda.is_available()` devuelve `True` y la
+GPU calcula. Desde D189 quien decide si la GPU sirve es la prueba real de
+cálculo de `main._probar_gpu`, no `config.detectar_dispositivo()`.
 
 ---
 
