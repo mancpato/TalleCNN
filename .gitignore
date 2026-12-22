@@ -34,3 +34,9 @@ Thumbs.db
 
 # Benchmark §3.5 — los datos crudos se regeneran; el reporte .md SÍ se versiona
 benchmark_resultados.json
+
+# Archivos de desarrollo: no se publican.
+# Se copian a mano entre máquinas.
+CLAUDE.md
+PROGRESO.md
+TalleCNN*.md
