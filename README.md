@@ -91,6 +91,10 @@ conda activate tallecnn
 python main.py
 ```
 
+## Licencia
+
+El código es MIT; ver `LICENSE`. Los conjuntos de datos no forman parte del repositorio: se descargan de sus fuentes originales y conservan sus propios términos de uso.
+
 ## Autor
 
 M.A. Norzagaray Cosío — DASC/UABCS
